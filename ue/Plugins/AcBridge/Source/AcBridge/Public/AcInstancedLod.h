@@ -36,6 +36,12 @@ namespace AcInstancedLod
 	// paving cast shadows, and frames stalled while VRAM overflowed (docs/building-ue.md).
 	ACBRIDGE_API UInstancedStaticMeshComponent* NewComponent(UObject& Outer);
 
+	// Seeds the component's PerInstanceRandom from StableKey, a value naming what the component draws
+	// (landblock, model, batch). Left unseeded, the engine hashes the component's object path, whose
+	// numbered suffix follows spawn order, so the same tree took a different variation (and an Autumn
+	// wetland crown a different turn) from one run to the next (#8586). Call before registering.
+	ACBRIDGE_API void SeedVariation(UInstancedStaticMeshComponent& Component, uint64 StableKey);
+
 	// Hierarchical components rebuild their cluster tree after every instance change unless told
 	// to wait; staging code adds instances in slices, then builds once. No-ops on a plain component.
 	ACBRIDGE_API void DeferTreeBuild(UInstancedStaticMeshComponent& Component);

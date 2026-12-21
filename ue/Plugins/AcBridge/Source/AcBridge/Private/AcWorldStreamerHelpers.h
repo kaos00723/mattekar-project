@@ -15,6 +15,8 @@ class UAcAssetLibrary;
 class UAcCharacterPresentationDomain;
 class UAcEffectsDomain;
 class UAcStaticParticleComponent;
+class UAcWorldStreamer;
+namespace AcAutumnGround { class FGrassField; }
 class UInstancedStaticMeshComponent;
 class UMeshComponent;
 class UPrimitiveComponent;
@@ -43,9 +45,15 @@ namespace AcWorldStreamerPrivate
 	 *  like any authored prop, its placed mesh and the component presenting it taking the prop receiver. */
 	void SelectStaticAmbient(const UStaticMesh& Asset, UStaticMeshComponent& Mesh, UMeshComponent& Presented, bool bInDungeonCell);
 
-	/** Create and configure the instanced component for one landblock scenery model batch. */
-	UInstancedStaticMeshComponent* CreateSceneryInstancedComponent(
-		AActor& Actor, USceneComponent& Root, UStaticMesh& MeshAsset, uint32 ModelId, int32 PlacementCount);
+	/** Create and configure the instanced component for one landblock scenery model batch. StableKey names
+	 * the batch (landblock, model, split) and seeds its per-instance variation, so a tree keeps its variation
+	 * whatever order the session streamed it in (#8586). */
+	UInstancedStaticMeshComponent* CreateSceneryInstancedComponent(AActor& Actor, USceneComponent& Root,
+		UStaticMesh& MeshAsset, uint32 ModelId, int32 PlacementCount, uint64 StableKey);
+
+	/** Append the model-specific instance data following the two weather floats. */
+	void AppendScenerySurfaceData(const UAcWorldStreamer& Streamer, uint32 LandblockWord, uint32 ModelId,
+		const FVector& Position, const AcAutumnGround::FGrassField& Autumn, TArray<float>& OutData);
 
 	struct FSceneryBatchGroup
 	{

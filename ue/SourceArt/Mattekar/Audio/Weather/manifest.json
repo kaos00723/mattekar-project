@@ -5,6 +5,14 @@
    "role": "rain"
   },
   {
+   "file": "thunder_close_1.wav",
+   "role": "thunder_close"
+  },
+  {
+   "file": "thunder_close_2.wav",
+   "role": "thunder_close"
+  },
+  {
    "file": "thunder_near_1.wav",
    "role": "thunder_near"
   },
@@ -13,7 +21,19 @@
    "role": "thunder_near"
   },
   {
+   "file": "thunder_near_3.wav",
+   "role": "thunder_near"
+  },
+  {
    "file": "thunder_far_1.wav",
+   "role": "thunder_far"
+  },
+  {
+   "file": "thunder_far_2.wav",
+   "role": "thunder_far"
+  },
+  {
+   "file": "thunder_far_3.wav",
    "role": "thunder_far"
   }
  ]

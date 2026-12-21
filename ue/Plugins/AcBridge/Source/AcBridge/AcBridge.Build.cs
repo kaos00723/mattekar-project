@@ -200,9 +200,10 @@ public class AcBridge : ModuleRules
 				throw new BuildException("Incomplete creature material maps: " + Directory);
 			// Optional authored grip/arm constants, the variant tint reference, the region masks and the
 			// polish (glow map, fx.json), owned part swaps (parts.json) and the retail looks' faces (faces.json, faces.png,
-			// faces-glow.png) mirror tools/creature_pilot/workflow.py OPTIONAL_RUNTIME_FILES.
+			// faces-glow.png) and the baked occlusion (ao.png, #8962) mirror tools/creature_pilot/workflow.py
+			// OPTIONAL_RUNTIME_FILES.
 			// Missing constants use runtime defaults; only explicitly authored files are staged.
-			foreach (string Optional in new string[] { "grips.json", "fit.json", "palette.json", "bones.json", "regions-skin-cloth-metal.png", "emissive.png", "mail.png", "wet.png", "fx.json", "lods.json", "parts.json", "faces.json", "faces.png", "faces-glow.png" })
+			foreach (string Optional in new string[] { "grips.json", "fit.json", "palette.json", "bones.json", "regions-skin-cloth-metal.png", "emissive.png", "mail.png", "wet.png", "ao.png", "fx.json", "lods.json", "parts.json", "faces.json", "faces.png", "faces-glow.png" })
 			{
 				if (System.IO.File.Exists(Path.Combine(CreatureSource, Directory, Optional)))
 					CreatureFiles.Add(Optional);
@@ -362,7 +363,8 @@ public class AcBridge : ModuleRules
 				if (System.IO.Directory.Exists(Path.Combine(ItemSource, Directory, "lod1")))
 					ExternalDependencies.Add(Path.Combine(ItemSource, Directory, "lod1", "textures.json"));
 				foreach (string File in new string[] { "mesh.json", "base-color.png", "normal.png", "roughness.png", "metallic.png",
-					"mail.png", "lod1/base-color.png", "lod1/normal.png", "lod1/roughness.png", "lod1/metallic.png", "lod1/mail.png" })
+					"mail.png", "ao.png", "lod1/base-color.png", "lod1/normal.png", "lod1/roughness.png", "lod1/metallic.png",
+					"lod1/mail.png", "lod1/ao.png" })
 				{
 					string Source = Path.Combine(ItemSource, Directory, File);
 					string Baked = File.EndsWith(".png") ? File.Substring(0, File.Length - 4) + ".dds" : null;
@@ -410,7 +412,7 @@ public class AcBridge : ModuleRules
 				}
 			}
 			string[] WornMaps = new string[] { "base-color.png", "normal.png", "roughness.png", "metallic.png",
-				"regions-skin-cloth-metal.png", "mail.png" };
+				"regions-skin-cloth-metal.png", "mail.png", "ao.png" };
 			HashSet<string> WornDirectories = new HashSet<string>();
 			foreach (string Directory in WornRows)
 			{

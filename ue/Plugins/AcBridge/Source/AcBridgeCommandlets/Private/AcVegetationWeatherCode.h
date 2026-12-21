@@ -95,7 +95,8 @@ float Surge = 0.5 + 0.5 * sin(Z * 0.12 + Time * 2.5 + sin(Angle * 9.0));
 // Recognizable heads and trailing rivulets descend along the main channels.
 // 63 authored cm/s, with a 160 cm repeat and offset timing around the trunk.
 float FallPhase = frac((Z + Time * 63.0) / 160.0 + 0.22 * sin(Angle * 3.0));
-float Head = exp(-pow((FallPhase - 0.25) / 0.055, 2.0));
+float FallOffset = (FallPhase - 0.25) / 0.055;
+float Head = exp(-FallOffset * FallOffset);
 float Tail = smoothstep(0.25, 0.28, FallPhase) * (1.0 - smoothstep(0.29, 0.52, FallPhase));
 float Lane = smoothstep(0.70, 0.96, MainPath) * Channel;
 float Bead = Lane * saturate(Head + 0.38 * Tail);
@@ -132,19 +133,46 @@ WetSpecular = lerp(WetSpecular, lerp(0.28, 0.85, Channel), BarkWet);
 
 WetRoughness = lerp(WetRoughness, 0.025, Bead * BarkWet * 0.25);
 WetSpecular = lerp(WetSpecular, 1.0, Bead * BarkWet * 0.25);
-// Small travelling water-film relief. Positive time moves the pattern downward;
-// bark carries slower, longer flow while leaf films ripple more quickly.
-float Rate = lerp(4.0, 16.0, Leaf);
-float3 P = FieldCm * lerp(float3(0.125, 0.125, 0.055), float3(0.275, 0.225, 0.175), Leaf);
-float Phase = P.z + Time * Rate;
-float Height = sin(P.x + P.y * 0.7 + Phase) * sin(P.y - P.x * 0.4 + Phase * 0.63);
-float Filter = 1.0 - smoothstep(0.5, 2.0, max(length(ddx(P)), length(ddy(P))));
-Height *= lerp(1.6, 0.9, Leaf);
+// Bark relief keeps its accepted filter scale.
+float3 BarkP = FieldCm * float3(0.125, 0.125, 0.055);
+float BarkFilter = 1.0 - smoothstep(0.5, 2.0, max(length(ddx(BarkP)), length(ddy(BarkP))));
+
+// Leaf and cap water: drops falling straight down through world space. Each drop is a round head
+// with a thinner trail above it, held inside one 3D cell, and the whole field translates in -Z.
+// A drop crossing any surface therefore runs down its slope and off its edge, stretched into a
+// streak on steep faces and a brief round drop on flat tops. A tilted travelling plane wave used
+// to sit here: its fronts moved sideways, which read as rows sliding around a large cap.
+float3 N = normalize(Normal);
+float3 DropP = float3(FieldCm.xy / 32.0, (FieldCm.z + Time * 90.0) / 120.0);
+float3 DropCell = floor(DropP);
+float3 DropJitter = AcHash33(DropCell + 7.3);
+float3 DropLocal = frac(DropP) - float3(0.3 + 0.4 * DropJitter.xy, 0.5);
+float DropAcross = length(DropLocal.xy) / lerp(0.10, 0.16, DropJitter.z);
+// Squared by multiplication: HLSL pow is undefined for the negative rise below the head.
+float DropRise = (DropLocal.z + 0.2) / 0.12;
+float DropHeadShape = saturate(1.0 - DropAcross * DropAcross - DropRise * DropRise);
+float DropHead = DropHeadShape * DropHeadShape;
+float DropTrailWidth = lerp(1.0, 0.4, saturate((DropLocal.z + 0.2) / 0.6));
+float DropTrail = saturate(1.0 - DropAcross / DropTrailWidth)
+	* smoothstep(-0.2, -0.1, DropLocal.z) * (1.0 - smoothstep(0.25, 0.45, DropLocal.z));
+// Water on a flat top sits as film rather than blinking drops.
+float DropSlope = lerp(0.25, 1.0, 1.0 - smoothstep(0.80, 0.97, abs(N.z)));
+float DropActive = step(0.5, AcHash13(DropCell + 41.7)) * DropSlope;
+float LeafHeight = (DropHead + 0.8 * DropTrail) * DropActive * 1.2;
+float DropFootprint = max(length(ddx(DropP) / float3(0.13, 0.13, 0.12)),
+	length(ddy(DropP) / float3(0.13, 0.13, 0.12)));
+float DropFilter = 1.0 - smoothstep(0.5, 2.0, DropFootprint);
+float Filter = lerp(BarkFilter, DropFilter, Leaf);
+// The drop reads as a darker wet trail behind a bright head. Both fade with the relief filter, so a
+// distant canopy keeps its accepted look, and the head stays at the leaf roughness floor (0.42) so
+// Lumen still does not trace leaves (#3816).
+float DropMask = Leaf * Film * DropFilter * DropActive;
+WetRoughness = lerp(WetRoughness, 0.42, saturate(DropHead) * DropMask);
+WetSpecular = lerp(WetSpecular, 0.6, saturate(DropHead) * DropMask);
 
 // Raised film and slow pulses remain inside the connected channels.
 float BarkHeight = Channel * (0.28 + 0.55 * Surge) + Lane * (0.5 * Head + 0.0875 * Tail);
-Height = lerp(BarkHeight, Height, Leaf);
-float3 N = normalize(Normal);
+float Height = lerp(BarkHeight, LeafHeight, Leaf);
 float3 Dx = ddx(Position), Dy = ddy(Position);
 float3 Sx = cross(Dy, N), Sy = cross(N, Dx);
 float Det = dot(Dx, Sx);
@@ -154,6 +182,7 @@ FilmNormalDelta = -Gradient * Film * Filter;
 // Wet foliage reads darker and slightly more saturated.
 float3 LeafWet = DryColor * lerp(1.0, 0.68, Hydration);
 float3 LeafColor = lerp(dot(LeafWet, float3(0.3, 0.59, 0.11)).xxx, LeafWet, 1.0 + 0.3 * Hydration);
+LeafColor *= 1.0 - 0.45 * saturate(DropHead + 0.8 * DropTrail) * DropMask;
 // Absorption gives the face-on view a readable channel pattern without emission.
 float BarkAbsorption = lerp(0.92, 0.42 + 0.10 * Surge, Channel);
 float3 BarkColor = DryColor * lerp(1.0, BarkAbsorption, saturate(Hydration * 1.5));

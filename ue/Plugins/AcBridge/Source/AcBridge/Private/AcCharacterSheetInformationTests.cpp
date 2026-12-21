@@ -71,6 +71,28 @@ bool FAcCharacterSheetInformationTabTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("summoning mastery"), Info.SummoningMastery, FString(TEXT("Primalist")));
 	TestEqual(TEXT("burden penalty at 135% load"), Info.BurdenPenalty, 40);
 	TestEqual(TEXT("burden augmentations"), Info.BurdenAugmentations, 3);
+	TestEqual(TEXT("society from int 281's bit"), Info.SocietyName, FString(TEXT("Eldrytch Web")));
+	TestEqual(TEXT("standing from the member society's int"), Info.SocietyStanding, 1234);
+	TestEqual(TEXT("rank from the standing"), Info.SocietyRank, FString(TEXT("Master")));
+	// Retail's bands (CharExamineUI): the edges of each, and nothing outside them.
+	TestEqual(TEXT("standing 0 has no rank"), AcRetailCharacter::SocietyRankName(0), FString());
+	TestEqual(TEXT("standing 1 is Initiate"), AcRetailCharacter::SocietyRankName(1), FString(TEXT("Initiate")));
+	TestEqual(TEXT("standing 100 is Initiate"), AcRetailCharacter::SocietyRankName(100), FString(TEXT("Initiate")));
+	TestEqual(TEXT("standing 101 is Adept"), AcRetailCharacter::SocietyRankName(101), FString(TEXT("Adept")));
+	TestEqual(TEXT("standing 301 is Knight"), AcRetailCharacter::SocietyRankName(301), FString(TEXT("Knight")));
+	TestEqual(TEXT("standing 601 is Lord"), AcRetailCharacter::SocietyRankName(601), FString(TEXT("Lord")));
+	TestEqual(TEXT("standing 1500 is Master"), AcRetailCharacter::SocietyRankName(1500), FString(TEXT("Master")));
+	TestEqual(TEXT("standing 1501 has no rank"), AcRetailCharacter::SocietyRankName(1501), FString());
+	{
+		AcCore::FPlayerDescriptionQualities Several;
+		Several.Properties.Integers.Entries[281] = 1 | 4;
+		Several.Properties.Integers.Entries[287] = 150;
+		const FAcCharacterInformation First = AcRetailCharacter::ReadInformation(Several, 0, 0);
+		TestEqual(TEXT("with several bits retail names the first"), First.SocietyName, FString(TEXT("Celestial Hand")));
+		TestEqual(TEXT("its rank"), First.SocietyRank, FString(TEXT("Adept")));
+		const FAcCharacterInformation NoSociety = AcRetailCharacter::ReadInformation(AcCore::FPlayerDescriptionQualities(), 0, 0);
+		TestTrue(TEXT("no society without int 281"), NoSociety.SocietyName.IsEmpty() && NoSociety.SocietyRank.IsEmpty());
+	}
 
 	if (!FApp::CanEverRender())
 	{
@@ -130,6 +152,10 @@ bool FAcCharacterSheetInformationTabTest::RunTest(const FString& Parameters)
 			Runs.Contains(Expected));
 	};
 	ExpectRun(TEXT("Character heading"), TEXT("Character"));
+	ExpectRun(TEXT("Society heading and row"), TEXT("Society"));
+	ExpectRun(TEXT("society name"), TEXT("Eldrytch Web"));
+	ExpectRun(TEXT("society rank"), TEXT("Master"));
+	ExpectRun(TEXT("society standing"), TEXT("1,234"));
 	ExpectRun(TEXT("Resistances heading"), TEXT("Resistances"));
 	ExpectRun(TEXT("Innate attributes heading"), TEXT("Innate Attributes"));
 	ExpectRun(TEXT("Masteries heading"), TEXT("Masteries"));
@@ -175,6 +201,30 @@ bool FAcCharacterSheetInformationTabTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("unset masteries/penalty/resist show None"), DefaultRuns.Contains(TEXT("None")));
 	TestFalse(TEXT("absent birth date omits Born row"), DefaultRuns.Contains(TEXT("Born")));
 	TestFalse(TEXT("absent time played omits Time played row"), DefaultRuns.Contains(TEXT("Time Played")));
+	TestTrue(TEXT("no society still shows its Society row"), DefaultRuns.Contains(TEXT("Society")));
+	TestFalse(TEXT("no society shows no rank row"), DefaultRuns.Contains(TEXT("Rank")));
+	TestFalse(TEXT("no society shows no standing row"), DefaultRuns.Contains(TEXT("Standing")));
+
+	// A Society update reaches the qualities with nothing marking the page stale: the open page's
+	// check rebuilds it, and finds nothing to do once it is current.
+	TestFalse(TEXT("an unchanged Society rebuilds nothing"), Access::RefreshInformationIfSocietyChanged(*Sheet));
+	AcCore::FPlayerDescriptionQualities JoinedQualities;
+	auto& JoinedIntegers = JoinedQualities.Properties.Integers.Entries;
+	JoinedIntegers[AcRetailCharacter::SocietyMembershipProperty] = 4; // Radiant Blood
+	JoinedIntegers[289] = 350; // Knight
+	Access::ReplaceInformationQuietly(*Sheet, JoinedQualities, 200, 1000);
+	TestTrue(TEXT("joining a society rebuilds the open page"), Access::RefreshInformationIfSocietyChanged(*Sheet));
+	Access::Scroll(*Sheet)->ScrollToStart();
+	Paint();
+	const TArray<FString> JoinedRuns = CollectInformationRunTexts(*Sheet);
+	TestTrue(TEXT("the joined society shows"), JoinedRuns.Contains(TEXT("Radiant Blood")));
+	TestTrue(TEXT("its rank shows"), JoinedRuns.Contains(TEXT("Knight")));
+	TestFalse(TEXT("a current page rebuilds nothing"), Access::RefreshInformationIfSocietyChanged(*Sheet));
+	JoinedIntegers[289] = 700; // Lord
+	Access::ReplaceInformationQuietly(*Sheet, JoinedQualities, 200, 1000);
+	TestTrue(TEXT("a rank change rebuilds the open page"), Access::RefreshInformationIfSocietyChanged(*Sheet));
+	Paint();
+	TestTrue(TEXT("the new rank shows"), CollectInformationRunTexts(*Sheet).Contains(TEXT("Lord")));
 
 	// Under ACUI, the read-only Information scroll box still receives list_box framing and clears it on Mattekar.
 	Access::SetInformationFromQualities(*Sheet, KnownQualities, 450, 1000);

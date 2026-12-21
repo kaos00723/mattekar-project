@@ -1,11 +1,17 @@
 #include "Util/AcMeshCollision.h"
 
+#include "AcBridgeLog.h"
+#include "AcFoliageCanopy.h"
+#include "AcFoliageTrunkCore.h"
+
 #include "Components/StaticMeshComponent.h"
 #include "Engine/HitResult.h"
 #include "Engine/StaticMesh.h"
 #include "MaterialShared.h"
 #include "Materials/MaterialInterface.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "StaticMeshResources.h"
+#include "UObject/UObjectIterator.h"
 
 namespace AcUtil
 {
@@ -54,6 +60,96 @@ namespace AcUtil
 		{
 			Mesh->RecreatePhysicsState();
 		}
+	}
+
+	bool UseNativeFoliageCameraCore(UStaticMesh& StaticMesh)
+	{
+		if (StaticMesh.GetAssetUserData<UAcFoliageCanopy>())
+		{
+			return true;
+		}
+		// Only a mesh built at run time from the DATs: a saved mesh carries whatever camera body its import
+		// or editor save gave it.
+		if (!StaticMesh.HasAnyFlags(RF_Transient))
+		{
+			return false;
+		}
+		UBodySetup* BodySetup = StaticMesh.GetBodySetup();
+		const FStaticMeshRenderData* RenderData = StaticMesh.GetRenderData();
+		if (!BodySetup || BodySetup->CollisionTraceFlag == CTF_UseSimpleAsComplex || !RenderData ||
+			RenderData->LODResources.IsEmpty())
+		{
+			return false;
+		}
+		const FStaticMeshLODResources& Lod = RenderData->LODResources[0];
+		if (!Lod.IndexBuffer.GetAllowCPUAccess())
+		{
+			return false;
+		}
+		// Native foliage draws its leaves, fronds and needles as cut-out (masked) surfaces. Its trunk may be
+		// opaque bark or share the leaves' cut-out texture, so the sections only say that it is a plant: the
+		// core comes from the geometry, as for Remastered foliage.
+		const TArray<FStaticMaterial>& Materials = StaticMesh.GetStaticMaterials();
+		const FIndexArrayView Indices = Lod.IndexBuffer.GetArrayView();
+		TArray<uint32> AllIndices;
+		TArray<uint32> LeafIndices;
+		AllIndices.Reserve(Indices.Num());
+		for (const FStaticMeshSection& Section : Lod.Sections)
+		{
+			const UMaterialInterface* Material = Materials.IsValidIndex(Section.MaterialIndex)
+				? Materials[Section.MaterialIndex].MaterialInterface.Get() : nullptr;
+			const bool bLeaves = Material && Material->GetBlendMode() == BLEND_Masked;
+			const int32 End = FMath::Min<int32>(Section.FirstIndex + Section.NumTriangles * 3, Indices.Num());
+			for (int32 Index = Section.FirstIndex; Index < End; ++Index)
+			{
+				AllIndices.Add(Indices[Index]);
+				if (bLeaves)
+				{
+					LeafIndices.Add(Indices[Index]);
+				}
+			}
+		}
+		if (LeafIndices.IsEmpty())
+		{
+			return false;
+		}
+		const double StartSeconds = FPlatformTime::Seconds();
+		const FPositionVertexBuffer& PositionBuffer = Lod.VertexBuffers.PositionVertexBuffer;
+		TArray<FVector3f> Positions;
+		Positions.Reserve(PositionBuffer.GetNumVertices());
+		for (uint32 Vertex = 0; Vertex < PositionBuffer.GetNumVertices(); ++Vertex)
+		{
+			Positions.Add(PositionBuffer.VertexPosition(Vertex));
+		}
+		UAcFoliageCanopy* Canopy = NewObject<UAcFoliageCanopy>(&StaticMesh, NAME_None, RF_Transient);
+		Canopy->Build(Positions, LeafIndices);
+		StaticMesh.AddAssetUserData(Canopy);
+		// Cooked at run time like the trimesh it replaces. A body another placement already built from the
+		// render triangles is invalidated; the next one is built from the core.
+		const bool bBodyInUse = BodySetup->bCreatedPhysicsMeshes;
+		BodySetup->AggGeom.EmptyElements();
+		BodySetup->AggGeom.ConvexElems = AcFoliageTrunkCore::DeriveTrunkCore(Positions, AllIndices);
+		BodySetup->CollisionTraceFlag = CTF_UseSimpleAsComplex;
+		BodySetup->bNeverNeedsCookedCollisionData = false;
+		BodySetup->InvalidatePhysicsData();
+		BodySetup->CreatePhysicsMeshes();
+		// A component already built its body from the render triangles (another placement path sharing the
+		// mesh registered first): rebuild it from the core. The scenery path converts before it registers,
+		// so this walk is rare.
+		if (bBodyInUse)
+		{
+			for (TObjectIterator<UStaticMeshComponent> It; It; ++It)
+			{
+				if (It->GetStaticMesh() == &StaticMesh && It->IsPhysicsStateCreated())
+				{
+					It->RecreatePhysicsState();
+				}
+			}
+		}
+		UE_LOG(LogAcCamera, Verbose, TEXT("native foliage camera core: mesh=%s triangles=%d hulls=%d ms=%.2f"),
+			*StaticMesh.GetName(), AllIndices.Num() / 3, BodySetup->AggGeom.ConvexElems.Num(),
+			(FPlatformTime::Seconds() - StartSeconds) * 1000.0);
+		return true;
 	}
 
 	void PrepareCameraBody(UStaticMeshComponent& Mesh)

@@ -166,6 +166,9 @@ struct FAcVolcanicGroundEnvelope
 	float RadiusXcm = 0.0f;
 	float RadiusYcm = 0.0f;
 	float Feather = 0.35f;
+	// The island's caldera snow field (firn patches and drift relief in a polar frame about the
+	// mask centre) is tuned to its 2 km caldera; on a small cluster it draws a sunburst in the snow.
+	bool bCalderaSnowField = false;
 };
 
 /**

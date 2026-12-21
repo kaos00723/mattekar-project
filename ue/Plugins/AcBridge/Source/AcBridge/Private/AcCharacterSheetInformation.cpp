@@ -1,5 +1,5 @@
 // The Character sheet's Information tab (#8755): retail's Character Information facts
-// (Character, Resistances, Innate attributes, Masteries, Burden), read-only, built from the
+// (Character, Society, Resistances, Innate attributes, Masteries, Burden), read-only, built from the
 // shared AcRetailCharacter::ReadInformation helper and styled with kit controls and theme tokens
 // across Mattekar, Classic and ACUI.
 
@@ -125,6 +125,23 @@ void UAcCharacterSheetWidget::UpdateInformationScrollFrame()
 	}
 }
 
+bool UAcCharacterSheetWidget::RefreshInformationIfSocietyChanged()
+{
+	if (!bCharacterSheetOpen || ActiveTab != EAcCharacterSheetTab::Information || !bInformationPopulated)
+	{
+		return false;
+	}
+	FAcCharacterInformation Info;
+	if (!GetInformation(Info) ||
+		(Info.SocietyName == LastInformationSocietyName && Info.SocietyStanding == LastInformationSocietyStanding))
+	{
+		return false;
+	}
+	MarkPageStale(EAcCharacterSheetTab::Information);
+	ShowActivePage();
+	return true;
+}
+
 void UAcCharacterSheetWidget::BuildInformation()
 {
 	FAcCharacterInformation Info;
@@ -141,6 +158,8 @@ void UAcCharacterSheetWidget::BuildInformation()
 	bInformationPopulated = true;
 	LastInformationBurdenWeight = Info.BurdenWeight;
 	LastInformationBurdenCapacity = Info.BurdenCapacity;
+	LastInformationSocietyName = Info.SocietyName;
+	LastInformationSocietyStanding = Info.SocietyStanding;
 
 	const bool bAcui = AcUiSkin::Find(TEXT("heading_marker")) != nullptr &&
 		AcUiSkin::Find(TEXT("heading_line")) != nullptr;
@@ -174,6 +193,29 @@ void UAcCharacterSheetWidget::BuildInformation()
 	AddInformationRow(*WidgetTree, *Content, RowIndex++,
 		NSLOCTEXT("MattekarCharacter", "InformationFishing", "Fishing Skill"),
 		FText::AsNumber(Info.FishingSkill), EAcUiTone::Normal, bAcui);
+
+	// Society (#8978): retail named it only on a player's examine ("Celestial Hand ~ Adept"); here its parts, and
+	// the standing the ribbons raise. No rank outside retail's bands, no standing without a society.
+	AddInformationHeading(*WidgetTree, *Content,
+		NSLOCTEXT("MattekarCharacter", "InformationGroupSociety", "Society"), false, bAcui);
+	RowIndex = 0;
+	const bool bInSociety = !Info.SocietyName.IsEmpty();
+	AddInformationRow(*WidgetTree, *Content, RowIndex++,
+		NSLOCTEXT("MattekarCharacter", "InformationSociety", "Society"),
+		bInSociety ? FText::FromString(Info.SocietyName) : NoneText,
+		bInSociety ? EAcUiTone::Normal : EAcUiTone::Muted, bAcui);
+	if (bInSociety && !Info.SocietyRank.IsEmpty())
+	{
+		AddInformationRow(*WidgetTree, *Content, RowIndex++,
+			NSLOCTEXT("MattekarCharacter", "InformationSocietyRank", "Rank"),
+			FText::FromString(Info.SocietyRank), EAcUiTone::Normal, bAcui);
+	}
+	if (bInSociety)
+	{
+		AddInformationRow(*WidgetTree, *Content, RowIndex++,
+			NSLOCTEXT("MattekarCharacter", "InformationSocietyStanding", "Standing"),
+			FText::AsNumber(Info.SocietyStanding), EAcUiTone::Normal, bAcui);
+	}
 
 	// Resistances
 	AddInformationHeading(*WidgetTree, *Content,

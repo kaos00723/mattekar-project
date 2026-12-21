@@ -248,6 +248,57 @@ namespace AcRetailCharacter
 		return Value == Integers.end() ? Default : Value->second;
 	}
 
+	FString SocietyRankName(int32 Standing)
+	{
+		// CharExamineUI::SetAppraiseInfo's bands (2015 client, 0x4B53F0): " ~ Initiate" 1-100 ... " ~ Master"
+		// 1001-1500; outside them retail names the society alone.
+		static constexpr struct
+		{
+			int32 Highest;
+			const TCHAR* Name;
+		} Bands[] = {{100, TEXT("Initiate")}, {300, TEXT("Adept")}, {600, TEXT("Knight")}, {1000, TEXT("Lord")},
+			{1500, TEXT("Master")}};
+		if (Standing < 1)
+		{
+			return {};
+		}
+		for (const auto& Band : Bands)
+		{
+			if (Standing <= Band.Highest)
+			{
+				return Band.Name;
+			}
+		}
+		return {};
+	}
+
+	bool FindSociety(int32 Membership, FAcSociety& OutSociety)
+	{
+		// The order retail tests int 281's bits in, and the standing each society keeps.
+		static constexpr FAcSociety Societies[] = {{1, 287, TEXT("Celestial Hand")}, {2, 288, TEXT("Eldrytch Web")},
+			{4, 289, TEXT("Radiant Blood")}};
+		for (const FAcSociety& Society : Societies)
+		{
+			if (Membership & Society.Bit)
+			{
+				OutSociety = Society;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	static void ReadSociety(const AcCore::FPlayerDescriptionQualities& Qualities, FAcCharacterInformation& Info)
+	{
+		FAcSociety Society;
+		if (FindSociety(ReadInteger(Qualities, SocietyMembershipProperty), Society))
+		{
+			Info.SocietyName = Society.Name;
+			Info.SocietyStanding = FMath::Max(ReadInteger(Qualities, Society.StandingProperty), 0);
+			Info.SocietyRank = SocietyRankName(Info.SocietyStanding);
+		}
+	}
+
 	FString MasteryName(uint32 Property, int32 Mastery)
 	{
 		if (Mastery <= 0)
@@ -318,6 +369,7 @@ namespace AcRetailCharacter
 			Info.BurdenPenalty = 100 - 10 * FMath::TruncToInt(FMath::Clamp(2.0 - Load, 0.0, 1.0) * 10.0);
 		}
 		Info.BurdenAugmentations = FMath::Clamp(ReadInteger(Qualities, 230), 0, 5);
+		ReadSociety(Qualities, Info);
 		return Info;
 	}
 

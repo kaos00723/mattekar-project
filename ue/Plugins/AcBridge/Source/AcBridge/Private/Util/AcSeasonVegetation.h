@@ -93,9 +93,14 @@ namespace AcSeasonVegetation
 	// scenery components opt in to reading instance float 2 as a flower's root cover.
 	inline constexpr int32 GroundFlowerPrimitiveData = 11;
 
+	inline bool IsEarlyWildflower(uint32 ModelId)
+	{
+		return ModelId == 0x020027A2 || ModelId == 0x020027A3 || ModelId == 0x020027A4;
+	}
+
 	inline bool IsGroundFlower(uint32 ModelId)
 	{
-		return ModelId == 0x020007A5 || ModelId == 0x020007A6;
+		return ModelId == 0x020007A5 || ModelId == 0x020007A6 || IsEarlyWildflower(ModelId);
 	}
 
 	/**
@@ -149,7 +154,8 @@ namespace AcSeasonVegetation
 
 	inline bool IsFloweringMound(uint32 ModelId)
 	{
-		return ModelId == 0x02001293 || ModelId == 0x02001294;
+		// Copperthorn shares the mounds' bloom response. Its woody core must stay visible.
+		return ModelId == 0x02001293 || ModelId == 0x02001294 || ModelId == 0x02002246;
 	}
 
 	inline bool IsBankPlant(uint32 ModelId)

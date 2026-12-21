@@ -363,28 +363,37 @@ void UAcWeatherDomain::ApplyCloudWindVelocity(const FVector2D& VelocityCmPerSec)
 	}
 }
 
+static TAutoConsoleVariable<float> CVarLightningCloudGlow(
+	TEXT("ac.weather.LightningCloudGlow"), 1.0f,
+	TEXT("Scale multiplier for localized in-cloud lightning illumination (#8958)."));
+
 void UAcWeatherDomain::ApplyCloudLightning(const FAcFrameContextV2& Ctx)
 {
 	if (!bUsingCustomCloudMaterial || !CloudMID) { return; }
-	const float FlashIntensity = bLightningActive
-		? FMath::Max(0.0f, LightningEnvelope) * (EffectiveReducedFlashes() ? 0.45f : 1.0f)
-		: 0.0f;
-	if (FlashIntensity <= 0.001f && LastAppliedLightningFlash <= 0.001f)
+	// Compensate auto-exposure brightening at dusk/night so localized cloud flashes preserve
+	// sculpted dark storm billows instead of blowing out the upper sky to solid white.
+	const float Night = FMath::Clamp(UAcLightingController::GetNightBlend(), 0.0f, 1.0f);
+	const float ExposureScale = FMath::Lerp(1.0f, 0.22f, Night);
+	const float GlowScale = FMath::Max(0.0f, CVarLightningCloudGlow.GetValueOnGameThread()) * ExposureScale;
+	const float WideIntensity = bLightningActive ? FMath::Max(0.0f, LightningCloudWideIntensity) * GlowScale : 0.0f;
+	const float CoreIntensity = bLightningActive ? FMath::Max(0.0f, LightningCloudCoreIntensity) * GlowScale : 0.0f;
+	if (WideIntensity <= 0.001f && CoreIntensity <= 0.001f &&
+		LastAppliedLightningFlash <= 0.001f && LastAppliedLightningCloudCore <= 0.001f)
 	{
 		return;
 	}
-	LastAppliedLightningFlash = FlashIntensity;
-	CloudMID->SetScalarParameterValue(TEXT("LightningFlashIntensity"), FlashIntensity);
-	if (FlashIntensity > 0.001f)
+	LastAppliedLightningFlash = WideIntensity;
+	LastAppliedLightningCloudCore = CoreIntensity;
+	CloudMID->SetScalarParameterValue(TEXT("LightningFlashIntensity"), WideIntensity);
+	CloudMID->SetScalarParameterValue(TEXT("LightningFlashCore"), CoreIntensity);
+	if (WideIntensity > 0.001f || CoreIntensity > 0.001f)
 	{
-		const FVector Anchor = PrecipitationViewCenter(Ctx);
-		// XY relative to the active camera in UE origin-relative space; Z sits inside the cloud deck.
-		const FVector StrikeKm(
-			(Anchor.X + LightningStrikeOffsetCm.X) * 0.00001,
-			(Anchor.Y + LightningStrikeOffsetCm.Y) * 0.00001,
-			LightningStrikeOffsetCm.Z * 0.00001);
+		// Cloud anchor is already in UE origin-relative world space (matches WorldPosCm in AcCloudField.ush).
+		const FVector AnchorKm = LightningCloudAnchorWorld * 0.00001;
 		CloudMID->SetVectorParameterValue(TEXT("LightningFlashPosKm"),
-			FLinearColor(StrikeKm.X, StrikeKm.Y, StrikeKm.Z, 0.0f));
+			FLinearColor(AnchorKm.X, AnchorKm.Y, AnchorKm.Z, 0.0f));
+		CloudMID->SetVectorParameterValue(TEXT("LightningFlashAxis"),
+			FLinearColor(LightningFlashAxisKm.X, LightningFlashAxisKm.Y, LightningFlashAxisKm.Z, 0.0f));
 	}
 }
 

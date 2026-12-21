@@ -1,4 +1,4 @@
-"""Bake the accepted amber mineral vent and its two native particle finishes."""
+"""Bake the mineral cones and the amber spring's two native particle finishes."""
 from pathlib import Path
 import sys
 
@@ -42,8 +42,8 @@ def material(folder, name, build):
     return asset
 
 
-def stone(asset):
-    acid_vent.finish(asset)
+def stone(asset, *, green_spring=False):
+    acid_vent.finish(asset, green_spring=green_spring)
     properties = unreal.MaterialProperty
     specular = kit.expr(asset, unreal.MaterialExpressionConstant)
     quiet(specular, 'r', .5)
@@ -69,22 +69,38 @@ def vapor(asset, high):
     material_weather_intent.exempt(asset, 'particle')
 
 
-def build():
-    require_no_play_session('Importing the amber mineral geyser')
-    geyser.validated_digest()
-    rock = material(geyser.ROOT, 'M_AmberGeyserRock', stone)
-    material(VAPOR_FOLDER, 'M_AmberGeyserMist', lambda asset: vapor(asset, False))
-    material(VAPOR_FOLDER, 'M_AmberGeyserPlume', lambda asset: vapor(asset, True))
-    mesh = acid_vent.mound(rock, geyser.MESH.split('.')[0])
+def cone(rock, path):
+    mesh = acid_vent.mound(rock, path.split('.')[0])
     if not mesh or mesh.get_material(0) != rock:
-        raise RuntimeError('Cannot bind permanent amber geyser rock')
-    section_preserving_lods.build(mesh, [(1., 1.), (.46, .38), (.16, .15), (.05, .06)])
+        raise RuntimeError('Cannot bind mineral surface on ' + path)
+    section_preserving_lods.build(mesh, [(1., 1.), (.34, .32), (.12, .091), (.043, .054)])
     mesh.get_editor_property('body_setup').set_editor_property(
         'collision_trace_flag', unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
     collision_lod.apply(mesh)
     save(mesh)
     print('AMBER_GEYSER_SAVED', mesh.get_path_name(),
           [mesh.get_num_triangles(level) for level in range(mesh.get_num_lods())])
+
+
+def build_green():
+    require_no_play_session('Importing the green mineral geyser')
+    geyser.validated_digest()
+    rock = material(geyser.ROOT, 'M_GreenGeyserRock', lambda asset: stone(asset, green_spring=True))
+    cone(rock, geyser.GREEN_MESH)
+
+
+def build_cones():
+    require_no_play_session('Importing the amber mineral geyser')
+    geyser.validated_digest()
+    rock = material(geyser.ROOT, 'M_AmberGeyserRock', stone)
+    cone(rock, geyser.MESH)
+    build_green()
+
+
+def build():
+    build_cones()
+    material(VAPOR_FOLDER, 'M_AmberGeyserMist', lambda asset: vapor(asset, False))
+    material(VAPOR_FOLDER, 'M_AmberGeyserPlume', lambda asset: vapor(asset, True))
 
 
 if __name__ == '__main__':

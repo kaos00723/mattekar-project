@@ -23,9 +23,9 @@ TOWN_BANNERS = (
     ('0x020006EF', 'Holtburg', 'aluvian'), ('0x020006F0', 'Lytelthorpe', 'aluvian'),
     ('0x020006F1', 'Rithwic', 'aluvian'),
 )
-CULTURES = ('sho', 'gharundim', 'aluvian', 'shop', 'scroll', 'portrait')
+CULTURES = ('sho', 'gharundim', 'aluvian', 'shop', 'round', 'projecting', 'sho-shop', 'scroll', 'portrait')
 
-# Shop signs all hang on one rig, Setup 0x02000290; the server picks the shop's face with a ClothingBase whose
+# Oak shop signs hang on Setup 0x02000290; the server picks the shop's face with a ClothingBase whose
 # texture change replaces the rig's default face texture (0x0500136F) with the shop's own 64x64 emblem. A shop
 # sign is keyed by that face texture (a 0x05 SurfaceTexture), the id the game's texture override carries.
 # (ClothingBase, shop), from the ACE world database's names for the weenies using each ClothingBase; 0x100000C7
@@ -38,6 +38,27 @@ SHOP_SIGNS = (
     ('0x100000C5', 'Armorer'), ('0x100000CB', 'Jeweler'), ('0x100000D4', 'Tailor'), ('0x100000D5', 'Archmage'),
     ('0x100000CC', 'Scribe'), ('0x100000CF', 'Ten Ox House'), ('0x100000D0', 'The Leaping Stallion'),
     ('0x100002D3', "Danby's Outpost"),
+)
+
+ROUND_RIG = '0x020005C5'
+ROUND_SIGNS = (
+    ('0x10000169', 'Armorer'), ('0x1000016A', 'Blacksmith'), ('0x1000016B', 'Bowyer'),
+    ('0x1000016C', 'Trader'), ('0x1000016D', 'Grocer'), ('0x1000016E', 'Healer'),
+    ('0x1000016F', 'Jeweler'), ('0x10000170', 'Archmage'), ('0x10000171', 'Tavern'),
+    ('0x10000172', 'Scribe'), ('0x10000173', 'Tailor'),
+)
+
+# The six Aluvian clothing tables target a superseded face. All six placements
+# actually draw the golden bird from 08000CFA on both sides.
+PROJECTING_RIG = '0x02000489'
+GOLDEN_BIRD = '0x05002A99'
+
+SHO_SHOP_RIG = '0x0200048A'
+CRANE = '0x050013EC'
+SHO_SHOPS = (
+    ('0x100000E6', 'Smith'), ('0x100000E7', 'Bowyer'), ('0x100000E8', 'Fish'),
+    ('0x100000E9', 'Healer'), ('0x100000EA', 'Jeweler'), ('0x100000EB', 'Tavern'),
+    ('0x100000EC', 'Scribe'), ('0x100000ED', 'Garment'),
 )
 
 # The Town Network's destination scrolls: one Setup per destination, a parchment panel between two wooden

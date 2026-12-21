@@ -4,6 +4,7 @@
 #include "AcExcavatedPassageMesh.h"
 #include "AcNarrowPassage.h"
 #include "AcWorldStreamerTypes.h"
+#include "Math/RandomStream.h"
 #include "ProceduralMeshComponent.h"
 
 static constexpr double VaultHalfDoor = 500. / 3.;
@@ -221,6 +222,215 @@ static FProcMeshVertex VaultVertex(const FVector& P, const FVector& Host, const 
 	return Vertex;
 }
 
+// Scatter only on the broad square caps. A clipped end or split opening
+// still needs its measured seat. Sample in room space so a turned cell
+// or a second light survey cannot change the direction of the fracture.
+void AcVaultedChamber::FitCapVein(const FTransform& Frame, FVector& OutSeat, FVector& OutStrike, double& OutScale)
+{
+	const FIntVector Center(Frame.GetTranslation());
+	FRandomStream Stream(static_cast<int32>(GetTypeHash(Center)));
+	const double Angle = Stream.FRand() * UE_TWO_PI;
+	const FVector Direction(FMath::Cos(Angle), FMath::Sin(Angle), 0.);
+	OutScale = .54 + .5 * Stream.FRand();
+
+	// Keep the long arm inside the panel. The mineral runs farther
+	// forward than back from its light, leaving more room crosswise.
+	const FVector Across(-Direction.Y, Direction.X, 0.);
+	const FVector Margin = Direction.GetAbs() * 235. + Across.GetAbs() * 112.;
+	const double X = (2. * Stream.FRand() - 1.) * (444. - Margin.X);
+	const double Y = (2. * Stream.FRand() - 1.) * (444. - Margin.Y);
+	const FVector Seat = (FVector(X, Y, 0.) - Direction * 74.) * OutScale;
+	OutSeat = Frame.InverseTransformVectorNoScale(Seat);
+	OutStrike = Frame.InverseTransformVectorNoScale(Direction);
+}
+
+static void AppendInnerRim(const FTransform& Chart, TArray<FVector>& OutPoints)
+{
+	AcNarrowPassage::AppendChamberRim(Chart, OutPoints, true);
+	// The ledge runs past the jamb in a single polygon. Sample its
+	// overhang at the same intervals as the wall that meets it.
+	const int32 Steps = FMath::RoundToInt((450. - VaultHalfDoor) / 16.);
+	for (const double Side : {-1., 1.})
+	{
+		for (int32 Step = 1; Step < Steps; ++Step)
+		{
+			const double X = FMath::Lerp(VaultHalfDoor, 450., static_cast<double>(Step) / Steps);
+			const FVector Foot = Chart.InverseTransformPosition(FVector(Side * X, 0., 0.));
+			OutPoints.Add(Foot);
+			OutPoints.Add(Foot + FVector::UpVector * 300.);
+		}
+	}
+}
+
+static bool IsShaftDoor(const FAcEnvCellPortal& Portal)
+{
+	if (!Portal.bHasBounds) { return false; }
+	const FVector Center = (Portal.Min + Portal.Max) * .5;
+	return FMath::IsNearlyEqual(Center.Size2D(), 4.5, .001) &&
+		FMath::IsNearlyEqual((Portal.Max - Portal.Min).Size2D(), 10. / 3., .002) &&
+		FMath::IsNearlyZero(Portal.Min.Z, .002) && FMath::IsNearlyEqual(Portal.Max.Z, 3., .002);
+}
+
+bool AcVaultedChamber::IsShaftLid(const FAcEnvCell& Cell)
+{
+	return Cell.ShapeKey == 0x05850001 || Cell.ShapeKey == 0x058C0001 || Cell.ShapeKey == 0x058F0001;
+}
+
+FVector AcVaultedChamber::ShaftWallDirection(const FAcEnvCell& Cell)
+{
+	if (Cell.ShapeKey == 0x05850000)
+	{
+		// No entrance on an intermediate ring. Stagger its pair of veins
+		// around the well instead of stacking them on the same wall.
+		FRandomStream Stream(static_cast<int32>(GetTypeHash(FIntVector(Cell.AcPos))));
+		return FVector::ForwardVector.RotateAngleAxis(Stream.FRand() * 360., FVector::UpVector);
+	}
+	// The passage spills onto the near walk. Graze the far turn from
+	// below its overhang, favouring one side to break a symmetric tie.
+	if (Cell.ShapeKey == 0x058C0000)
+	{
+		if (const FAcEnvCellPortal* Door = Cell.Portals.FindByPredicate(IsShaftDoor))
+		{
+			const FVector Across = (Door->Min + Door->Max) * FVector(-1., 1., 0.);
+			return Across.GetSafeNormal().RotateAngleAxis(18., FVector::UpVector);
+		}
+	}
+	return FVector::ZeroVector;
+}
+
+// The shaft base and each short return describe the same inner opening.
+// Derive its frame on both pieces, independently of the passage at the far end.
+void AcVaultedChamber::FShaftProfile::Fit(const FAcEnvCell& Cell, TArray<FVector>& OutRim)
+{
+	const uint32 Family = Cell.ShapeKey >> 16;
+	// The faceted wells have the same inset doorway as the square shafts.
+	// Use the portal on both pieces since the flanking walls turn away.
+	bFacetedWell = Family == 0x61C || Family == 0x61D;
+	if (!bFacetedWell && Family != 0x585 && Family != 0x586 && Family != 0x58C && Family != 0x58F) { return; }
+	for (const FAcEnvCellPortal& Portal : Cell.Portals)
+	{
+		if ((Family == 0x585 || Family == 0x586) && Portal.bHasBounds &&
+			FMath::IsNearlyEqual(Portal.Min.Z, 5.5, .001) && FMath::IsNearlyEqual(Portal.Max.Z, 5.5, .001))
+		{
+			Throat = FBox(FVector(Portal.Min.X, -Portal.Max.Y, Portal.Min.Z) * 100.,
+				FVector(Portal.Max.X, -Portal.Min.Y, Portal.Max.Z) * 100.);
+			// The slope has two halves meeting on the axis. Split the collar's
+			// single long edge there too, even on the slightly asymmetric bays.
+			for (int32 Axis = 0; Axis < 2; ++Axis)
+			{
+				for (const FVector& Corner : {Throat.Min, Throat.Max})
+				{
+					FVector Point = Corner;
+					Point[Axis] = 0.;
+					OutRim.Add(Point);
+					for (const double End : {Throat.Min[Axis], Throat.Max[Axis]})
+					{
+						const int32 Count = FMath::Max(1, FMath::RoundToInt(FMath::Abs(End) / 21.));
+						for (int32 Step = 1; Step < Count; ++Step)
+						{
+							Point[Axis] = End * Step / Count;
+							OutRim.Add(Point);
+						}
+					}
+				}
+			}
+		}
+		if (!IsShaftDoor(Portal)) { continue; }
+		const FVector Center = (Portal.Min + Portal.Max) * FVector(50., -50., 0.);
+		const FRotator Turn(0., 90. - Center.Rotation().Yaw, 0.);
+		const FTransform& Chart = Doors.Emplace_GetRef(Turn, FVector(0., -450., 0.));
+		AppendInnerRim(Chart, OutRim);
+	}
+}
+
+static void RollShaftDoor(const FTransform& Chart, const FVector& Local, bool bFacetedWell,
+	FVector& OutPosition, FVector& OutNormal)
+{
+	const FVector Point = Chart.TransformPosition(Local);
+	const double Outside = FMath::Max3(-Point.Y, FMath::Abs(Point.X) - VaultHalfDoor, Point.Z - 300.);
+	if (Outside >= 76. || Point.Y >= 50. || Point.Z <= 0.) { return; }
+	// Complement the passage arch's fade through the 50 cm return.
+	// The floor and the outer ring stay on their existing samples.
+	const double Through = 1. - FMath::SmoothStep(0., 50., Point.Y);
+	const double Reach = Through * (1. - FMath::SmoothStep(0., 76., Outside));
+	const double Toe = FMath::SmoothStep(0., 54., Point.Z);
+	const double Side = FMath::Clamp(Point.X / VaultHalfDoor, -1., 1.);
+	const double Chip = FMath::PerlinNoise3D(Local / 54.);
+	FVector Cut = AcNarrowPassage::ChamberOffset(Point);
+	const double Crown = FMath::SmoothStep(172., 300., Point.Z);
+	const double Flare = Toe * (1. - Crown);
+	Cut.X += Flare * (Side * (10. + 6. * Chip) - .38 * Cut.X);
+	Cut.Y = Toe * (11. + 6. * Chip) * (1. - FMath::SmoothStep(0., 40., Outside));
+	if (bFacetedWell)
+	{
+		// Stone projection follows triangle planes. Ease the actual turn
+		// between the angled wall and straight jamb to a common tangent.
+		// A quadratic round adds a quarter of the sum of the two outward
+		// edge directions at its centre, fading to zero with zero slope.
+		const double Distance = FVector2D(FMath::Abs(Point.X) - VaultHalfDoor, Point.Y).Size();
+		constexpr double Radius = 28.;
+		const double Round = .25 * Radius * FMath::Square(FMath::Max(0., 1. - Distance / Radius));
+		const FVector AlongWall(.879 * Side, -.477, 0.);
+		Cut += (AlongWall + FVector::YAxisVector) * (Round * Flare);
+	}
+	OutPosition += Chart.InverseTransformVectorNoScale(Cut) * Reach;
+	const FVector Bevel(-Side, -.83 * FMath::Abs(Side), -Crown);
+	const double Roll = Toe * Through * (1. - FMath::SmoothStep(0., 49., Outside));
+	const FVector Target = Chart.InverseTransformVectorNoScale(Bevel.GetSafeNormal());
+	OutNormal = FMath::Lerp(OutNormal, Target, Roll).GetSafeNormal();
+}
+
+void AcVaultedChamber::FShaftProfile::Shape(const FTransform& Frame, const FVector& Local, FVector& OutPosition,
+	FVector& OutNormal, FVector& OutProjection) const
+{
+	for (const FTransform& Chart : Doors)
+	{
+		RollShaftDoor(Chart, Local, bFacetedWell, OutPosition, OutNormal);
+	}
+	const FVector P = OutProjection;
+	if (CourseBounds.IsValid)
+	{
+		// Unfold the upright strip into the ceiling chart. It begins on
+		// the exact underside UVs and carries on up the slope without
+		// projecting a flat chart straight up a vertical face.
+		const FVector Delta = Local - CourseBounds.GetCenter();
+		const FVector Extent = CourseBounds.GetExtent();
+		const FVector Radial(Delta.X / Extent.X, Delta.Y / Extent.Y, 0.);
+		const double Rise = FMath::Clamp(Local.Z - CourseBounds.Min.Z, 0., 2. * Extent.Z);
+		OutProjection -= Frame.TransformVectorNoScale(Radial * (.78 * Rise));
+
+		// Soften the change of pitch. Both faces use the same point
+		// field even on the diagonal joints at the four corners.
+		const double Distance = FMath::Abs(Local.Z - CourseBounds.Max.Z);
+		const double Rock = FMath::PerlinNoise3D(P / 87.);
+		const double Bend = 1. - FMath::SmoothStep(0., 1.6 * Extent.Z, Distance);
+		const FVector Inward = -(Radial * Radial * Radial * Radial * Radial).GetSafeNormal();
+		OutPosition += Inward * ((10. + 12. * Rock) * Bend);
+		const FVector Shoulder = (Inward - .34 * FVector::UpVector).GetSafeNormal();
+		OutNormal = FMath::Lerp(OutNormal, Shoulder, Bend).GetSafeNormal();
+	}
+	if (!Throat.IsValid) { return; }
+	const FVector Delta = Local - Throat.GetCenter();
+	if (Delta.Z < -65.) { return; }
+	const FVector Extent = Throat.GetExtent();
+	const FVector Radial(Delta.X / Extent.X, Delta.Y / Extent.Y, 0.);
+	// Carry the slope's stone up the vertical collar, with a nonzero
+	// texture run above the joint even though the opening stops tapering.
+	const double Rise = FMath::Max(0., Delta.Z);
+	const FVector Unfolded = P - Frame.TransformVectorNoScale(Radial * (47. + .88 * Rise));
+	OutProjection = FMath::Lerp(OutProjection, Unfolded, FMath::SmoothStep(-65., 0., Delta.Z));
+
+	// The walk's rolled shoulder extends farther than this short collar.
+	// Meet the pitch on a common contour and leave the walking rim alone.
+	const double Blend = 1. - FMath::SmoothStep(0., Delta.Z > 0. ? 42. : 65., FMath::Abs(Delta.Z));
+	const FVector Inward = -(Radial * Radial * Radial * Radial * Radial).GetSafeNormal();
+	const double Grain = FMath::PerlinNoise3D(P / 64.);
+	const FVector Contour = Local + Inward * (6. + 7. * Grain) + FVector::UpVector * (5. * Grain);
+	OutPosition = FMath::Lerp(OutPosition, Contour, Blend);
+	const FVector Shoulder = (Inward - .26 * FVector::UpVector).GetSafeNormal();
+	OutNormal = FMath::Lerp(OutNormal, Shoulder, Blend).GetSafeNormal();
+}
+
 TArray<FProcMeshSection> AcVaultedChamber::Build(const FAcEnvCell& Cell, const FRoom& Room)
 {
 	TArray<FVector> Rim;
@@ -229,25 +439,8 @@ TArray<FProcMeshSection> AcVaultedChamber::Build(const FAcEnvCell& Cell, const F
 		if (!(Room.Doors & (1 << Index))) { continue; }
 		const FVector Axis = VaultSides[Index];
 		const FRotator Turn(0., 90. - Axis.Rotation().Yaw, 0.);
-		for (const double Distance : {450., 500.})
-		{
-			const FTransform Chart(Turn, FVector(0., -Distance, 0.));
-			AcNarrowPassage::AppendChamberRim(Chart, Rim, true);
-		}
-		// The ledge runs past the jamb in a single polygon. Sample its
-		// overhang at the same intervals as the wall that meets it.
-		const FVector Across(Axis.Y, -Axis.X, 0.);
-		const int32 Steps = FMath::RoundToInt((450. - VaultHalfDoor) / 16.);
-		for (const double Side : {-1., 1.})
-		{
-			for (int32 Step = 1; Step < Steps; ++Step)
-			{
-				const double X = FMath::Lerp(VaultHalfDoor, 450., static_cast<double>(Step) / Steps);
-				const FVector Foot = Axis * 450. + Across * (Side * X);
-				Rim.Add(Foot);
-				Rim.Add(Foot + FVector::UpVector * 300.);
-			}
-		}
+		AppendInnerRim(FTransform(Turn, FVector(0., -450., 0.)), Rim);
+		AcNarrowPassage::AppendChamberRim(FTransform(Turn, FVector(0., -500., 0.)), Rim, true);
 	}
 	TArray<FProcMeshSection> Levels;
 	Levels.SetNum(3);

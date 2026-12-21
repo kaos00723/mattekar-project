@@ -53,10 +53,18 @@ struct FAcCreaturePilotDustPoint
 	float RadiusCm = 10.0f;
 };
 
-/** Floating-construct polish (fx-7 bindings): energy filaments bridging joint gaps, orbiting stone chips inside the gaps,
- *  and velocity-reactive falling dust shedding off floating undersides. */
+/** Floating-joint binding presentation style (fx-7 bindings.style). */
+enum class EAcCreatureBindingStyle : uint8
+{
+	Stone = 0,
+	Magma = 1,
+};
+
+/** Floating-construct polish (fx-7 bindings): fractured-stone joints with recessed glow and dust (Stone),
+ *  or viscous flowing molten-magma bridges binding floating basalt pieces together (Magma). */
 struct FAcCreaturePilotBindings
 {
+	EAcCreatureBindingStyle Style = EAcCreatureBindingStyle::Stone;
 	FLinearColor Colour = FLinearColor::White;
 	float Strength = 0.0f;
 	float WidthCm = 3.0f;
@@ -98,6 +106,7 @@ struct FAcCreaturePilotFx
 	static constexpr float MaxFlareSizeCm = 300.0f;
 	static constexpr float MaxFlareStrength = 8.0f;
 	static constexpr float MaxGlowWaveSpeed = 2.0f;
+	static constexpr float MaxMagmaFlow = 2.0f;
 	static constexpr float MaxWetFlowSpeed = 2.0f;
 	static constexpr float MaxWetDarkening = 0.6f;
 	static constexpr int32 MaxBindingLinks = 16;
@@ -117,6 +126,7 @@ struct FAcCreaturePilotFx
 	float GlowPulseDepth = 0.0f;
 	float SurfaceSpecular = 0.0f;
 	float GlowWaveSpeed = 0.0f;
+	float MagmaFlow = 0.0f;
 	float WetStrength = 0.0f;
 	float WetFlowSpeed = 0.0f;
 	float WetDarkening = 0.0f;

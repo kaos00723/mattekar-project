@@ -509,6 +509,11 @@ TArray<FString> PropParts(AcAuthoredProp::ERole Role, const UMeshComponent* Room
 		return {TEXT("fan_junction_calcite"), TEXT("fan_junction_resin")};
 	case ERole::FlamePillar:
 	case ERole::DarkCrystalSpire: return {TEXT("Part00")};
+	case ERole::SilkRise:
+	case ERole::SilkRight:
+	case ERole::SilkLeft:
+	case ERole::SilkArch:
+		return {TEXT("Part00"), TEXT("Part01"), TEXT("Part02"), TEXT("Part03")};
 	case ERole::StandingLantern: return {TEXT("iron"), TEXT("glass"), TEXT("flame")};
 	// The fire itself is the fire kit's (UAcFireComponent); these are the fixture and its fuel.
 	case ERole::StoneBrazier: return {TEXT("stone"), TEXT("fuel"), TEXT("ember")};
@@ -876,6 +881,14 @@ FString PropAsset(AcAuthoredProp::ERole Role, const FString& Part)
 	if (Role == AcAuthoredProp::ERole::DarkCrystalSpire)
 	{
 		return TEXT("/Game/Mattekar/Rendition/WorldArt/VolcanicCrystallinePillars/volcanic_glass_obelisk");
+	}
+	if (AcAuthoredProp::IsAnimatedSilk(Role))
+	{
+		using AcAuthoredProp::ERole;
+		const TCHAR* Shape = Role == ERole::SilkRise ? TEXT("rise") : Role == ERole::SilkRight ? TEXT("right") :
+			Role == ERole::SilkLeft ? TEXT("left") : TEXT("arch");
+		const FString Name = FString::Printf(TEXT("silk-%s-%s"), Shape, *Part);
+		return TEXT("/Game/Mattekar/Rendition/WorldArt/SilkWebs/") + Name + TEXT("/StaticMeshes/") + Name;
 	}
 	if (Role == AcAuthoredProp::ERole::SettlementMarker)
 	{

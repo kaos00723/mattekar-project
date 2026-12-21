@@ -5,6 +5,7 @@
 #include "AcCharacterTitleCatalog.h"
 #include "AcNativeUiEvent.h"
 #include "AcOriginalViewUiAppearance.h"
+#include "AcRetailCharacterText.h"
 #include "Math/UnrealMathUtility.h"
 
 static int32 NativeActorQuality(const AcCore::FAppraisalProfile& Profile, uint32 Key)
@@ -105,11 +106,34 @@ static bool AppendNativeActorRatings(const AcCore::FAppraisalProfile& Profile, b
 	return bHasDamage || bHasResistance;
 }
 
-static void AppendNativeActorMisc(const AcCore::FAppraisalProfile& Profile, bool bCharacter, FAcUiAppraisalEvent& Out)
+static void AppendNativeActorSociety(const AcCore::FAppraisalProfile& Profile, int32 ViewerSocietyMembership,
+	FAcUiAppraisalEvent& Out)
+{
+	// CharExamineUI::SetAppraiseInfo's first misc row (#8978): "Society:" and "Celestial Hand ~ Adept", toned by the
+	// viewer's own membership: in that society (own) or in another (rival).
+	AcRetailCharacter::FAcSociety Society;
+	if (!AcRetailCharacter::FindSociety(NativeActorQuality(Profile, AcRetailCharacter::SocietyMembershipProperty), Society))
+	{
+		return;
+	}
+	FString Value = Society.Name;
+	const FString Rank = AcRetailCharacter::SocietyRankName(NativeActorQuality(Profile, Society.StandingProperty));
+	if (!Rank.IsEmpty())
+	{
+		Value += TEXT(" ~ ") + Rank;
+	}
+	const uint8 Tone = (ViewerSocietyMembership & Society.Bit) ? AC_UI_EXAMINE_TONE_OWN_SOCIETY
+		: (ViewerSocietyMembership & 7) ? AC_UI_EXAMINE_TONE_RIVAL_SOCIETY : AC_UI_EXAMINE_TONE_PLAIN;
+	Out.Examine.Add({AC_UI_EXAMINE_LINE, Tone, TEXT("Society:"), MoveTemp(Value)});
+}
+
+static void AppendNativeActorMisc(const AcCore::FAppraisalProfile& Profile, bool bCharacter, int32 ViewerSocietyMembership,
+	FAcUiAppraisalEvent& Out)
 {
 	constexpr uint32 BaseArmorMask = 0x4000u;
 	if (bCharacter)
 	{
+		AppendNativeActorSociety(Profile, ViewerSocietyMembership, Out);
 		constexpr uint32 FollowersProperty = 35;
 		constexpr uint32 MonarchNameText = 21;
 		constexpr uint32 PatronNameText = 35;
@@ -163,7 +187,7 @@ static void AppendNativeActorMisc(const AcCore::FAppraisalProfile& Profile, bool
 	}
 }
 
-void AcProjectNativeActorExamine(const FAcNativeAppraisal& Source, FAcUiAppraisalEvent& Out)
+void AcProjectNativeActorExamine(const FAcNativeAppraisal& Source, int32 ViewerSocietyMembership, FAcUiAppraisalEvent& Out)
 {
 	const AcCore::FAppraisalProfile& Profile = Source.Profile;
 	if (!Profile.Creature)
@@ -188,7 +212,7 @@ void AcProjectNativeActorExamine(const FAcNativeAppraisal& Source, FAcUiAppraisa
 		{
 			AppendNativeCharacterHeadlines(Source, Out);
 		}
-		AppendNativeActorMisc(Profile, Out.bCharacterTitle, Out);
+		AppendNativeActorMisc(Profile, Out.bCharacterTitle, ViewerSocietyMembership, Out);
 	}
 	if (!Out.Examine.IsEmpty())
 	{

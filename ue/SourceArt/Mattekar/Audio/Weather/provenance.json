@@ -13,18 +13,6 @@
    "license_verified": "2026-10-09"
   },
   {
-   "file": "Freesound/446753__bluedelta__heavy-thunder-strike-no-rain-quadro.wav",
-   "sha256": "781ae3c9d4c7af1fef27864ddadb416103d80ff7464961ab16f1795361948c44",
-   "bytes": 35713480,
-   "retrieved": "2026-10-09",
-   "page": "https://freesound.org/people/BlueDelta/sounds/446753/",
-   "author": "BlueDelta",
-   "title": "Heavy Thunder Strike - no Rain - QUADRO.wav",
-   "license": "CC0-1.0",
-   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
-   "license_verified": "2026-10-09"
-  },
-  {
    "file": "Freesound/399656__bajko__sfx_thunder-blast.wav",
    "sha256": "02892354e7b07ac154d926011db37febbab2e09c8c8a47b4b0aa40887157eae0",
    "bytes": 4988570,
@@ -47,6 +35,90 @@
    "license": "CC0-1.0",
    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
    "license_verified": "2026-10-09"
+  },
+  {
+   "id": 574412,
+   "file": "Freesound/ThunderClose-574412.mp3",
+   "format": "Freesound HQ MP3 preview",
+   "sha256": "e711d96a4a25f7a6e0b011cd30ab0055885dd91132d7d85d04411c57a2962608",
+   "bytes": 408000,
+   "retrieved": "2026-12-20",
+   "page": "https://freesound.org/people/TRP/sounds/574412/",
+   "author": "TRP",
+   "title": "Thunder big crack explosive close ms 77mel 190903.flac",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "license_verified": "2026-12-20"
+  },
+  {
+   "id": 128307,
+   "file": "Freesound/ThunderClose-128307.mp3",
+   "format": "Freesound HQ MP3 preview",
+   "sha256": "a25653f91f7fe300d6cd3137427d4d4d2a42d514e0739a5d1c04f157cc7866d0",
+   "bytes": 574656,
+   "retrieved": "2026-12-20",
+   "page": "https://freesound.org/people/DiArchangeli/sounds/128307/",
+   "author": "DiArchangeli",
+   "title": "Thunder.wav",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "license_verified": "2026-12-20"
+  },
+  {
+   "id": 840628,
+   "file": "Freesound/ThunderNear-840628.mp3",
+   "format": "Freesound HQ MP3 preview",
+   "sha256": "3104c195a1c9b29533c724591d38dc279fb3765ad0711cf9cc0fff37fcad1547",
+   "bytes": 330501,
+   "retrieved": "2026-12-20",
+   "page": "https://freesound.org/people/loganzsound/sounds/840628/",
+   "author": "loganzsound",
+   "title": "Closeup Thunder Strike 01",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "license_verified": "2026-12-20"
+  },
+  {
+   "id": 536902,
+   "file": "Freesound/ThunderNear-536902.mp3",
+   "format": "Freesound HQ MP3 preview",
+   "sha256": "a4a6c673311987f0ecb0cbc3233a203b092e34e5522f23f316a6c37bfcacb38e",
+   "bytes": 513863,
+   "retrieved": "2026-12-20",
+   "page": "https://freesound.org/people/cognito%20perceptu/sounds/536902/",
+   "author": "cognito perceptu",
+   "title": "thunder sharp crack approaching.wav",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "license_verified": "2026-12-20"
+  },
+  {
+   "id": 536903,
+   "file": "Freesound/ThunderFar-536903.mp3",
+   "format": "Freesound HQ MP3 preview",
+   "sha256": "23f8f5ce29b8e554316a103725258307e8eb06fccedfc8720e4ad31939f6c3a7",
+   "bytes": 239818,
+   "retrieved": "2026-12-20",
+   "page": "https://freesound.org/people/cognito%20perceptu/sounds/536903/",
+   "author": "cognito perceptu",
+   "title": "thunder dry crack rumble.wav",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "license_verified": "2026-12-20"
+  },
+  {
+   "id": 577315,
+   "file": "Freesound/ThunderFar-577315.mp3",
+   "format": "Freesound HQ MP3 preview",
+   "sha256": "bb57416359cdf6218acc2b6afd323a1033cf0d8d1f4caf21e1a3f705ca6b4aa1",
+   "bytes": 788832,
+   "retrieved": "2026-12-20",
+   "page": "https://freesound.org/people/TRP/sounds/577315/",
+   "author": "TRP",
+   "title": "Thunder, single long rolling, distant, light rain, TORONTO, 2011.wav",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "license_verified": "2026-12-20"
   }
  ],
  "outputs": [
@@ -60,33 +132,78 @@
    "bytes": 1504044
   },
   {
+   "file": "thunder_close_1.wav",
+   "role": "thunder_close",
+   "source": "Freesound/ThunderClose-574412.mp3",
+   "source_sha256": "e711d96a4a25f7a6e0b011cd30ab0055885dd91132d7d85d04411c57a2962608",
+   "changes": "trimmed to 1.9-9.9 s, DC removed, resampled to 24000 Hz 16-bit stereo, faded in over 0.005 s and out over 2.2 s and peak-normalized",
+   "sha256": "e8e69477f906ef41ccd21c8c0876a4462a58c352ed34fc6e9d2f61cffa3014c5",
+   "bytes": 768040
+  },
+  {
+   "file": "thunder_close_2.wav",
+   "role": "thunder_close",
+   "source": "Freesound/ThunderClose-128307.mp3",
+   "source_sha256": "a25653f91f7fe300d6cd3137427d4d4d2a42d514e0739a5d1c04f157cc7866d0",
+   "changes": "trimmed to 0.0-11.0 s, DC removed, resampled to 24000 Hz 16-bit stereo, faded in over 0.005 s and out over 2.5 s and peak-normalized",
+   "sha256": "27c4a07e018e18e73ea1f01bd6df6d2e184759b3481eb5742d748dfdd7a31679",
+   "bytes": 1056044
+  },
+  {
    "file": "thunder_near_1.wav",
    "role": "thunder_near",
-   "source": "Freesound/446753__bluedelta__heavy-thunder-strike-no-rain-quadro.wav",
-   "source_sha256": "781ae3c9d4c7af1fef27864ddadb416103d80ff7464961ab16f1795361948c44",
-   "changes": "trimmed to 1.2-17.0 s, DC removed, resampled to 24000 Hz 16-bit stereo, faded in over 0.005 s and out over 5.0 s and peak-normalized",
-   "sha256": "0a6a2f514320c244cd31ff310a915b28c7d73b6fd6bfb916989ae6082888b3ad",
-   "bytes": 1516844
+   "source": "Freesound/ThunderNear-840628.mp3",
+   "source_sha256": "3104c195a1c9b29533c724591d38dc279fb3765ad0711cf9cc0fff37fcad1547",
+   "changes": "trimmed to 0.6-6.6 s, DC removed, resampled to 24000 Hz 16-bit stereo, faded in over 0.005 s and out over 1.8 s and peak-normalized",
+   "sha256": "860ae22cc4e8f797c022f709cfe09414d2ce25cf8a6abe00940732ba86d3caea",
+   "bytes": 576044
   },
   {
    "file": "thunder_near_2.wav",
    "role": "thunder_near",
+   "source": "Freesound/ThunderNear-536902.mp3",
+   "source_sha256": "a4a6c673311987f0ecb0cbc3233a203b092e34e5522f23f316a6c37bfcacb38e",
+   "changes": "trimmed to 7.1-15.6 s, DC removed, resampled to 24000 Hz 16-bit stereo, faded in over 0.005 s and out over 2.2 s and peak-normalized",
+   "sha256": "231493f54ca388858be09aa660685156a774f668c31a1030a73f028c04ad75d5",
+   "bytes": 816044
+  },
+  {
+   "file": "thunder_near_3.wav",
+   "role": "thunder_near",
    "source": "Freesound/399656__bajko__sfx_thunder-blast.wav",
    "source_sha256": "02892354e7b07ac154d926011db37febbab2e09c8c8a47b4b0aa40887157eae0",
-   "changes": "trimmed to 0.0-11.0 s, DC removed, resampled to 24000 Hz 16-bit stereo, faded in over 0.005 s and out over 3.0 s and peak-normalized",
-   "sha256": "3c1eb2c2d987e97f0cfbeb7e0e813abfe7dbdc7df899f3ee3076ca74035b2498",
-   "bytes": 1056044
+   "changes": "trimmed to 0.0-10.0 s, DC removed, resampled to 24000 Hz 16-bit stereo, faded in over 0.005 s and out over 2.5 s and peak-normalized",
+   "sha256": "5a8befa6c634e7c681421a1d6c26e1409b207b76c8e7ea453d2d9e4e4c32aca0",
+   "bytes": 960044
   },
   {
    "file": "thunder_far_1.wav",
    "role": "thunder_far",
+   "source": "Freesound/ThunderFar-536903.mp3",
+   "source_sha256": "23f8f5ce29b8e554316a103725258307e8eb06fccedfc8720e4ad31939f6c3a7",
+   "changes": "trimmed to 2.2-9.8 s, DC removed, resampled to 24000 Hz 16-bit stereo, faded in over 0.005 s and out over 2.0 s and peak-normalized",
+   "sha256": "4256856b1b8345a76eebaf20ea23ef7f88e79208ab944fb7939d7a0d09c3fc0c",
+   "bytes": 729644
+  },
+  {
+   "file": "thunder_far_2.wav",
+   "role": "thunder_far",
+   "source": "Freesound/ThunderFar-577315.mp3",
+   "source_sha256": "bb57416359cdf6218acc2b6afd323a1033cf0d8d1f4caf21e1a3f705ca6b4aa1",
+   "changes": "trimmed to 17.2-21.7 s, DC removed, resampled to 24000 Hz 16-bit stereo, faded in over 0.250 s and out over 1.4 s and peak-normalized",
+   "sha256": "f1b6f34beb2fbe94b1e8fe5915a7dc874946e960044aa3a499bc5544ce2e0936",
+   "bytes": 432044
+  },
+  {
+   "file": "thunder_far_3.wav",
+   "role": "thunder_far",
    "source": "Freesound/194364__dave-welsh__thunder-clap-owb-ky-441x16.wav",
    "source_sha256": "6495a690de50ee7c7b2021fc4914cecea3305e2025b782b70824aab5b5ffe37b",
-   "changes": "trimmed to 18.0-33.0 s, DC removed, high-passed at 60 Hz, resampled to 24000 Hz 16-bit stereo, faded in over 0.600 s and out over 5.0 s and peak-normalized",
-   "sha256": "d6e60df501297403be5c17b12654ebaaeee56527cba05af2656a787de8bd9dc6",
-   "bytes": 1440044
+   "changes": "trimmed to 18.0-28.5 s, DC removed, high-passed at 60 Hz, resampled to 24000 Hz 16-bit stereo, faded in over 0.250 s and out over 3.0 s and peak-normalized",
+   "sha256": "c5a87da124ac57598b1eed9dd2b2e2279af33a53cd1b9a82ad0fbb3e2b2e5973",
+   "bytes": 1008044
   }
  ],
- "recipe_sha256": "a6fe26f40c00beb15bcd87218340a5d7123ccdb99dc7b61db2c62d9c8e406c27",
- "script_sha256": "e812fa6b2c685b52906fad9ed324f534c848cde672dd15b4c92ef75db6fbbe70"
+ "recipe_sha256": "b5b3d66738c3ba695977984a06c1e4345984fad8911cc89f81e8894e2662e9a6",
+ "script_sha256": "ab3b3557f9d7927957d7f794e8eff9f26d4c3c8e80b5c70aa829d61c4cb6b423"
 }

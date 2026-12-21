@@ -1,9 +1,9 @@
 """Rebuild the world fern and the fern beside the boulder from public SourceArt (#4298).
 
-Native setups 02001064 (the world fern) and 02001065 (the same fern three times around a stone)
-are the forest fern's construction: connected, lobed pinnae on oval stalks, nested authored LODs
-and rooted wind frames. Their fern sections wear the forest fern's surface and wind
-(M_ForestTallFern); the stone keeps M_BiomeStone. Run in the editor, not during PIE:
+Native setups 02001064 and 02001067 share the broad, six-frond world fern.
+Setup 02001065 and GfxObj 010031AF keep three narrower clumps around a stone.
+Both use the forest fern's surface and wind (M_ForestTallFern). The stone
+keeps M_BiomeStone. Run in the editor outside PIE.
 
     py "<repo>/ue/Tools/import_world_fern.py"
 
@@ -95,8 +95,8 @@ def import_fern(asset, sections):
     install(mesh)
     editor = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
     editor.remove_collisions(mesh)
-    # Presentation only: native placement keeps the gameplay collision, the camera queries the
-    # lightest level, and the bend and flutter stay inside the padded bounds.
+    # Native placement keeps gameplay collision. The foliage save hook derives
+    # the camera core, and the bend and flutter stay inside the padded bounds.
     mesh.set_editor_property('lod_for_collision', 3)
     padding = records[0]['geometry']['maximum_wind_offset_cm']
     for name in ('positive_bounds_extension', 'negative_bounds_extension'):

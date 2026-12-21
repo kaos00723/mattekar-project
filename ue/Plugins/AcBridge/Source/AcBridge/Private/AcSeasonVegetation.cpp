@@ -82,8 +82,8 @@ void AcSeasonVegetation::BindAutumnCrown(UStaticMeshComponent& Mesh, const UAcWo
 	{
 		Mesh.SetCustomPrimitiveDataFloat(SpringPaletteIndex, 1.0f);
 	}
-	// Mounds, giant flowers and bank plants change colour but never feed the canopy leaf-drift emitter.
-	if (IsFloweringMound(ModelId) || IsGiantFlower(ModelId) || IsBankPlant(ModelId))
+	// Shrubs, flowers and bank plants change colour but never feed the canopy leaf-drift emitter.
+	if (IsFloweringMound(ModelId) || IsGiantFlower(ModelId) || IsBankPlant(ModelId) || IsEarlyWildflower(ModelId))
 	{
 		Mesh.SetCustomPrimitiveDataFloat(SpringPaletteIndex, Streamer.IsWinterClimateProtected(LandblockWord) ? 0.0f : 1.0f);
 		return;

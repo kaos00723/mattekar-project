@@ -36,6 +36,40 @@ def flower_signature(mesh, bloom):
     return result
 
 
+def verify_far_petals(reference, reduced):
+    # Each low-bush flower has four level tips at a distinct height. Verify
+    # all tip positions, colors and motion attributes and the total area.
+    def by_height(signature):
+        groups = {}
+        for face in signature.elements():
+            groups.setdefault(max(v[2] for v in face), []).append(face)
+        return groups
+
+    def area(triangle):
+        a, b, c = (vertex[:3] for vertex in triangle)
+        edges = math.dist(a, b), math.dist(b, c), math.dist(c, a)
+        half = sum(edges) / 2
+        return math.sqrt(max(0, half * math.prod(half - side for side in edges)))
+
+    original = by_height(reference)
+    far = by_height(reduced)
+    if original.keys() != far.keys():
+        raise RuntimeError('Low bush lost a bloom')
+    for height, source in original.items():
+        target = far[height]
+        if len(source) != 8 or len(target) != 2:
+            raise RuntimeError('Expected two far triangles per four-petal bloom')
+        tips = {v for face in source for v in face if v[2] == height}
+        actual = [v for face in target for v in face if v[2] == height]
+        if len(tips) != 4 or Counter(actual) != Counter(tips):
+            raise RuntimeError('Low bush changed petal tips or their motion attributes')
+        if not math.isclose(sum(map(area, target)), sum(map(area, source)), rel_tol=.001):
+            raise RuntimeError('Low bush changed bloom area')
+        roots = {min(face, key=lambda v: v[2])[2:] for face in source}
+        if any(min(face, key=lambda v: v[2])[2:] not in roots for face in target):
+            raise RuntimeError('Low bush changed bloom root height or motion attributes')
+
+
 def verify():
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world():
         raise RuntimeError('Stop PIE before checking saved mesh source settings')
@@ -47,14 +81,15 @@ def verify():
     source = Path(unreal.Paths.project_dir()) / 'SourceArt/Mattekar/Rendition/WorldArt/TemperateCorner'
     for asset, bloom in BLOOMS.items():
         mesh = unreal.load_asset(f'{ROOT}/{asset}/StaticMeshes/{asset}')
-        if mesh.get_num_lods() != 4 or mesh.get_editor_property('nanite_settings').enabled:
-            raise RuntimeError('Expected four non-Nanite bush LODs')
+        levels = 3
+        if mesh.get_num_lods() != levels or mesh.get_editor_property('nanite_settings').enabled:
+            raise RuntimeError(f'Expected {levels} non-Nanite LODs for {asset}')
         record = json.loads((source / (asset + '.provenance.json')).read_text())
         if mesh.get_num_triangles(0) != record['geometry']['triangles']:
             raise RuntimeError('LOD0 differs from the authored source triangle count')
         reference = flower_signature(_read(mesh), bloom)
         counts = []
-        for level in range(4):
+        for level in range(levels):
             count = mesh.get_num_triangles(level)
             if count <= 0 or (counts and count >= counts[-1]):
                 raise RuntimeError('Bush LOD triangle budgets do not decrease')
@@ -62,7 +97,10 @@ def verify():
             build = editor.get_lod_build_settings(mesh, level)
             if not build.use_full_precision_u_vs or build.generate_lightmap_u_vs:
                 raise RuntimeError('Bush LOD lost semantic UV precision')
-            if flower_signature(_read(mesh, level), bloom) != reference:
+            signature = flower_signature(_read(mesh, level), bloom)
+            if asset == 'temperate-low-bush' and level == 2:
+                verify_far_petals(reference, signature)
+            elif signature != reference:
                 raise RuntimeError(f'{asset} LOD{level} changed the flower geometry or attributes')
         master = f'{ROOT}/M_' + asset.replace('-', '_')
         materials = [unreal.load_asset(master)] + [unreal.load_asset(
@@ -71,7 +109,8 @@ def verify():
         authored_surface_tiers.verify_shader_maps(materials)
         packages.extend([mesh.get_path_name().split('.')[0],
                          *[m.get_path_name().split('.')[0] for m in materials]])
-        print('FLOWERING_BUSH_VERIFIED', asset, counts, 'flower triangles', sum(reference.values()))
+        print('FLOWERING_BUSH_VERIFIED', asset, counts, 'flower triangles near/far',
+              sum(reference.values()), sum(signature.values()))
     visited = set()
     while packages:
         package = packages.pop()

@@ -46,6 +46,15 @@ namespace AcUtil
 	// in the subsystem) and the world streamer -- hoisted on the second consumer (ADR 0010).
 	void EnableCameraCollision(UStaticMeshComponent* Mesh);
 
+	// A native DAT-exported scenery plant stops the camera at its trunk, not its leaves (#8963), as
+	// Remastered foliage does. A native mesh with a cut-out (masked) section is a plant: its camera body
+	// becomes the trunk core of its geometry (AcFoliageTrunkCore), simple-as-complex, and its cut-out
+	// triangles become its canopy (UAcFoliageCanopy), so the weather shelter test still finds the crown
+	// once it finds the trunk on WeatherBlocker. A mesh with a saved simple-as-complex core (Remastered
+	// foliage) or no masked section is left alone. Set once on the shared transient asset, before the
+	// component builds its physics state. True when the mesh carries the native foliage core.
+	bool UseNativeFoliageCameraCore(UStaticMesh& StaticMesh);
+
 	// The camera body of an authored Remastered mesh: its saved core or the two-sided triangle body native
 	// geometry gets, answering ECC_Camera only (weather shelter stays with the native source). Collision
 	// stays disabled here; the presentation owner enables the query while the mesh is drawn.

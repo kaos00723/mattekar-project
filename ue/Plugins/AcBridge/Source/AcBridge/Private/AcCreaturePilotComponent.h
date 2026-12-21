@@ -22,6 +22,7 @@ class USkeletalMesh;
 class UMaterialInstanceDynamic;
 class UTexture2D;
 class UInstancedStaticMeshComponent;
+class UProceduralMeshComponent;
 class UNiagaraComponent;
 class UMaterialParameterCollection;
 class UAcObjectMirror;
@@ -313,6 +314,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UInstancedStaticMeshComponent> BindingDustMesh = nullptr;
 	UPROPERTY(Transient)
+	TObjectPtr<UProceduralMeshComponent> BindingMagmaMesh = nullptr;
+	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BindingFilamentMaterial = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BindingMoteMaterial = nullptr;
@@ -320,6 +323,9 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> BindingPebbleMaterial = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BindingDustMaterial = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> BindingMagmaMaterial = nullptr;
+	int32 MagmaBuiltStrandCount = 0;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialParameterCollection> WeatherCollection = nullptr;
 };

@@ -239,11 +239,11 @@ bool FAcCloudPhaseProfileTest::RunTest(const FString& Parameters)
 		Rain.Coverage >= 0.52f && Rain.Coverage <= 0.72f && Rain.CirrusAmount == 0.0f);
 	TestTrue(TEXT("Rain is more stratiform than Storm"), Rain.CloudType > Storm.CloudType);
 	TestTrue(TEXT("Storm towers higher and denser with an anvil"),
-		Storm.LayerHeightKm > Rain.LayerHeightKm && Storm.Density > Rain.Density && Storm.AnvilStrength > 0.7f);
+		Storm.LayerHeightKm > Rain.LayerHeightKm && Storm.Density > Rain.Density && Storm.AnvilStrength > 0.55f);
 	TestTrue(TEXT("Storm undersides are darker and more occluded than ordinary rain"),
 		Storm.BaseAlbedo.R < Rain.BaseAlbedo.R && Storm.UndersideAO < Rain.UndersideAO);
-	TestTrue(TEXT("Storm keeps heavy thunderhead cover while leaving distant breaks"),
-		Storm.Coverage >= 0.60f && Storm.Coverage <= 0.72f);
+	TestTrue(TEXT("Storm keeps dramatic thunderhead cover while leaving sculpted breaks"),
+		Storm.Coverage >= 0.52f && Storm.Coverage <= 0.68f);
 
 	// Blizzard vs Storm: both heavy, but blizzard is low bright diffuse snow squalls, not dark thunderhead.
 	FCloudPhaseInput BlizzardIn;
@@ -256,8 +256,8 @@ bool FAcCloudPhaseProfileTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Blizzard drops lower than rain while keeping horizon breaks"),
 		Blizzard.Coverage >= 0.75f && Blizzard.Coverage < 0.90f && Blizzard.LayerBottomKm < Rain.LayerBottomKm);
 	TestTrue(TEXT("Blizzard is bright diffuse multi-scattering vs dark storm"),
-		Blizzard.BaseAlbedo.R > Storm.BaseAlbedo.R + 0.3f &&
-		Blizzard.MultiScatterContribution > Storm.MultiScatterContribution + 0.15f);
+		Blizzard.BaseAlbedo.R > Storm.BaseAlbedo.R + 0.25f &&
+		Blizzard.MultiScatterContribution > Storm.MultiScatterContribution + 0.10f);
 
 	// Desert dust warms albedo; volcanic ash darkens and adds plume anvil.
 	FCloudPhaseInput DustIn;

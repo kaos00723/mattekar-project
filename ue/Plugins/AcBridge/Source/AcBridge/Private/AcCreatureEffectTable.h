@@ -2,6 +2,7 @@
 
 #include "Containers/Array.h"
 #include "Containers/Map.h"
+#include "Containers/Set.h"
 #include "Containers/UnrealString.h"
 #include "HAL/Platform.h"
 #include "Math/Color.h"
@@ -39,6 +40,9 @@ public:
 	/** The look EmitterInfoId on an object drawing SetupId belongs to, or INDEX_NONE. */
 	int32 Classify(uint32 SetupId, uint32 EmitterInfoId) const;
 
+	/** True when SetupId has at least one emitter claimed by a creature effect look. */
+	bool ClaimsSetup(uint32 SetupId) const { return ClaimedSetups.Contains(SetupId); }
+
 	const FAcCreatureEffectLook* GetLook(int32 Look) const;
 	int32 GetLookCount() const { return Looks.Num(); }
 
@@ -56,4 +60,5 @@ private:
 	TArray<FAcCreatureEffectLook> Looks;
 	/** Keyed by Setup << 32 | emitter info. */
 	TMap<uint64, int32> Claims;
+	TSet<uint32> ClaimedSetups;
 };

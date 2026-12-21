@@ -6,7 +6,9 @@
 
 #include "AcBridgeLog.h"
 #include "AcDomainProfile.h"
+#include "AcFittedSigns.h"
 #include "AcHoldPacing.h"
+#include "AcHoltburgPresentationComponent.h"
 #include "AcItemReplacement.h"
 #include "AcItemReplacementComponent.h"
 #include "AcObjectMirror.h"
@@ -119,7 +121,13 @@ void UAcCharacterPresentationDomain::ApplyStaticItemRecolors(const AcBridgeFrame
 		// A weenie variant draws whatever texture set the object wears, so it never waits for one.
 		const bool bMaterialsUnknown = !bCustomizationChannelsComplete && AcItemReplacement::HasMaterials(Object.setup_id) &&
 			!AcItemReplacement::FindWeeniePayload(Object.setup_id, Object.weenie_class_id).IsSet();
-		if (OverrideIdx == nullptr && ShiftIdx == nullptr && Existing == nullptr && !bMaterialsUnknown)
+		const uint32 DefaultFace = AcFittedSigns::DefaultFace(Object.setup_id);
+		const bool bStaticSign = DefaultFace != 0;
+		if (bStaticSign && !bCustomizationChannelsComplete)
+		{
+			continue;
+		}
+		if (OverrideIdx == nullptr && ShiftIdx == nullptr && Existing == nullptr && !bMaterialsUnknown && !bStaticSign)
 		{
 			continue;
 		}
@@ -244,13 +252,19 @@ void UAcCharacterPresentationDomain::ApplyStaticItemRecolors(const AcBridgeFrame
 					Object.object_id, Object.setup_id, ItemMs, bSwitch, *Payload);
 			}
 		};
+		// This shop sign arrives as one static Setup. Release its mask before rebuilding the
+		// native slots so a later Classic switch restores the new face, even after a retry.
+		if (bStaticSign)
+		{
+			UAcHoltburgPresentationComponent::AttachShopSign(*Component, Object.setup_id, 0);
+		}
 		Component->EmptyOverrideMaterials();
 		// The recompose drops the weather wrappers; wrap the new finishes this frame (#2785).
 		if (FStaticSurfaceWeatherState* Weather = StaticSurfaceWeatherStates.Find(Object.object_id))
 		{
 			Weather->AppliedBlock.Reset();
 		}
-		if (Compose == nullptr || (OverrideIdx == nullptr && PaletteIndex == INDEX_NONE))
+		if (Compose == nullptr || (!bStaticSign && OverrideIdx == nullptr && PaletteIndex == INDEX_NONE))
 		{
 			UAcItemReplacementComponent::SetRecolor(*Component, Payload, {});
 			StaticItemRecolors.Remove(Object.object_id);
@@ -288,6 +302,12 @@ void UAcCharacterPresentationDomain::ApplyStaticItemRecolors(const AcBridgeFrame
 					Component->SetMaterial(Slot, Material);
 				}
 			}
+		}
+		if (bStaticSign && bComplete)
+		{
+			const uint32* Face = Retarget.Find(DefaultFace);
+			UAcHoltburgPresentationComponent::AttachShopSign(*Component, Object.setup_id,
+				Face ? *Face : DefaultFace);
 		}
 		UAcItemReplacementComponent::SetRecolor(*Component, Payload, ItemMaterials);
 		StaticItemRecolors.Add(Object.object_id, {Component, TArray<TWeakObjectPtr<UMaterialInterface>>(ItemMaterials),

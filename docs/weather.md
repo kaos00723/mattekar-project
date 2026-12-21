@@ -138,15 +138,21 @@ invalid bank logs a warning and leaves weather silent, and it never holds back a
   0.3 at 0.95), and shelter low-passes it from 20 kHz down to 1.4 kHz, which is how "under a
   roof" is produced. A source recording with a roof or surface in it would sound sheltered
   everywhere.
-- **Thunder:** rare and exciting rather than constant (listener direction). Each strike is
-  shaped deterministically from its (epoch, seq) (`AcWeatherAudio::ShapeThunder`):
-  - 67.5% are too far away to hear: a flash only.
-  - 25% are a faint, dull rumble: a far take at 0.10-0.22 volume, low-passed to 0.9-1.8 kHz.
-  - 7.5% are the real thing. A bolt under 750 m plays a near take (a crack), a farther one a
-    far take (a roll). Volume is 0.48 at the nearest bolt, falling to 0.45x of that at
-    1400 m, and an air-absorption low-pass sweeps from 16 kHz to 2.5 kHz.
-  - Takes run 11-16 s, so rolls do not pile up at the 8-22 s storm cadence. Reduced flashes
-    make thunder quieter, and shelter caps the low-pass the same way it caps the rain bed's.
+- **Thunder:** matched to strike kind and distance (`AcWeatherAudio::ShapeThunder`,
+  `AcWeatherAudio::PickThunderTake`, #8958) across three CC0 recording tiers in `manifest.json`:
+  - `thunder_close` (`< 520 m`, explosive very-close cracks; index 1+ reserved for rare ultra-close
+    bolts `< 385 m`),
+  - `thunder_near` (`520-960 m`, crisp mid-distance cracks with restrained tails), and
+  - `thunder_far` (`>= 960 m` and intracloud sheets, rolling distant rumbles; only the farthest
+    horizon sheets occasionally flash silently).
+  - Arrival delay follows a perceptual quadratic curve (`AcLightningBolt::ThunderArrivalDelaySeconds`,
+    ~0.12-0.65 s close CG, ~0.72-2.07 s far CG, ~0.40-1.85 s sheets) so bolts feel connected to
+    their boom. Volume (`ac.weather.ThunderVolume`, default `0.65`) and air-absorption low-pass
+    scale with distance; reduced flashes lower volume (`0.56x`), and shelter caps the low-pass the
+    same way it caps the rain bed's.
+  - Takes run 4.5-11 s so rolls do not pile up at the 8-22 s storm cadence. Close and near takes
+    strip quiet leading padding on load (`AcWeatherAudio::TrimThunderLeadIn`) while distant rumbles
+    keep their natural swell.
 
 Retail plays its own rain and thunder from the storm-sky PhysicsScripts (rain Wave
 `0x0A00038B` every 2.8 s, thunder `0x0A0004D0`-`D2`). In Remastered those client dispatches are
@@ -185,8 +191,37 @@ so DLSS, TSR, and FSR receive true sky-pixel cloud motion vectors with no zero-v
 Cloud travel integrates Weather's smoothed prevailing XY wind: 400 m/s at full strength (heavy
 storm), on a quadratic curve (49 m/s at strength 0.35), compensating world-origin rebases cleanly
 and driving a subtle wind-scaled boiling/shear phase (`DetailPhase`, paused at
-`ForceWindStrength 0`). Cloud motion does not sample the faster local foliage/rain gusts. Active
-storm strikes also emit a localized in-cloud sheet-lightning glow at the deterministic strike cell.
+`ForceWindStrength 0`). Cloud motion does not sample the faster local foliage/rain gusts. Distant
+horizon clouds trace out to ~165 km with progressive 3D shape mip pre-filtering (`14-82 km`) so
+storm and rain decks sweep naturally down to distant ridges instead of leaving a clear horizon gap.
+
+### Storm lightning
+
+During thunderstorms (`AcPrecipitationCycle` heavy squalls -- 6 of every 30 rainy minutes -- or
+forced Storm state), `UAcWeatherDomain` generates deterministic branching lightning strikes
+(`AcLightningBoltMesh.{h,cpp}`, `AcWeatherDomainLightning.cpp`, #8958):
+
+- **Procedural bolts (`M_AcLightningBolt`):** additive unlit camera-facing ribbons rendered via a
+  single `UProceduralMeshComponent` in `MTP_AfterDOF` (no DoF smear, no fog/cloud-fog washing,
+  partial `EyeAdaptationInverse` scaling). Strikes mix ~65% cloud-to-ground forked bolts
+  (2-3 branch tiers + terrain touchdown flare via `UAcWorldStreamer::GetTerrainHeightAtAcCm`, framed
+  at 4.5-12.5 km so bolts visibly burst out of the ~2.2 km storm cloud underside) and ~35%
+  intracloud spider channels crawling horizontally across the storm belly (7.5-13 km). Each strike
+  plays a stepped-leader reveal, bright return stroke, 1-3 trunk restrikes, and ionized afterglow
+  (or one non-strobing unimodal bell when Reduce Lightning Flashes is on).
+- **Localized two-scale volumetric cloud illumination (`AcCloudField.ush`):** pushes
+  `LightningFlashPosKm`, `LightningFlashIntensity`, `LightningFlashAxis`, and `LightningFlashCore`
+  to `M_AcVolumetricCloud` (auto-exposure compensated at dusk/night via `NightBlend`), lighting a
+  tight channel core pocket plus localized storm-cell scatter with dark foreground belly
+  silhouetting rather than flooding the upper sky.
+- **Directional world flash (`LightningLight`):** a transient, shadowless `UDirectionalLightComponent`
+  (`bAtmosphereSunLight = false`, zeroed when idle or inside enclosed dungeons) aimed downward from
+  each strike's azimuth so wet terrain, grass, ocean ripples, trees, buildings, and distant ridges
+  catch cool blue-white directional light (`ac.weather.LightningSceneIntensity`, physical lux,
+  scaled by `NightBlend`, distance, strike kind, shelter, and `0.2x` for reduced flashes).
+- **Audition controls:** `ac.LightingMenu` ("Fog and weather") includes one-click **Lightning**,
+  **Fork (CG)**, and **Sheet (Cloud)** triggers beside the weather presets, backed by
+  `ac.weather.TriggerLightning [cg|sheet]`.
 
 Biome foliage and the temperate conifer consume the same Wetness history with ACCV roof
 exposure: bark absorbs more light and leaves get restrained wet highlights on upward
@@ -291,6 +326,13 @@ both forces back to the clock.
 | `ac.weather.ForceWindStrength` | Test only: `-1` authored or `0..1` normalized strength (`0.35` light breeze, `0.9` windy day, `1` heavy storm); not metres/sec |
 | `ac.weather.DebugWind` | Log the resolved vector and target strength once per second |
 | `ac.weather.ForceLightning` | Test only: set `0->1` for one event, then `0` to re-arm |
+| `ac.weather.TriggerLightning` | Console command: trigger one forward-framed strike immediately (`cg`/`fork`/`0`, `sheet`/`spider`/`1`, or auto mix) |
+| `ac.weather.ForceLightningType` | Test only: `-1` auto mix, `0` cloud-to-ground fork, `1` intracloud spider sheet |
+| `ac.weather.LightningBoltBrightness` | HDR emissive brightness multiplier for procedural lightning bolt ribbons (`12.0` default) |
+| `ac.weather.LightningCloudGlow` | Multiplier for localized in-cloud volumetric lightning illumination (`1.0` default) |
+| `ac.weather.LightningSceneIntensity` | Peak directional world-flash illuminance in lux (`180.0` daytime default; scaled at night and by distance/kind/shelter) |
+| `ac.weather.ThunderVolume` | Master thunder gain multiplier on the Weather bus (`0.65` default) |
+| `ac.weather.DebugThunder` | Log each thunder trigger tier, take, gain, and low-pass decision on `LogAcAudio` (`0` off, `1` on) |
 | `ac.weather.CaptureNextLightning` | Test only: capture the next full or reduced lightning frame under `Saved/Screenshots` |
 | `ac.weather.CaptureMotionFrames` | Test only: capture 16 in-process frames at 4 Hz |
 | `ac.weather.DebugShelter` | Draw the 3x3 rays/hits and log coverage, smoothing, collision path, and exposure |

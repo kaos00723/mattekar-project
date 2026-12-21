@@ -257,11 +257,12 @@ bool AcReadCreaturePilotMaterialMaps(const FString& Directory, FAcCreaturePilotM
 	// what glows in its own light (a creature's eyes, in colour, held at a fixed on-screen brightness),
 	// mail.png is where the shared mail rings draw (armour, ADR 0056), wet.png is where the wet ichor
 	// coat draws (fx-6), faces.png holds the retail looks' faces (faces.json) and faces-glow.png what
-	// glows under each of them.
+	// glows under each of them. ao.png is the occlusion baked from the payload's mesh (#8962); without it
+	// the master's white default occludes nothing.
 	struct FOptionalMap { const TCHAR* File; const TCHAR* Parameter; bool bSRGB; };
 	for (const FOptionalMap& Map : {FOptionalMap{TEXT("regions-skin-cloth-metal.png"),TEXT("RegionMask"),false},
 		FOptionalMap{TEXT("emissive.png"),TEXT("EmissiveMap"),true}, FOptionalMap{TEXT("mail.png"),TEXT("MailMask"),false},
-		FOptionalMap{TEXT("wet.png"),TEXT("WetMask"),false},
+		FOptionalMap{TEXT("wet.png"),TEXT("WetMask"),false}, FOptionalMap{TEXT("ao.png"),TEXT("AoMap"),false},
 		FOptionalMap{TEXT("faces.png"),TEXT("FaceMap"),true}, FOptionalMap{TEXT("faces-glow.png"),TEXT("FaceGlowMap"),true}})
 	{
 		if (!AcPayloadMapExists(Directory,Map.File)) { continue; }

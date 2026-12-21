@@ -5,7 +5,7 @@
 Mattekar runs on one of two backends (ADR 0059).
 
 **Native** is the default in the editor and the only backend in player builds. The UE5
-process (64-bit) is the AC client: it speaks the game's UDP protocol to an ACE server (GDLE is untested),
+process (64-bit) is the AC client: it speaks the game's UDP protocol to an ACE or GDLE server,
 decodes every message into its own object, qualities and inventory model, and runs the
 player's and remote objects' physics and motion, ported to match retail. That core is engine-free
 C++ (the `AcClientCore` module, also built outside the engine for differential tests); the

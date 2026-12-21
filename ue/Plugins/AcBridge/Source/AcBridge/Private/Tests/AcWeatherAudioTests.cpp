@@ -52,7 +52,8 @@ bool FAcWeatherSoundBankTest::RunTest(const FString&)
 		const FAcRuntimeSoundData& Rain = Shipped->GetRain();
 		TestTrue(TEXT("The rain bed is long enough not to sound like a loop"),
 			Rain.FrameCount >= Rain.SampleRate * 15);
-		TestTrue(TEXT("It has near thunder"), !Shipped->GetThunder(EAcThunderRange::Near).IsEmpty());
+		TestTrue(TEXT("It has close thunder"), !Shipped->GetThunder(EAcThunderRange::Close).IsEmpty());
+		TestTrue(TEXT("near thunder"), !Shipped->GetThunder(EAcThunderRange::Near).IsEmpty());
 		TestTrue(TEXT("and far thunder"), !Shipped->GetThunder(EAcThunderRange::Far).IsEmpty());
 	}
 	else
@@ -127,72 +128,87 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWeatherThunderRulesTest,
 bool FAcWeatherThunderRulesTest::RunTest(const FString&)
 {
 	using namespace AcWeatherAudio;
-	TestEqual(TEXT("The nearest bolt is near"), ClassifyThunder(300.0f), EAcThunderRange::Near);
+	TestEqual(TEXT("The nearest bolt is close"), ClassifyThunder(300.0f), EAcThunderRange::Close);
+	TestEqual(TEXT("A mid-distance bolt is near"), ClassifyThunder(700.0f), EAcThunderRange::Near);
 	TestEqual(TEXT("The farthest bolt is far"), ClassifyThunder(1400.0f), EAcThunderRange::Far);
 
 	EAcThunderRange Range = EAcThunderRange::Near;
-	const int32 First = PickThunderTake(7, 3, 3, 2, EAcThunderRange::Near, Range);
+	const int32 First = PickThunderTake(7, 3, 2, 3, 2, EAcThunderRange::Near, 700.0f, Range);
 	EAcThunderRange Again = EAcThunderRange::Far;
-	TestEqual(TEXT("A strike always picks the same take"), PickThunderTake(7, 3, 3, 2, EAcThunderRange::Near, Again), First);
+	TestEqual(TEXT("A strike always picks the same take"),
+		PickThunderTake(7, 3, 2, 3, 2, EAcThunderRange::Near, 700.0f, Again), First);
 	TestTrue(TEXT("from its own range"), First >= 0 && First < 3 && Range == EAcThunderRange::Near);
 	bool bVaries = false;
 	for (uint32 Seq = 1; Seq < 32; ++Seq)
 	{
-		bVaries |= PickThunderTake(7, Seq, 3, 2, EAcThunderRange::Near, Range) != First;
+		bVaries |= PickThunderTake(7, Seq, 2, 3, 2, EAcThunderRange::Near, 700.0f, Range) != First;
 	}
 	TestTrue(TEXT("Successive strikes vary the take"), bVaries);
-	TestTrue(TEXT("An empty range borrows the other"),
-		PickThunderTake(7, 3, 0, 2, EAcThunderRange::Near, Range) >= 0 && Range == EAcThunderRange::Far);
-	TestEqual(TEXT("No takes at all is silence"), PickThunderTake(7, 3, 0, 0, EAcThunderRange::Far, Range), INDEX_NONE);
+	TestEqual(TEXT("Standard close bolts use the regular close take (index 0)"),
+		PickThunderTake(7, 3, 2, 3, 2, EAcThunderRange::Close, 450.0f, Range), 0);
+	TestEqual(TEXT("Rare ultra-close bolts unlock the mega-strike take (index 1)"),
+		PickThunderTake(7, 3, 2, 3, 2, EAcThunderRange::Close, 320.0f, Range), 1);
+	TestTrue(TEXT("An empty close tier falls back to near"),
+		PickThunderTake(7, 3, 0, 3, 2, EAcThunderRange::Close, 400.0f, Range) >= 0 && Range == EAcThunderRange::Near);
+	TestTrue(TEXT("An empty near tier borrows far"),
+		PickThunderTake(7, 3, 0, 0, 2, EAcThunderRange::Near, 700.0f, Range) >= 0 && Range == EAcThunderRange::Far);
+	TestEqual(TEXT("No takes at all is silence"),
+		PickThunderTake(7, 3, 0, 0, 0, EAcThunderRange::Far, 1200.0f, Range), INDEX_NONE);
 
-	// Most strikes are silent or a faint rumble; the loud ones are the occasional event.
-	int32 Silent = 0;
-	int32 Distant = 0;
-	int32 Loud = 0;
-	float LoudestDistant = 0.0f;
-	float QuietestLoud = 1.0f;
-	for (uint32 Seq = 1; Seq <= 400; ++Seq)
+	// Cloud-to-ground strikes carry audible thunder matched to visual distance across three tiers:
+	// explosive close strikes, snappy near/mid strikes, and distant rumbles / intracloud sheets.
+	const FAcThunderVoice Once = ShapeThunder(7, 11, 650.0f, 1.0f, false, false);
+	const FAcThunderVoice Twice = ShapeThunder(7, 11, 650.0f, 1.0f, false, false);
+	TestTrue(TEXT("A strike always sounds the same"),
+		Once.bAudible == Twice.bAudible && Once.Volume == Twice.Volume && Once.Pitch == Twice.Pitch);
+
+	const FAcThunderVoice CloseCg = ShapeThunder(7, 11, 320.0f, 1.0f, false, false);
+	const FAcThunderVoice NearCg = ShapeThunder(7, 11, 700.0f, 1.0f, false, false);
+	const FAcThunderVoice FarCg = ShapeThunder(7, 11, 1400.0f, 1.0f, false, false);
+	const FAcThunderVoice SheetClose = ShapeThunder(7, 11, 450.0f, 1.0f, false, true);
+	TestTrue(TEXT("A very close CG bolt uses the close tier with bright headroom"),
+		CloseCg.bAudible && CloseCg.Range == EAcThunderRange::Close &&
+		CloseCg.Volume > 1.0f && CloseCg.LowPassHz > 14000.0f);
+	TestTrue(TEXT("A mid-distance CG bolt uses the near tier"),
+		NearCg.bAudible && NearCg.Range == EAcThunderRange::Near &&
+		NearCg.Volume < CloseCg.Volume && NearCg.LowPassHz < CloseCg.LowPassHz);
+	TestTrue(TEXT("A far CG bolt rolls deeper and quieter than a near strike"),
+		FarCg.bAudible && FarCg.Range == EAcThunderRange::Far &&
+		FarCg.LowPassHz < NearCg.LowPassHz && FarCg.Volume < NearCg.Volume &&
+		FarCg.Volume >= 0.55f);
+	TestTrue(TEXT("Intracloud sheet thunder stays a warmer sky rumble clearly above rain"),
+		SheetClose.bAudible && SheetClose.Range == EAcThunderRange::Far &&
+		SheetClose.Volume < CloseCg.Volume && SheetClose.Volume >= 0.50f);
+
+	int32 SilentFarSheets = 0;
+	for (uint32 Seq = 1; Seq <= 200; ++Seq)
 	{
-		const FAcThunderVoice Voice = ShapeThunder(7, Seq, 1000.0f, 1.0f, false);
-		if (!Voice.bAudible)
+		if (!ShapeThunder(7, Seq, 1380.0f, 1.0f, false, true).bAudible)
 		{
-			++Silent;
-		}
-		else if (Voice.LowPassHz > 2000.0f)
-		{
-			++Loud;
-			QuietestLoud = FMath::Min(QuietestLoud, Voice.Volume);
-		}
-		else
-		{
-			++Distant;
-			LoudestDistant = FMath::Max(LoudestDistant, Voice.Volume);
+			++SilentFarSheets;
 		}
 	}
-	// 67.5 / 25 / 7.5% of 400 seeded strikes (263 / 97 / 40 with this hash). Each bound fails if a
-	// share drifts by a few points, so the faint-to-loud ratio is pinned too.
-	TestTrue(TEXT("About two thirds of lightning is too far to hear"), Silent > 245 && Silent < 285);
-	TestTrue(TEXT("A quarter is a faint rumble"), Distant > 90 && Distant < 110);
-	TestTrue(TEXT("Loud thunder is the rare case"), Loud > 25 && Loud < 48);
-	TestTrue(TEXT("and always louder than a distant rumble"), QuietestLoud > LoudestDistant);
-	const FAcThunderVoice Once = ShapeThunder(7, 11, 500.0f, 1.0f, false);
-	const FAcThunderVoice Twice = ShapeThunder(7, 11, 500.0f, 1.0f, false);
-	TestTrue(TEXT("A strike always sounds the same"), Once.bAudible == Twice.bAudible && Once.Volume == Twice.Volume);
+	TestTrue(TEXT("Only a small share of very distant intracloud sheets flash silently"),
+		SilentFarSheets > 15 && SilentFarSheets < 70);
 
-	uint32 LoudSeq = 0;
-	for (uint32 Seq = 1; Seq <= 400 && LoudSeq == 0; ++Seq)
+	// Lead-in trimmer strips silent padding before the first strong transient without emptying valid audio.
+	FAcRuntimeSoundData Padded;
+	Padded.SampleRate = 24000;
+	Padded.NumChannels = 1;
+	Padded.FrameCount = 24000;
+	Padded.Pcm.SetNumZeroed(24000);
+	for (int32 i = 4800; i < 24000; ++i)
 	{
-		const FAcThunderVoice Voice = ShapeThunder(7, Seq, 300.0f, 1.0f, false);
-		LoudSeq = Voice.bAudible && Voice.LowPassHz > 2000.0f ? Seq : 0;
+		Padded.Pcm[i] = 16000;
 	}
-	const FAcThunderVoice Near = ShapeThunder(7, LoudSeq, 300.0f, 1.0f, false);
-	const FAcThunderVoice Far = ShapeThunder(7, LoudSeq, 1400.0f, 1.0f, false);
-	TestEqual(TEXT("A loud near bolt plays a crack"), Near.Range, EAcThunderRange::Near);
-	TestTrue(TEXT("Distance dulls and quiets a loud bolt"), Far.LowPassHz < Near.LowPassHz && Far.Volume < Near.Volume);
-	TestEqual(TEXT("Full shelter muffles it like the rain bed"),
-		ShapeThunder(7, LoudSeq, 300.0f, 0.18f, false).LowPassHz, RainLowPassHz(1.0f));
+	const FAcRuntimeSoundData Trimmed = TrimThunderLeadIn(Padded, 0.14f, 0.35f);
+	TestTrue(TEXT("Lead-in trimmer removes leading silence"), Trimmed.FrameCount < Padded.FrameCount - 3000);
+	TestEqual(TEXT("Trimmed start fades smoothly from zero"), Trimmed.Pcm[0], static_cast<int16>(0));
+
+	TestEqual(TEXT("Full shelter muffles thunder like the rain bed"),
+		ShapeThunder(7, 11, 300.0f, 0.18f, false, false).LowPassHz, RainLowPassHz(1.0f));
 	TestTrue(TEXT("Reduced flashes keep thunder quieter"),
-		ShapeThunder(7, LoudSeq, 300.0f, 1.0f, true).Volume < Near.Volume);
+		ShapeThunder(7, 11, 320.0f, 1.0f, true, false).Volume < CloseCg.Volume);
 
 	// Remastered owns weather sound, so retail's storm-sky rain and thunder are not voiced there.
 	TestTrue(TEXT("Remastered drops retail sky rain"), IsReplacedRetailWeather(0x0A00038Bu, false));

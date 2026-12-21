@@ -13,6 +13,14 @@ namespace AcExcavatedPassageMesh
 {
 enum class ELowerFit : uint8 { None, Ramp, Landing, Crossing, Elbow, ElbowToConnector, Straight, Reducer };
 
+/** Sample the raised roof along the centre line of a quarter turn. */
+FVector ElbowCrown(double TurnDegrees);
+/** The straight part of an elbow arm before its socket. */
+FVector ElbowApproachCrown(bool bWest);
+
+/** Sample the central roof of a tee or crossing, clear of the broken lintels. */
+FVector JunctionCrown(FVector2D Station, bool bFourWay);
+
 /** A fitted mouth and its short connector share a sculpt in BayFrame (identity for the mouth). */
 TArray<FProcMeshSection> Build(const FAcEnvCell& Cell, bool bBend, const FTransform* BayFrame = nullptr, bool bDescent = false,
 	ELowerFit LowerFit = ELowerFit::None, uint32 RockfallVariant = 0, uint32 CrownVariant = 0);

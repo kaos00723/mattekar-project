@@ -64,8 +64,7 @@ public:
 	static bool IsPresented(const UMeshComponent& Source);
 	/** Whether a town remaster draws its own model in Source's place (ReplaceSource), whatever World Art shows. */
 	static bool ReplacesSource(const UMeshComponent& Source);
-	/** Under Remastered World Art, the sign rig (Setup 0x02000290) shows the shared oak sign
-	 *  with its shop painting or default pinned notices; unsupported faces keep the retail sign. */
+	/** Remastered oak rig or round wall sign. Unsupported faces retain the retail sign. */
 	static void AttachShopSign(UMeshComponent& Source, uint32 SetupId, uint32 FaceTexture,
 		FName Socket = NAME_None);
 	void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;

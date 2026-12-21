@@ -45,6 +45,7 @@
 #include "AcDungeonDressing.h"
 #include "AcEarthTunnel.h"
 #include "AcEarthDoorReducer.h"
+#include "AcEarthPillars.h"
 #include "AcSanctuaryDungeon.h"
 #include "AcDrudgeCitadel.h"
 #include "AcHoltburgCommonPropComponent.h"
@@ -91,6 +92,7 @@
 #include "AcAssetLibrary.h"
 #include "AcObjectMirror.h"
 #include "AcEffectsDomain.h"
+#include "AcEnvCellEnclosure.h"
 #include "AcFrameContext.h"
 #include "AcPresentationFrameDomain.h"
 #include "AcLightingController.h"
@@ -431,9 +433,11 @@ static void DressCellProp(UMeshComponent& Prop, uint32 Model, uint32 FullCellId,
 		AcDungeonChandelierFit::RegisterRetail(*Prop.GetOwner(), FullCellId, StaticIndex);
 	}
 	const bool bTombChandelier = Model == 0x02000081 && (FullCellId == 0x01F30214 || FullCellId == 0x01F30229);
-	const UMeshComponent* Shell = bHiveFixture || bTombChandelier || Model == AcDrudgeCitadel::CeilingBeamModel
+	const bool bPillar = AcEarthPillars::Fit(Cell, Cell.Statics[StaticIndex]).IsSet();
+	const UMeshComponent* Shell = bHiveFixture || bTombChandelier || bPillar || Model == AcDrudgeCitadel::CeilingBeamModel
 		? FindBuiltShell(Actors, ShellTransforms) : nullptr;
 	UAcAuthoredPropComponent::Attach(Prop, Model, true, false, 0, bHiveFixture ? Shell : nullptr);
+	if (bPillar && Shell) { UAcEarthPillarBinding::Bind(*Shell, Prop); }
 	// This flat inlay sits on the native paving. Keep its half-centimetre separation
 	// above the hall's flags when the open floor takes that kit.
 	if (Model == 0x01000D82 && Cell.ShapeKey == 0x00650000 && AcDrudgeHall::FloorSlots(Cell) && AcDrudgeHall::MatchesSurroundings(Cell, FindCell))
@@ -998,7 +1002,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 				UAcItemReplacementComponent::Attach(*Mesh, S.ModelId, 0, false, false);
 				ApplySurfaceWeatherMaterials(Mesh, FullCellId >> 16,
 					0.0f, /*SnowBindingClass=*/2);
-				if (VegetationWind && C->TryGetSeenOutside(bCellSeenOutside) && !bCellSeenOutside)
+				if (VegetationWind && C->TryGetSeenOutside(bCellSeenOutside) && !bCellSeenOutside && !AcEnvCellEnclosure::IsBuildingRoom(State().EnvCellsByCell, FullCellId)) // a dungeon, not a building's basement
 				{
 					VegetationWind->AddEnclosedWorldArt(*Mesh);
 				}

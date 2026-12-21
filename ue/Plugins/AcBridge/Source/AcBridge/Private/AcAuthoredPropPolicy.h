@@ -77,6 +77,7 @@ enum class ERole
 	DisplayBattleAxe, DisplayScimitar, DisplaySimi, DisplayLongSword, DisplayYari, DisplayDagger,
 	// The hanging coal brazier and its 1.37x twin, one model (batch 17).
 	CoalBrazier, TallBrazier, DarkCrystalSpire, FarmedSnowPine, FlowerWreath,
+	SilkRise, SilkRight, SilkLeft, SilkArch,
 	// Ruins, stones and relics of the wilds and dungeons, ranked by landblock over the statics and the server's
 	// spawns (batch 18).
 	StoneSign, BrokenMenhir, MenhirStump, Candelabra, BrokenTable, GateFrame, FlatRock, RockPile, TikiTorch,
@@ -536,6 +537,8 @@ inline constexpr FRoleEntry RoleEntries[] =
 	{0x02000348, ERole::CoalBrazier}, {0x02000349, ERole::CoalBrazier}, {0x0200034A, ERole::CoalBrazier}, {0x02000347, ERole::CoalBrazier},
 	{0x02000355, ERole::TallBrazier}, {0x02000356, ERole::TallBrazier}, {0x02000357, ERole::TallBrazier}, {0x02000358, ERole::TallBrazier},
 	{0x020015CE, ERole::DarkCrystalSpire},
+	{0x02000CCA, ERole::SilkRise}, {0x02000CCB, ERole::SilkRight},
+	{0x02000CCC, ERole::SilkLeft}, {0x02000CCD, ERole::SilkArch},
 	{0x02000BC9, ERole::FarmedSnowPine}, {0x02000BCA, ERole::FlowerWreath}, {0x02000BD0, ERole::FlowerWreath},
 	// The taller twin of 0x02000BC9 uses the same farmed pine with a vertical fit in PartMount.
 	{0x02000BD1, ERole::FarmedSnowPine},
@@ -931,10 +934,19 @@ inline bool IsSkeletalForge(uint32_t Id)
 	return HasForgeHeat(Value) || Value == ERole::LockpickForge || Value == ERole::FletchingForge;
 }
 
+inline bool IsAnimatedSilk(ERole Value)
+{
+	return Value == ERole::SilkRise || Value == ERole::SilkRight || Value == ERole::SilkLeft || Value == ERole::SilkArch;
+}
+
 /** A fixture the mirror spawns on its runtime rig (a skeletal actor) that still takes an authored kit. */
 inline bool HasSkeletalSource(uint32_t Id)
 {
 	const auto Value = Role(Id);
+	if (IsAnimatedSilk(Value))
+	{
+		return true;
+	}
 	// The Jojii shrines, the robed guardian statues, the gatestones and the sandstone altar (the Master's
 	// Lectern) are also server NPCs (creature weenies), which the mirror spawns on a rig; their landblock
 	// copies are static and take the kit the usual way. The monolith is the 'Pillar' creatures too. The lever candle's

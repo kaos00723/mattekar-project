@@ -190,9 +190,9 @@ bool AcCreaturePilotPayload::Read(const FString& Directory, FAcCreaturePilotPayl
 	if (Fx && Fx->FurSwayCm > 0 && !Out.Split.Render.bVertexColors)
 	{ OutError = TEXT("fx.json fur_sway_cm needs the mesh's per-vertex sway weights"); return false; }
 	// A pulse or cloth-tinted glow operates on emissive.png; wet_coat operates on wet.png.
-	if (Fx && (Fx->GlowPulsePeriod > 0 || Fx->bEmissiveTintCloth || Fx->GlowWaveSpeed > 0) &&
+	if (Fx && (Fx->GlowPulsePeriod > 0 || Fx->bEmissiveTintCloth || Fx->GlowWaveSpeed > 0 || Fx->MagmaFlow > 0) &&
 		!AcPayloadMapExists(Directory,TEXT("emissive.png")))
-	{ OutError = TEXT("fx.json glow_pulse, glow_wave_speed and emissive_tint_cloth need emissive.png"); return false; }
+	{ OutError = TEXT("fx.json glow_pulse, glow_wave_speed, magma_flow and emissive_tint_cloth need emissive.png"); return false; }
 	if (Fx && Fx->WetStrength > 0 && !AcPayloadMapExists(Directory,TEXT("wet.png")))
 	{ OutError = TEXT("fx.json wet_coat needs wet.png"); return false; }
 	if (Fx)
@@ -206,6 +206,7 @@ bool AcCreaturePilotPayload::Read(const FString& Directory, FAcCreaturePilotPayl
 		OutRead.GlowPulseDepth = Fx->GlowPulseDepth;
 		OutRead.SurfaceSpecular = Fx->SurfaceSpecular;
 		OutRead.GlowWaveSpeed = Fx->GlowWaveSpeed;
+		OutRead.MagmaFlow = Fx->MagmaFlow;
 		OutRead.WetStrength = Fx->WetStrength;
 		OutRead.WetFlowSpeed = Fx->WetFlowSpeed;
 		OutRead.WetDarkening = Fx->WetDarkening;
@@ -245,6 +246,10 @@ USkeletalMesh* AcCreaturePilotPayload::Build(FAcCreaturePilotPayloadRead& Read, 
 		if (Read.GlowWaveSpeed > 0.0f)
 		{
 			Material->SetScalarParameterValue(TEXT("GlowWaveSpeed"),Read.GlowWaveSpeed);
+		}
+		if (Read.MagmaFlow > 0.0f)
+		{
+			Material->SetScalarParameterValue(TEXT("MagmaFlow"),Read.MagmaFlow);
 		}
 		if (Read.bEmissiveTintCloth)
 		{

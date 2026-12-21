@@ -121,14 +121,14 @@ def evidence(groups, finishes, roles, rows, statuses, standable, direct):
     return families, findings
 
 
-def earthen_climbs(rooms, cells, portals):
-    """Trace complete flights through straights, turns, reducers and dead ends.
+def earthen_routes(rooms, cells, portals, *, include_level=False, junctions=False):
+    """Trace flights, all passage runs, or groups of directly linked junctions.
 
-    Open bays have already joined the separate panels of each turn. Stop at
-    chambers and junctions, so two branches never claim the same approach.
+    Open bays have already joined each tile's panels. Keep approaches
+    separate from junctions so branches never claim the same tile.
     """
     grade = 0x12A
-    profiles = {grade, 0x125, 0x128, 0x129, 0x17F, 0x41C}
+    profiles = {0x126, 0x183} if junctions else {grade, 0x125, 0x128, 0x129, 0x17F, 0x41C}
     pieces = {room[0]: room for room in rooms if all(cells[c][0] >> 16 in profiles for c in room)}
     owner = {c: key for key, piece in pieces.items() for c in piece}
     links = {}
@@ -136,10 +136,10 @@ def earthen_climbs(rooms, cells, portals):
         # Both halves of a split doorway can face the same opening.
         exits = {(c, poly, other) for c in piece for poly, other in portals.get(c, ())
                  if owner.get(other) != key}
-        if len({(c, poly) for c, poly, _ in exits}) <= 2:
-            neighbours = {owner[other] for _, _, other in exits if other in owner}
-            if len(neighbours) <= 2:
-                links[key] = neighbours
+        branching = len({(c, poly) for c, poly, _ in exits}) >= 3
+        neighbours = {owner[other] for _, _, other in exits if other in owner}
+        if branching == junctions and (junctions or len(neighbours) <= 2):
+            links[key] = neighbours
     remaining = set(links)
     for key in sorted(links):
         if key not in remaining:
@@ -151,15 +151,16 @@ def earthen_climbs(rooms, cells, portals):
                 if other in remaining and node in links[other]:
                     remaining.remove(other)
                     run.append(other)
-        if len(run) > 1 and any(cells[c][0] >> 16 == grade for node in run for c in pieces[node]):
+        if len(run) > 1 and (junctions or include_level or
+                             any(cells[c][0] >> 16 == grade for node in run for c in pieces[node])):
             yield tuple(sorted(c for node in run for c in pieces[node]))
 
 
-def layouts(families, cells, frames, boxes, patches, portals, *, climbs=False):
+def layouts(families, cells, frames, boxes, patches, portals, *, climbs=False, passages=False, junctions=False):
     result = defaultdict(list)
     rooms = connected_rooms(families, cells, frames, boxes, patches, portals)
-    if climbs:
-        rooms = earthen_climbs(rooms, cells, portals)
+    if climbs or passages or junctions:
+        rooms = earthen_routes(rooms, cells, portals, include_level=passages, junctions=junctions)
     for room in rooms:
         # Include undrawn connecting tiles in the geometry, never as survey gaps.
         identities = {c: families.get(c, (cells[c][0], ())) for c in room}
@@ -192,14 +193,19 @@ def samples(copies, findings, families, stops):
         yield best
 
 
-def targets(ordered, findings, families, stops, top, anchors):
-    """An anchor selects every estimated floor gap in every copy, even when ranks change."""
+def targets(ordered, findings, families, stops, top, anchors, *, passages=False):
+    """Passage anchors check whole runs for lighting. Other anchors select floor gaps."""
     missing = anchors - findings.keys()
     if missing:
         raise ValueError(f"Outside the set: {', '.join(map(audit.hex_id, sorted(missing)))}")
+    if passages:
+        outside = anchors.difference(c for copies in ordered for room in copies for c in room)
+        if outside:
+            raise ValueError(f"Outside an Earthen passage or junction group in this view: {', '.join(map(audit.hex_id, sorted(outside)))}")
     for rank, copies in enumerate(ordered, 1):
         if anchors and any(not anchors.isdisjoint(room) for room in copies):
-            yield from (c for room in copies for c in room if findings[c].floor and not findings[c].direct)
+            yield from (c for room in copies for c in room
+                        if (findings[c].floor or passages) and not findings[c].direct and findings[c].kind != "closed")
         elif rank <= top:
             yield from samples(copies, findings, families, stops)
 
@@ -328,16 +334,23 @@ def main():
     parser.add_argument("report", type=Path)
     parser.add_argument("--assets", type=Path, default=profile.DEFAULT_ASSETS)
     parser.add_argument("--out", type=Path, help="default: a rooms directory under the run")
-    parser.add_argument("--earthen-climbs", action="store_true",
+    routes = parser.add_mutually_exclusive_group()
+    routes.add_argument("--earthen-climbs", action="store_true",
                         help="group full-length Earthen ramps and their approaches between junctions")
+    routes.add_argument("--earthen-passages", action="store_true",
+                        help="group Earthen passages between junctions, including level runs")
+    routes.add_argument("--earthen-junctions", action="store_true",
+                        help="group directly connected Earthen tees and crossings without their approach passages")
     parser.add_argument("--direct", type=Path, action="append", default=[], help="cell-level checks CSV, last wins")
     parser.add_argument("--check", type=int, default=0, help="sample up to three floors per top layout in PIE")
     parser.add_argument("--check-layout", type=lambda value: int(value, 16), action="append", default=[],
-                        metavar="CELL", help="check remaining floor gaps in all copies of this cell's layout")
+                        metavar="CELL", help="check floor gaps (whole passage or junction groups in those views) in every copy")
     args = parser.parse_args()
     if args.check < 0:
         parser.error("--check must be nonnegative")
-    folder = args.out or args.report / ("climbs" if args.earthen_climbs else "rooms")
+    view = ("junctions" if args.earthen_junctions else "passages" if args.earthen_passages
+            else "climbs" if args.earthen_climbs else "rooms")
+    folder = args.out or args.report / view
     meta = runs.load_meta(args.report)
     current = runs.stamp(assets=args.assets)
     finishes = {int(s, 16) for s in meta["finishes"]}
@@ -359,11 +372,17 @@ def main():
     statuses = marks.load(meta["set"])
     stops = atlas_numbers(args.report)
     families, findings = evidence(groups, finishes, roles, rows, statuses, standable, direct)
-    ordered = ranked(layouts(families, cells, frames, boxes, patches, portals, climbs=args.earthen_climbs), findings)
+    ordered = ranked(layouts(families, cells, frames, boxes, patches, portals,
+                             climbs=args.earthen_climbs, passages=args.earthen_passages,
+                             junctions=args.earthen_junctions), findings)
     folder.mkdir(parents=True, exist_ok=True)
     if args.check or args.check_layout:
-        selected = list(targets(ordered, findings, families, stops, args.check, set(args.check_layout)))
-        print(f"Checking {len(selected)} floors in PIE", flush=True)
+        try:
+            selected = list(targets(ordered, findings, families, stops, args.check, set(args.check_layout),
+                                    passages=args.earthen_passages or args.earthen_junctions))
+        except ValueError as error:
+            parser.error(str(error))
+        print(f"Checking {len(selected)} cells in PIE", flush=True)
         for row in check(selected, cells, frames, portals, current):
             direct[int(row["cell"], 16)] = row
         _, findings = evidence(groups, finishes, roles, rows, statuses, standable, direct)

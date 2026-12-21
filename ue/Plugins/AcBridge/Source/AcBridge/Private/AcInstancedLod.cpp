@@ -166,6 +166,18 @@ UInstancedStaticMeshComponent* AcInstancedLod::NewComponent(UObject& Outer)
 	return NewObject<UHierarchicalInstancedStaticMeshComponent>(&Outer);
 }
 
+void AcInstancedLod::SeedVariation(UInstancedStaticMeshComponent& Component, uint64 StableKey)
+{
+	// A 64-bit finalizer spreads neighbouring keys (adjacent landblocks, the same model) apart.
+	uint64 Mixed = StableKey + 0x9E3779B97F4A7C15ull;
+	Mixed = (Mixed ^ (Mixed >> 30)) * 0xBF58476D1CE4E5B9ull;
+	Mixed = (Mixed ^ (Mixed >> 27)) * 0x94D049BB133111EBull;
+	Mixed ^= Mixed >> 31;
+	const int32 Seed = static_cast<int32>(static_cast<uint32>(Mixed >> 32));
+	// Zero asks the engine to pick a seed of its own.
+	Component.InstancingRandomSeed = Seed != 0 ? Seed : 1;
+}
+
 void AcInstancedLod::DeferTreeBuild(UInstancedStaticMeshComponent& Component)
 {
 	if (UHierarchicalInstancedStaticMeshComponent* Hierarchical = Cast<UHierarchicalInstancedStaticMeshComponent>(&Component))

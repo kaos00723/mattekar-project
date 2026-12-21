@@ -77,6 +77,37 @@ if (WaveSpeed > 0.001) {
     Breath = pow(Breath, 1.35);
 }
 float3 BaseGlow = Map.rgb;
+if (MagmaFlow > 0.001) {
+    float FlowMask = saturate((1.0 - Map.a) * 1.8);
+    float BaseHeat = max(BaseGlow.r, max(BaseGlow.g, BaseGlow.b));
+    if (FlowMask > 0.01 && BaseHeat > 0.01) {
+        float T = Time * MagmaFlow;
+        float3 P = Position * 0.14;
+        float3 Warp = float3(
+            sin(P.z * 1.45 + T * 1.25 + Phase * 6.283),
+            cos(P.z * 1.25 - T * 1.05 + Phase * 4.17),
+            sin(P.x * 1.30 + P.y * 1.15 + T * 0.85)
+        ) * 0.68;
+        float3 Q = P + Warp + float3(0.0, 0.0, T * 1.05);
+        float C1 = sin(Q.x * 2.1 + sin(Q.z * 2.2 + Q.y * 1.6));
+        float C2 = cos(Q.y * 2.7 - sin(Q.z * 2.6 - Q.x * 1.9));
+        float C3 = sin((Q.x - Q.y) * 3.8 + Q.z * 3.6 + T * 1.85);
+        float Surge = saturate(0.48 + 0.32 * C1 + 0.24 * C2 + 0.20 * C3);
+        float3 B = Position * 0.22 + float3(0.0, 0.0, T * 0.88);
+        float Boil = saturate(0.5 + 0.5 * sin(B.x * 2.6 + cos(B.y * 2.4 + T * 1.4)) * cos(B.z * 3.2 + T * 1.9));
+        Boil = pow(Boil, 2.0);
+        float Slag = smoothstep(0.42, 0.80, saturate(0.5 - 0.5 * C1 * C2 + 0.30 * C3));
+        float Temp = saturate(BaseHeat * lerp(0.28, 1.42, Surge) + Boil * 0.46 * BaseHeat - Slag * 0.60 * BaseHeat);
+        // True linear-space volcanic blackbody ramp (deep cherry -> vivid magma orange -> hot gold core).
+        float3 DeepRed = float3(0.22, 0.004, 0.0005);
+        float3 LavaOrange = float3(0.95, 0.095, 0.002);
+        float3 HotGold = float3(1.00, 0.36, 0.015);
+        float3 Flowing = lerp(DeepRed, LavaOrange, smoothstep(0.06, 0.58, Temp));
+        Flowing = lerp(Flowing, HotGold, smoothstep(0.56, 1.00, Temp));
+        float LumaBoost = lerp(0.38, 1.36, Surge) + Boil * 0.34;
+        BaseGlow = lerp(BaseGlow, Flowing * saturate(BaseHeat * 1.18) * LumaBoost, FlowMask);
+    }
+}
 if (TintClothOn > 0.5 && LiveCloth.a > 0.5) {
     float Peak = max(BaseGlow.r, max(BaseGlow.g, BaseGlow.b));
     float Mid = min(BaseGlow.r, max(BaseGlow.g, BaseGlow.b));
@@ -369,6 +400,7 @@ def emissive(material, base, face_inputs, pre_pos, base_output=''):
                      'Depth': scalar(material, 'GlowPulseDepth', 0.0, -900, 1360),
                      'Position': pre_pos,
                      'WaveSpeed': scalar(material, 'GlowWaveSpeed', 0.0, -900, 1420),
+                     'MagmaFlow': scalar(material, 'MagmaFlow', 0.0, -900, 1450),
                      'TintClothOn': scalar(material, 'EmissiveTintCloth', 0.0, -900, 1540),
                      'LiveCloth': (live_cloth, 'RGBA'),
                      **face_inputs}, -650, 940)
@@ -429,6 +461,35 @@ def fur_wind(material):
                   includes=('/Plugin/AcBridge/Private/AcWindField.ush',))
 
 
+MAGMA_HEAVE = """[branch] if (MagmaFlow <= 0.001) return float3(0.0, 0.0, 0.0);
+float4 Em = EmissiveMap.SampleLevel(EmissiveMapSampler, Uv, 0);
+float FlowMask = saturate((1.0 - Em.a) * 1.8);
+float Lava = max(Em.r, max(Em.g, Em.b)) * FlowMask;
+if (Lava <= 0.04) return float3(0.0, 0.0, 0.0);
+float T = Time * MagmaFlow;
+float3 P = PrePos * 0.14;
+float B1 = sin(P.z * 2.1 + T * 1.55 + sin(P.x * 2.4 - P.y * 2.0));
+float B2 = cos(P.x * 3.0 - P.z * 2.5 - T * 2.10 + cos(P.y * 2.7));
+float Heave = pow(saturate(0.54 + 0.32 * B1 + 0.22 * B2), 1.45);
+float ScaleLen = max(length(ScaleAxis), 0.05);
+float Amount = smoothstep(0.08, 0.72, Lava) * (0.75 + 3.45 * Heave) * ScaleLen;
+return normalize(NormalWS) * Amount;"""
+
+
+def magma_heave(material, coordinates):
+    """Pressurized outward volcanic swell strictly over molten lava fissures/blisters (EmissiveMap) when MagmaFlow > 0."""
+    inputs = {
+        'EmissiveMap': texture_object(material, 'EmissiveMap', -420, 2140),
+        'Uv': coordinates,
+        'PrePos': node(material, unreal.MaterialExpressionPreSkinnedPosition, -420, 2220),
+        'NormalWS': node(material, unreal.MaterialExpressionVertexNormalWS, -420, 2280),
+        'ScaleAxis': object_scale(material, -420, 2340),
+        'MagmaFlow': scalar(material, 'MagmaFlow', 0.0, -420, 2400),
+        'Time': node(material, unreal.MaterialExpressionTime, -420, 2460),
+    }
+    return custom(material, 'MagmaHeave', MAGMA_HEAVE, unreal.CustomMaterialOutputType.CMOT_FLOAT3, inputs, 180, 2220)
+
+
 def data_parameter(material, name, x, y):
     """A texture object parameter the recolour reads texel by texel (Load), defaulting to a black data texture."""
     parameter = node(material, unreal.MaterialExpressionTextureObjectParameter, x, y)
@@ -457,10 +518,10 @@ def recolour(material, base, coordinates, source):
 
 
 def authored_pbr_graph(material, neutral):
-    """The authored payload's four map samples (BaseColor, NormalMap, RoughnessMap, MetallicMap, keyed by parameter
-    name), its recoloured base colour (recolour(): use it, not the BaseColor sample) and its world-space normal,
-    turned to the side the camera sees: the shared front of the PBR masters. Returns (samples, facing, coordinates,
-    colour)."""
+    """The authored payload's map samples (BaseColor, NormalMap, RoughnessMap, MetallicMap, AoMap, keyed by parameter
+    name, and its Occlusion value), its recoloured base colour (recolour(): use it, not the BaseColor sample) and its
+    world-space normal, turned to the side the camera sees: the shared front of the PBR masters. Returns (samples,
+    facing, coordinates, colour)."""
     coordinates = node(material, unreal.MaterialExpressionTextureCoordinate, -1300, 0)
     coordinates.set_editor_property('coordinate_index', 0)
     # A surface swap (#3254) samples every map at another pixel's UV; the mip follows the drawn UV's own footprint,
@@ -484,6 +545,7 @@ def authored_pbr_graph(material, neutral):
         wire(ddx, '', sample, 'DDX(UVs)')
         wire(ddy, '', sample, 'DDY(UVs)')
         samples[parameter] = sample
+    occlusion_sample(material, samples, source, ddx, ddy)
     # The export reflects X and flips UV V. Its bitangent is consequently the
     # negative reflected Blender bitangent: invert tangent-normal Y once here.
     scale = node(material, unreal.MaterialExpressionConstant3Vector, -420, 390)
@@ -507,6 +569,29 @@ def authored_pbr_graph(material, neutral):
     facing = surface_weather_graph.visible_side_normal(material, to_world, 360, 220)
     colour = recolour(material, samples['BaseColor'], coordinates, source)
     return samples, facing, coordinates, colour
+
+
+def occlusion_sample(material, samples, source, ddx, ddy):
+    """The payload's baked occlusion (AoMap, ao.png at half the roughness map's size, #8962), white where a payload has
+    none: adds the AoMap sample and its Occlusion value to samples."""
+    ao = node(material, unreal.MaterialExpressionTextureSampleParameter2D, -650, 880)
+    ao.set_editor_property('parameter_name', 'AoMap')
+    ao.set_editor_property('texture', data_texture('T_CreaturePilotAoDefault', (255, 255, 255, 255)))
+    ao.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+    ao.set_editor_property('mip_value_mode', unreal.TextureMipValueMode.TMVM_DERIVATIVE)
+    wire(source, '', ao, 'UVs')
+    wire(ddx, '', ao, 'DDX(UVs)')
+    wire(ddy, '', ao, 'DDY(UVs)')
+    samples['AoMap'] = ao
+    samples['Occlusion'] = (ao, 'R')
+
+
+def ambient_occlusion(material, occlusion):
+    """The payload's baked occlusion (occlusion_sample()'s Occlusion) raised to AoStrength. The #8962 pilot (tusker-plate,
+    broad-sword, night) read the baked map as faint at 1; 2 makes the plate rims and the crossguard joint read."""
+    return custom(material, 'AmbientOcclusion', 'return pow(max(Occlusion, 0.001), max(Strength, 0));',
+                  unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+                  {'Occlusion': occlusion, 'Strength': scalar(material, 'AoStrength', 2.0, -220, 1160)}, -40, 1120)
 
 
 def interpolated(material, kind, x, y):
@@ -763,6 +848,255 @@ def build_blood_drool():
     material_weather_intent.require(material, ROOT + '/M_CreatureBloodDrool')
     unreal.EditorAssetLibrary.save_loaded_asset(material)
     print('CREATURE_BLOOD_DROOL_READY ' + material.get_path_name())
+
+
+def build_magma_bridge():
+    """M_CreatureMagmaBridge: viscous, continuously flowing molten-magma joint bridges for fx-7 bindings.style='magma'
+    (AcCreaturePilotBindings procedural mesh). Seamless cylindrical magma currents scroll along UV.y from upper/core
+    boulders into lower/limb boulders, with dark charred volcanic basalt slag ribbons clinging near the rock collars
+    and tearing open into incandescent orange-gold molten cores through the stretched necks."""
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    edit = unreal.MaterialEditingLibrary
+    material = unreal.load_asset(ROOT + '/M_CreatureMagmaBridge')
+    if material is None:
+        material = tools.create_asset('M_CreatureMagmaBridge', ROOT, unreal.Material, unreal.MaterialFactoryNew())
+    surface_code = r'''
+float NeckHeat = saturate(VCol.r);
+float Seed = VCol.g;
+float StretchHeat = saturate(VCol.b);
+float Thick = saturate(VAlpha);
+float Angle = Uv.x * 6.2831853;
+float2 Ring = float2(cos(Angle), sin(Angle));
+// Strictly constant per-strand speed: never multiply Time by a frame-varying parameter like StretchHeat,
+// or stretching a limb jumps the phase by Time * dStretch and rapidly scrolls the texture.
+float FlowSpeed = 1.45 + (1.0 - Thick) * 0.25;
+float FlowV = Uv.y * 3.0 - Time * FlowSpeed + Seed * 19.3;
+// Seamless cylindrical domain-warped lava convection along the strand.
+float W1 = sin(Ring.x * 2.4 + FlowV * 1.45 + sin(Ring.y * 2.1 - FlowV * 0.90));
+float W2 = cos(Ring.y * 2.9 - FlowV * 2.05 + cos(Ring.x * 2.3 + FlowV * 1.20));
+float W3 = sin((Ring.x - Ring.y) * 3.6 + FlowV * 3.25 + Time * 0.95);
+float Field = saturate(0.50 + 0.30 * W1 + 0.24 * W2 + 0.16 * W3);
+// Charred volcanic basalt slag ribbons ride the outer surface and tear open into fiery molten lava
+// where the bridge necks down or stretches during limb swings.
+float CrustBias = lerp(0.20, 0.48, Thick) * lerp(1.16, 0.64, NeckHeat) * (1.0 - 0.32 * StretchHeat);
+float Molten = smoothstep(CrustBias, CrustBias + 0.34, Field);
+float HotCore = smoothstep(0.62, 0.94, Field + 0.12 * NeckHeat + 0.12 * StretchHeat);
+float Rim = pow(1.0 - saturate(dot(normalize(NormalWS), normalize(CamVec))), 1.75);
+// Match M_CreaturePilotPbr linear-space volcanic blackbody exactly (rich crimson -> lava orange -> hot gold,
+// never pale bleached cream).
+float3 Crust = float3(0.018, 0.006, 0.005);
+float3 DeepRed = float3(0.24, 0.004, 0.0005);
+float3 Orange = float3(0.95, 0.088, 0.0018);
+float3 Gold = float3(1.00, 0.31, 0.010);
+float3 Lava = lerp(DeepRed, Orange, smoothstep(0.06, 0.58, Molten));
+Lava = lerp(Lava, Gold, HotCore * 0.78);
+float3 Col = lerp(Crust, Lava, Molten * (1.0 - Rim * 0.32));
+float Glow = Molten * lerp(0.65, 1.45, HotCore) * (0.82 + 0.24 * NeckHeat + 0.20 * StretchHeat) * (1.0 - Rim * 0.28);
+return float4(Col, Glow);
+'''
+    wpo_code = r'''
+float Neck = saturate(VCol.r);
+float Seed = VCol.g;
+float Angle = Uv.x * 6.2831853;
+float2 Ring = float2(cos(Angle), sin(Angle));
+float FlowV = Uv.y * 3.4 - Time * 2.25 + Seed * 19.3;
+float Ripple = sin(FlowV * 2.1 + Ring.x * 2.4) * 0.6 + cos(FlowV * 3.3 - Ring.y * 2.6) * 0.4;
+return normalize(NormalWS) * (Ripple * 0.85 * Neck);
+'''
+    with batch(material) as graph:
+        clear_expressions(material)
+        quiet(material, 'blend_mode', unreal.BlendMode.BLEND_OPAQUE)
+        uv = node(material, unreal.MaterialExpressionTextureCoordinate, -760, -180)
+        vcol = node(material, unreal.MaterialExpressionVertexColor, -760, -80)
+        normal_ws = node(material, unreal.MaterialExpressionVertexNormalWS, -760, 40)
+        cam_vec = node(material, unreal.MaterialExpressionCameraVectorWS, -760, 140)
+        time_node = node(material, unreal.MaterialExpressionTime, -760, 240)
+        glow_param = scalar(material, 'BridgeGlow', 1.35, -200, 320)
+        surf = custom(
+            material, 'MagmaBridgeSurface', surface_code, unreal.CustomMaterialOutputType.CMOT_FLOAT4,
+            {'Uv': uv, 'VCol': vcol, 'VAlpha': (vcol, 'A'), 'NormalWS': normal_ws,
+             'CamVec': cam_vec, 'Time': time_node},
+            -440, 0)
+        wpo = custom(
+            material, 'MagmaBridgeWpo', wpo_code, unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+            {'Uv': uv, 'VCol': vcol, 'NormalWS': normal_ws, 'Time': time_node},
+            -440, 380)
+        rgb = node(material, unreal.MaterialExpressionComponentMask, -200, -60)
+        for ch, keep in zip('rgba', (True, True, True, False)):
+            rgb.set_editor_property(ch, keep)
+        wire(surf, '', rgb, '')
+        heat = node(material, unreal.MaterialExpressionComponentMask, -200, 80)
+        for ch, keep in zip('rgba', (False, False, False, True)):
+            heat.set_editor_property(ch, keep)
+        wire(surf, '', heat, '')
+        base_scale = node(material, unreal.MaterialExpressionConstant, -200, -160)
+        base_scale.set_editor_property('r', 0.36)
+        base_col = node(material, unreal.MaterialExpressionMultiply, 20, -100)
+        wire(rgb, '', base_col, 'A')
+        wire(base_scale, '', base_col, 'B')
+        # Wet glassy specular on exposed liquid lava, matte volcanic basalt on cooled slag ribbons.
+        heat_sat = node(material, unreal.MaterialExpressionSaturate, -20, 40)
+        wire(heat, '', heat_sat, '')
+        rough_slag = node(material, unreal.MaterialExpressionConstant, -20, -10)
+        rough_slag.set_editor_property('r', 0.82)
+        rough_lava = node(material, unreal.MaterialExpressionConstant, -20, 110)
+        rough_lava.set_editor_property('r', 0.16)
+        roughness = node(material, unreal.MaterialExpressionLinearInterpolate, 160, 20)
+        wire(rough_slag, '', roughness, 'A')
+        wire(rough_lava, '', roughness, 'B')
+        wire(heat_sat, '', roughness, 'Alpha')
+        specular = node(material, unreal.MaterialExpressionConstant, 160, 120)
+        specular.set_editor_property('r', 0.88)
+        glow_scaled = node(material, unreal.MaterialExpressionMultiply, 20, 200)
+        wire(heat, '', glow_scaled, 'A')
+        wire(glow_param, '', glow_scaled, 'B')
+        glow_rgb = node(material, unreal.MaterialExpressionMultiply, 160, 220)
+        wire(rgb, '', glow_rgb, 'A')
+        wire(glow_scaled, '', glow_rgb, 'B')
+        exposure = node(material, unreal.MaterialExpressionEyeAdaptationInverse, 160, 320)
+        emissive_out = node(material, unreal.MaterialExpressionMultiply, 320, 240)
+        wire(glow_rgb, '', emissive_out, 'A')
+        wire(exposure, '', emissive_out, 'B')
+        for source, prop in ((base_col, unreal.MaterialProperty.MP_BASE_COLOR),
+                             (roughness, unreal.MaterialProperty.MP_ROUGHNESS),
+                             (specular, unreal.MaterialProperty.MP_SPECULAR),
+                             (emissive_out, unreal.MaterialProperty.MP_EMISSIVE_COLOR),
+                             (wpo, unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)):
+            if not edit.connect_material_property(source, '', prop):
+                raise RuntimeError('Failed magma bridge connection')
+    if graph.errors:
+        raise RuntimeError('Magma bridge material compile failed: ' + str(graph.errors))
+    import material_weather_intent
+    material_weather_intent.exempt(material, 'character')
+    material_weather_intent.require(material, ROOT + '/M_CreatureMagmaBridge')
+    unreal.EditorAssetLibrary.save_loaded_asset(material)
+    print('CREATURE_MAGMA_BRIDGE_READY ' + material.get_path_name())
+
+
+def build_magma_spatter():
+    """M_CreatureMagmaSpatter: flung molten magma globs & cooling ground splatter puddles for fx-7 bindings.style='magma'
+    (AcCreaturePilotBindings ISM). Organic lumpy 3D WPO turns airborne spheres into heavy irregular lava gobs and
+    grounded spheres into irregular volcanic splatter puddles that cool smoothly from incandescent orange-gold to
+    crusted dark basalt via PerInstanceCustomData (0=Heat, 1=Seed, 2=Grounded, 3=Age)."""
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    edit = unreal.MaterialEditingLibrary
+    material = unreal.load_asset(ROOT + '/M_CreatureMagmaSpatter')
+    if material is None:
+        material = tools.create_asset('M_CreatureMagmaSpatter', ROOT, unreal.Material, unreal.MaterialFactoryNew())
+    wpo_code = r'''
+float3 Offset = WorldPos - ObjectPos;
+float Rad = length(Offset);
+float3 Dir = normalize(NormalWS);
+float S = Seed * 37.0;
+// Irregular splat lobes on grounded puddles; heavy churning lumps while airborne.
+float3 P = Dir * 2.8 + float3(S, S * 0.71, S * 1.33);
+float L1 = sin(P.x * 2.3 + cos(P.z * 1.9 + P.y * 2.1));
+float L2 = cos(P.y * 3.1 - sin(P.x * 2.5 - P.z * 2.2));
+float Lump = L1 * 0.62 + L2 * 0.38;
+float3 Disp = Dir * (Rad * lerp(0.26, 0.32, Grounded) * Lump);
+Disp.z *= lerp(1.0, 0.28, Grounded);
+return Disp;
+'''
+    surf_code = r'''
+float S = Seed * 41.0;
+float3 P = WorldPos * 0.30 + float3(S, S * 0.63, Time * 0.45);
+float W1 = sin(P.x * 2.1 + sin(P.z * 1.8 + P.y * 1.6));
+float W2 = cos(P.y * 2.7 - sin(P.z * 2.4 - P.x * 1.9));
+float W3 = sin((P.x - P.y) * 3.5 + P.z * 3.0);
+float Field = saturate(0.50 + 0.28 * W1 + 0.22 * W2 + 0.14 * W3);
+// As Heat cools from 1 -> 0 on the ground, charred volcanic basalt crust overtakes the molten cracks.
+float Cool = saturate(Heat);
+float CrustCut = lerp(0.92, 0.22, Cool);
+float Molten = smoothstep(CrustCut, CrustCut + 0.32, Field) * smoothstep(0.02, 0.25, Cool);
+float HotCore = smoothstep(0.58, 0.92, Field) * Cool;
+float Rim = pow(1.0 - saturate(dot(normalize(NormalWS), normalize(CamVec))), 1.75);
+float3 Crust = float3(0.018, 0.007, 0.006);
+float3 DeepRed = float3(0.24, 0.004, 0.0005);
+float3 Orange = float3(0.95, 0.088, 0.0018);
+float3 Gold = float3(1.00, 0.31, 0.010);
+float3 Lava = lerp(DeepRed, Orange, smoothstep(0.06, 0.58, Molten));
+Lava = lerp(Lava, Gold, HotCore * 0.80);
+float3 Col = lerp(Crust, Lava, Molten * (1.0 - Rim * 0.26));
+float Glow = Molten * lerp(0.55, 1.55, HotCore) * Cool * (1.0 - Rim * 0.22);
+return float4(Col, Glow);
+'''
+    with batch(material) as graph:
+        clear_expressions(material)
+        quiet(material, 'blend_mode', unreal.BlendMode.BLEND_OPAQUE)
+        quiet(material, 'used_with_instanced_static_meshes', True)
+        world_pos = node(material, unreal.MaterialExpressionWorldPosition, -780, -180)
+        obj_pos = node(material, unreal.MaterialExpressionObjectPositionWS, -780, -280)
+        normal_ws = node(material, unreal.MaterialExpressionVertexNormalWS, -780, -60)
+        cam_vec = node(material, unreal.MaterialExpressionCameraVectorWS, -780, 40)
+        time_node = node(material, unreal.MaterialExpressionTime, -780, 140)
+        def inst(index, y, default_val):
+            expr = node(material, unreal.MaterialExpressionPerInstanceCustomData, -780, y)
+            expr.set_editor_property('data_index', index)
+            expr.set_editor_property('const_default_value', default_val)
+            return expr
+        heat_in = inst(0, 240, 1.0)
+        seed_in = inst(1, 320, 0.0)
+        grounded_in = inst(2, 400, 0.0)
+        glow_param = scalar(material, 'SpatterGlow', 1.0, -200, 320)
+        surf = custom(
+            material, 'MagmaSpatterSurface', surf_code, unreal.CustomMaterialOutputType.CMOT_FLOAT4,
+            {'WorldPos': world_pos, 'NormalWS': normal_ws, 'CamVec': cam_vec, 'Time': time_node,
+             'Heat': heat_in, 'Seed': seed_in, 'Grounded': grounded_in},
+            -440, 0)
+        wpo = custom(
+            material, 'MagmaSpatterWpo', wpo_code, unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+            {'WorldPos': world_pos, 'ObjectPos': obj_pos, 'NormalWS': normal_ws,
+             'Seed': seed_in, 'Grounded': grounded_in},
+            -440, 380)
+        rgb = node(material, unreal.MaterialExpressionComponentMask, -200, -60)
+        for ch, keep in zip('rgba', (True, True, True, False)):
+            rgb.set_editor_property(ch, keep)
+        wire(surf, '', rgb, '')
+        glow_val = node(material, unreal.MaterialExpressionComponentMask, -200, 80)
+        for ch, keep in zip('rgba', (False, False, False, True)):
+            glow_val.set_editor_property(ch, keep)
+        wire(surf, '', glow_val, '')
+        base_scale = node(material, unreal.MaterialExpressionConstant, -200, -160)
+        base_scale.set_editor_property('r', 0.36)
+        base_col = node(material, unreal.MaterialExpressionMultiply, 20, -100)
+        wire(rgb, '', base_col, 'A')
+        wire(base_scale, '', base_col, 'B')
+        glow_sat = node(material, unreal.MaterialExpressionSaturate, -20, 40)
+        wire(glow_val, '', glow_sat, '')
+        rough_slag = node(material, unreal.MaterialExpressionConstant, -20, -10)
+        rough_slag.set_editor_property('r', 0.85)
+        rough_lava = node(material, unreal.MaterialExpressionConstant, -20, 110)
+        rough_lava.set_editor_property('r', 0.16)
+        roughness = node(material, unreal.MaterialExpressionLinearInterpolate, 160, 20)
+        wire(rough_slag, '', roughness, 'A')
+        wire(rough_lava, '', roughness, 'B')
+        wire(glow_sat, '', roughness, 'Alpha')
+        specular = node(material, unreal.MaterialExpressionConstant, 160, 120)
+        specular.set_editor_property('r', 0.88)
+        glow_scaled = node(material, unreal.MaterialExpressionMultiply, 20, 200)
+        wire(glow_val, '', glow_scaled, 'A')
+        wire(glow_param, '', glow_scaled, 'B')
+        glow_rgb = node(material, unreal.MaterialExpressionMultiply, 160, 220)
+        wire(rgb, '', glow_rgb, 'A')
+        wire(glow_scaled, '', glow_rgb, 'B')
+        exposure = node(material, unreal.MaterialExpressionEyeAdaptationInverse, 160, 320)
+        emissive_out = node(material, unreal.MaterialExpressionMultiply, 320, 240)
+        wire(glow_rgb, '', emissive_out, 'A')
+        wire(exposure, '', emissive_out, 'B')
+        for source, prop in ((base_col, unreal.MaterialProperty.MP_BASE_COLOR),
+                             (roughness, unreal.MaterialProperty.MP_ROUGHNESS),
+                             (specular, unreal.MaterialProperty.MP_SPECULAR),
+                             (emissive_out, unreal.MaterialProperty.MP_EMISSIVE_COLOR),
+                             (wpo, unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)):
+            if not edit.connect_material_property(source, '', prop):
+                raise RuntimeError('Failed magma spatter connection')
+    if graph.errors:
+        raise RuntimeError('Magma spatter material compile failed: ' + str(graph.errors))
+    import material_weather_intent
+    material_weather_intent.exempt(material, 'character')
+    material_weather_intent.require(material, ROOT + '/M_CreatureMagmaSpatter')
+    unreal.EditorAssetLibrary.save_loaded_asset(material)
+    print('CREATURE_MAGMA_SPATTER_READY ' + material.get_path_name())
 
 
 def build_binding():
@@ -1220,6 +1554,9 @@ def build():
                 raise RuntimeError('Failed material property: ' + str(prop))
         if not edit.connect_material_property(final_normal, '', unreal.MaterialProperty.MP_NORMAL):
             raise RuntimeError('Failed tangent normal connection')
+        if not edit.connect_material_property(ambient_occlusion(material, samples['Occlusion']), '',
+                                              unreal.MaterialProperty.MP_AMBIENT_OCCLUSION):
+            raise RuntimeError('Failed ambient occlusion connection')
         glow = node(material, unreal.MaterialExpressionAdd, 440, 1000)
         wire(emissive(material, colour, face_inputs, pre_pos), '', glow, 'A')
         wire(occupant_ambient(material, final_base), '', glow, 'B')
@@ -1228,9 +1565,12 @@ def build():
         wire(marks_glow, '', lit, 'B')
         if not edit.connect_material_property(lit, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):
             raise RuntimeError('Failed emissive connection')
-        if not edit.connect_material_property(fur_wind(material), '',
+        wpo_total = node(material, unreal.MaterialExpressionAdd, 440, 1750)
+        wire(fur_wind(material), '', wpo_total, 'A')
+        wire(magma_heave(material, coordinates), '', wpo_total, 'B')
+        if not edit.connect_material_property(wpo_total, '',
                                               unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET):
-            raise RuntimeError('Failed fur wind connection')
+            raise RuntimeError('Failed world position offset connection')
         quiet(material, 'used_with_skeletal_mesh', True)
     if graph.errors:
         raise RuntimeError('Creature material compile failed: ' + str(graph.errors))
@@ -1343,6 +1683,8 @@ if __name__ == '__main__':
     build_saliva()
     build_acid_drool()
     build_blood_drool()
+    build_magma_bridge()
+    build_magma_spatter()
     build_binding()
     build_magic_mote()
     build_stone_dust()

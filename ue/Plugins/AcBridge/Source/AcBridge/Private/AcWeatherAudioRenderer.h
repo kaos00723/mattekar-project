@@ -66,8 +66,9 @@ private:
 	using FBankPtr = TSharedPtr<const FAcWeatherSoundBank, ESPMode::ThreadSafe>;
 	TFuture<TPair<FBankPtr, FString>> PendingBank;
 	UPROPERTY(Transient) TObjectPtr<UAcRuntimeSoundWave> RainLoopSound = nullptr;      // looping rain bed
-	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> ThunderNearSounds;   // sharp cracks
-	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> ThunderFarSounds;    // rolling rumbles
+	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> ThunderCloseSounds;  // explosive very-close strikes
+	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> ThunderNearSounds;   // snappy near/mid cracks
+	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> ThunderFarSounds;    // rolling distant rumbles
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> WeatherRainAudio = nullptr; // the rain voice on the Weather bus
 
 	// Audio's own scalar mirror of a scheduled thunder (drained from the weather trigger queue), rendered
@@ -78,6 +79,7 @@ private:
 		float  DistanceMeters = 0.0f; // bolt distance: picks the near/far take and the air low-pass
 		float  Exposure = 1.0f;   // exterior exposure sampled at strike
 		bool   bReduced = false;  // reduced-flashes state at strike (quieter)
+		bool   bIntracloud = false; // high intracloud sheet vs cloud-to-ground crack
 		uint32 Seq = 0;           // producer trigger sequence (diagnostics / exactly-once)
 		uint32 Epoch = 0;         // weather epoch the strike belongs to
 	};

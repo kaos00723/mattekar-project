@@ -239,6 +239,12 @@ void AcExcavatedPassageMesh::BlendGradeEnds(FProcMeshSection& Section, TConstArr
 			Vertex.Tangent.TangentX = FVector::VectorPlaneProject(Vertex.Tangent.TangentX, Vertex.Normal).GetSafeNormal();
 			const double Crown = Ease(-14., 15., Height - 211. - 9. * FMath::Sin(Across / 88.));
 			Vertex.Color.A = FMath::RoundToInt(FMath::Lerp(double(Vertex.Color.A), 255. * Crown, Fade));
+			// The bend mask warms the vault but also steers wear on the
+			// walking lane. Match the grade's stone only on the banks and roof.
+			if (Vertex.Color.R && !Vertex.Color.G)
+			{
+				Vertex.Color.R = FMath::RoundToInt(Vertex.Color.R * (1. - Fade));
+			}
 			if (Height < 64.)
 			{
 				Vertex.Color.G = FMath::RoundToInt(FMath::Lerp(double(Vertex.Color.G), 255. * Ease(.28, .92, Normal.Z), Fade));
@@ -343,6 +349,36 @@ FVector FPassageField::ExcavatedPoint(const FVector& P) const
 		Relief = FMath::Lerp(Relief, Side * FMath::Sign(Across) * (Ledge * Wall) + FVector::UpVector * (Arch * Ceiling), Blend);
 	}
 	return P + Reach(P, 112.) * Relief + BrokenLintel(P);
+}
+
+static FVector SamplePassageCrown(FVector Point, AcExcavatedPassageMesh::ELowerFit Fit)
+{
+	FVector Normal = -FVector::UpVector;
+	FPassageField Field;
+	Field.LowerFit = Fit;
+	Field.RoundJunction(Point, Normal);
+	return Field.ExcavatedPoint(Point);
+}
+
+FVector AcExcavatedPassageMesh::JunctionCrown(FVector2D Station, bool bFourWay)
+{
+	return SamplePassageCrown(FVector(Station, 375.), bFourWay ? ELowerFit::Crossing : ELowerFit::None);
+}
+
+FVector AcExcavatedPassageMesh::ElbowCrown(double TurnDegrees)
+{
+	// The connector blend starts sooner on the negative X arm. Leave
+	// room for the ends of a short vein before the lintel on positive Y.
+	const double Angle = FMath::DegreesToRadians(FMath::Clamp(TurnDegrees, 20., 78.));
+	return SamplePassageCrown(FVector(302. * (FMath::Sin(Angle) - 1.), 302. * (1. - FMath::Cos(Angle)), 375.), ELowerFit::Elbow);
+}
+
+FVector AcExcavatedPassageMesh::ElbowApproachCrown(bool bWest)
+{
+	// A broad web extends about 70 cm past the inner join. The short
+	// crosswise pocket still fits between its edge and the outer socket.
+	const FVector Point = bWest ? FVector(-436., 0., 375.) : FVector(0., 372., 375.);
+	return SamplePassageCrown(Point, ELowerFit::Elbow);
 }
 
 namespace

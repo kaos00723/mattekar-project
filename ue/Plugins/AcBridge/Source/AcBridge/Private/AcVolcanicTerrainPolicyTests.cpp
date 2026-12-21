@@ -79,6 +79,12 @@ bool FAcVolcanicTerrainPolicyTest::RunTest(const FString& Parameters)
 			FMath::Square((CoastXcm - Env->CenterXcm) / Env->RadiusXcm) +
 			FMath::Square((CoastYcm - Env->CenterYcm) / Env->RadiusYcm));
 		TestTrue(TEXT("coastal rock 96 m north is outside the volcanic ellipse"), Dist > 1.0f);
+		// The island's polar caldera snow field drew a sunburst in a small site's ice (#3733).
+		TestFalse(TEXT("a cluster has no caldera snow field"), Env->bCalderaSnowField);
+	}
+	if (const FAcVolcanicGroundEnvelope* Island = Envelopes.Find(0xB9EEu))
+	{
+		TestTrue(TEXT("the island keeps its caldera snow field"), Island->bCalderaSnowField);
 	}
 
 	TestTrue(TEXT("base lava is eligible"),

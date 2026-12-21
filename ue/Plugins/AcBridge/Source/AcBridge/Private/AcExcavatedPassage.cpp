@@ -5,6 +5,7 @@
 #include "AcDungeonGenerationService.h"
 #include "AcEarthCrossing.h"
 #include "AcEarthDoorReducer.h"
+#include "AcEarthPillars.h"
 #include "AcEarthTunnel.h"
 #include "AcEnvCellProfile.h"
 #include "AcExcavatedPassageMesh.h"
@@ -245,59 +246,6 @@ static void FitChamberApproach(const AcDungeonGeneration::FBlockSnapshot& Block,
 	FitChamberShell(Block, EntryId, Accepted, Frames, Owners);
 }
 
-bool AcExcavatedPassageMesh::FindMouthFrames(uint32 ChamberId, const FAcEnvCell& Chamber,
-	const FAcEnvCellPortal& Portal, const FAcEnvCell& Passage, FTransform& OutChamber, FTransform& OutPassage)
-{
-	if (!Portal.bHasBounds)
-	{
-		return false;
-	}
-	// +Y points out of the chamber. Its two stacked polygons share the same
-	// floor datum, whereas the adjoining tunnel may have a single opening.
-	const FVector ToRender(100., -100., 100.);
-	const FVector Center = ((Portal.Min + Portal.Max) * .5 * ToRender).GridSnap(.05);
-	const FVector Floor(Center.X, Center.Y, 0.);
-	const FVector Span = Portal.Max - Portal.Min;
-	const bool bAlongX = FMath::Abs(Span.X) < .001;
-	if (Span.Z < .01 || (bAlongX == (FMath::Abs(Span.Y) < .001)))
-	{
-		return false;
-	}
-	const double Turn = bAlongX ? 90. * FMath::Sign(Center.X) : (Center.Y < 0. ? 180. : 0.);
-	const FQuat Rotation = FRotator(0., Turn, 0.).Quaternion();
-	const FTransform RoomChart(Rotation, Rotation.RotateVector(-Floor));
-	const FVector Delta = Chamber.AcRot.UnrotateVector(Passage.AcPos - Chamber.AcPos) * ToRender;
-	const FVector Axis = Chamber.AcRot.UnrotateVector(Passage.AcRot.RotateVector(FVector::XAxisVector));
-	const double Yaw = FMath::RoundToInt(FMath::Atan2(-Axis.Y, Axis.X) / UE_HALF_PI) * 90.;
-	const FTransform Relative(FRotator(0., Yaw, 0.), Delta.GridSnap(.05));
-	if (!AcChamberFit::FitsConnectorFrame(Chamber, Relative, Passage))
-	{
-		return false;
-	}
-	const FTransform HallChart = Relative * RoomChart;
-	const double HalfWidth = FMath::Max(Span.X, Span.Y) * 50.;
-	for (const FAcEnvCellPortal& Back : Passage.Portals)
-	{
-		if (!Back.bHasBounds || Back.OtherCell != (ChamberId & 0xffff))
-		{
-			continue;
-		}
-		const FVector A = HallChart.TransformPosition(Back.Min * ToRender);
-		const FVector B = HallChart.TransformPosition(Back.Max * ToRender);
-		// In these quarter-turn frames two opposite corners bound the entire
-		// opening. Require the return link to cover this slice in the same plane.
-		if (FMath::Max(FMath::Abs(A.Y), FMath::Abs(B.Y)) <= 2. &&
-			FMath::Min(A.X, B.X) <= 2. - HalfWidth && FMath::Max(A.X, B.X) >= HalfWidth - 2. &&
-			A.Z <= Portal.Min.Z * 100. + 2. && B.Z >= Portal.Max.Z * 100. - 2.)
-		{
-			OutChamber = RoomChart;
-			OutPassage = HallChart;
-			return true;
-		}
-	}
-	return false;
-}
-
 using FMouthCharts = TMap<uint32, TArray<FTransform>>;
 
 // A tile can be split into a lintel and throat, or a short inlet and a
@@ -306,6 +254,7 @@ static void VisitTile(const AcDungeonGeneration::FBlockSnapshot& Block, const TM
 	uint32 Start, TFunctionRef<bool(uint32)> MarkNewPiece)
 {
 	const FAcEnvCell& Tile = *Block.Find(Start);
+	const bool bRoom = Accepted.FindRef(Start) == EPart::DarkChamber;
 	TArray<uint32> Pending{Start};
 	while (!Pending.IsEmpty())
 	{
@@ -315,8 +264,9 @@ static void VisitTile(const AcDungeonGeneration::FBlockSnapshot& Block, const TM
 		{
 			const uint32 NeighborId = (Id & 0xffff0000u) | Link.OtherCell;
 			const EPart Part = Accepted.FindRef(NeighborId);
-			if ((Part == EPart::ChamberBody || (Part != EPart::None && Part < EPart::DarkChamber)) &&
-				AcChamberFit::FitsConnectorFrame(Tile, FTransform::Identity, *Block.Find(NeighborId)))
+			const bool bSameKit = bRoom ? Part == EPart::DarkChamber :
+				Part == EPart::ChamberBody || (Part != EPart::None && Part < EPart::DarkChamber);
+			if (bSameKit && AcChamberFit::FitsConnectorFrame(Tile, FTransform::Identity, *Block.Find(NeighborId)))
 			{
 				Pending.Add(NeighborId);
 			}
@@ -364,21 +314,26 @@ static TMap<uint32, uint8> FindMixedEnds(const AcDungeonGeneration::FBlockSnapsh
 	};
 	for (const TPair<uint32, EPart>& Pair : Accepted)
 	{
-		if (Pair.Value >= EPart::DarkChamber || !IsWarm(Pair.Key)) { continue; }
+		if (Pair.Value >= EPart::DarkChamber) { continue; }
 		const FAcEnvCell& Cell = *Block.Find(Pair.Key);
 		for (const FAcEnvCellPortal& Portal : Cell.Portals)
 		{
 			const uint32 Id = (Pair.Key & 0xffff0000u) | Portal.OtherCell;
+			if (Id <= Pair.Key || !Portal.bHasBounds) { continue; }
 			const EPart OtherPart = Accepted.FindRef(Id);
-			if (!Portal.bHasBounds || OtherPart == EPart::None || OtherPart >= EPart::DarkChamber || IsWarm(Id)) { continue; }
+			if (OtherPart == EPart::None || OtherPart >= EPart::DarkChamber) { continue; }
+			// Diagonal bends expose warmer stone within a palette. Grades already blend their own rims.
+			const bool bBendJoin = (Pair.Value == EPart::Bend) != (OtherPart == EPart::Bend);
+			const bool bGrade = Pair.Value == EPart::Descent || OtherPart == EPart::Descent;
+			if ((!bBendJoin || bGrade) && IsWarm(Pair.Key) == IsWarm(Id)) { continue; }
 			const FAcEnvCell& Other = *Block.Find(Id);
 			const FVector Center = (Portal.Min + Portal.Max) * .5;
-			const uint8 WarmEnd = PassageEndBit(Center);
-			const uint8 CoolEnd = PassageEndBit(Other.AcRot.UnrotateVector(Cell.AcPos - Other.AcPos + Cell.AcRot.RotateVector(Center)));
-			if (WarmEnd && CoolEnd && AcChamberFit::Reciprocal(Other, Pair.Key, Portal, Cell))
+			const uint8 End = PassageEndBit(Center);
+			const uint8 OtherEnd = PassageEndBit(Other.AcRot.UnrotateVector(Cell.AcPos - Other.AcPos + Cell.AcRot.RotateVector(Center)));
+			if (End && OtherEnd && AcChamberFit::Reciprocal(Other, Pair.Key, Portal, Cell))
 			{
-				Mark(Pair.Key, WarmEnd);
-				Mark(Id, CoolEnd);
+				Mark(Pair.Key, End);
+				Mark(Id, OtherEnd);
 			}
 		}
 	}
@@ -426,8 +381,8 @@ static FMouthCharts FitChamberMouths(const AcDungeonGeneration::FBlockSnapshot& 
 						// passage end. Give it one chart, or the second identical
 						// distance cancels the blend. Keep the native wide profile
 						// out of the narrow arch deformation.
-						Mouths.FindOrAdd(Member.Key).Add(RoomChart);
-						OutDarkCharts.FindOrAdd(Member.Key).Add(RoomChart);
+						AddTileChart(Block, Accepted, Member.Key, RoomChart, Mouths);
+						AddTileChart(Block, Accepted, Member.Key, RoomChart, OutDarkCharts);
 						AddTileChart(Block, Accepted, OtherId, HallChart, Mouths);
 						AddTileChart(Block, Accepted, OtherId, HallChart, OutDarkCharts);
 						continue;
@@ -443,9 +398,19 @@ static FMouthCharts FitChamberMouths(const AcDungeonGeneration::FBlockSnapshot& 
 					if (!Matches(Run->Ends[0]) && !Matches(Run->Ends[1])) { continue; }
 					OutDarkJoins.FindOrAdd(Member.Key).Add(RoomChart);
 					OutDarkJoins.FindOrAdd(OtherId).Add(HallChart);
-					OutDarkCharts.FindOrAdd(Member.Key).Add(RoomChart);
+					// A short throat can end before the material fades. Continue
+					// the chart onto the room floor, but only deform the actual rim.
+					if (Tile.IsBankedRoom())
+					{
+						AddTileChart(Block, Accepted, Member.Key, RoomChart, Mouths);
+						AddTileChart(Block, Accepted, Member.Key, RoomChart, OutDarkCharts);
+					}
+					else
+					{
+						Mouths.FindOrAdd(Member.Key).Add(RoomChart);
+						OutDarkCharts.FindOrAdd(Member.Key).Add(RoomChart);
+					}
 					OutDarkCharts.FindOrAdd(OtherId).Add(HallChart);
-					Mouths.FindOrAdd(Member.Key).Add(RoomChart);
 					Mouths.FindOrAdd(OtherId).Add(HallChart);
 					continue;
 				}
@@ -628,6 +593,40 @@ bool FAcBankedMouthTest::RunTest(const FString&)
 		TestTrue(TEXT("Rotated ceiling shares its projection"), Vertex.UV2.Equals(FVector2D(1.45, 0.), .001));
 		TestTrue(TEXT("Full stone weight at the seam"), Vertex.UV3.Equals(FVector2D(3.75, -1.), .001));
 	}
+
+	// A narrow throat ends 50 cm inside the room. The floor beyond
+	// it needs the same chart without a second arch displacement.
+	FAcEnvCell& Throat = Block.Cells[0].Value;
+	FAcEnvCell& Body = Block.Cells[1].Value;
+	Body.Portals.Reset();
+	Hall.Portals.SetNum(1);
+	constexpr double Half = 5. / 3.;
+	Throat.Portals[0].Min = FVector(5., -Half, 0.);
+	Throat.Portals[0].Max = FVector(5., Half, 3.);
+	Hall.Portals[0].Min = FVector(-Half, 5., 0.);
+	Hall.Portals[0].Max = FVector(Half, 5., 3.);
+	FAcEnvCellPortal& Inside = Throat.Portals.AddDefaulted_GetRef();
+	Inside.bHasBounds = true;
+	Inside.OtherCell = 0x101;
+	Inside.Min = FVector(4.5, -Half, 0.);
+	Inside.Max = FVector(4.5, Half, 3.);
+	Body.Portals.Add(Inside);
+	Body.Portals[0].OtherCell = 0x100;
+	TMap<uint32, AcNarrowPassage::FRun> Runs;
+	AcNarrowPassage::FRun& Run = Runs.Add(0x102);
+	Run.bOchre = true;
+	Run.Ends[0].Center = FVector(0., -500., 0.);
+	Run.Ends[0].HalfSpan = FVector(Half * 100., 0., 0.);
+	Accepted[0x102] = EPart::Narrow;
+	Dark.Reset();
+	const FMouthCharts NarrowCharts = FitChamberMouths(Block, Accepted, Runs, Tiles, Joins, Dark);
+	TestTrue(TEXT("Room shares the throat finish but keeps its own profile"),
+		NarrowCharts.Contains(0x101) && Dark.Contains(0x101) && Joins.Contains(0x100) && !Joins.Contains(0x101));
+	Body.AcPos.Z += 6.;
+	Dark.Reset();
+	Joins.Reset();
+	TestFalse(TEXT("No chart through to another storey"),
+		FitChamberMouths(Block, Accepted, Runs, Tiles, Joins, Dark).Contains(0x101));
 	return true;
 }
 
@@ -691,6 +690,14 @@ bool FAcOchreCrossingTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Blend extends through the short mouth into its center"), Ends.FindRef(0x100), uint8(1));
 	TestEqual(TEXT("Rotated straight blends at -Y"), Ends.FindRef(0x105), uint8(8));
 	TestTrue(TEXT("Same finish stays intact"), FindMixedEnds(Block, Result, [](uint32) { return true; }).IsEmpty());
+	TMap<uint32, EPart> Turn = Result;
+	Turn[0x105] = EPart::Bend;
+	const auto IsGray = [](uint32) { return false; };
+	const TMap<uint32, uint8> BendEnds = FindMixedEnds(Block, Turn, IsGray);
+	TestTrue(TEXT("Gray bend blends through the rotated junction mouth into its center"),
+		BendEnds.FindRef(0x105) == 8 && BendEnds.FindRef(0x101) == 1 && BendEnds.FindRef(0x100) == 1);
+	Turn[0x101] = EPart::Descent;
+	TestTrue(TEXT("Same-palette grades retain their own rim treatment"), FindMixedEnds(Block, Turn, IsGray).IsEmpty());
 	Back.OtherCell = 0;
 	TestTrue(TEXT("One-way link cannot mark either end"), FindMixedEnds(Block, Result, IsWarm).IsEmpty());
 	Back.OtherCell = 0x101;
@@ -1151,6 +1158,7 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 	const TMap<uint32, uint32> CrownVariants = FindCrownVariants(Block, Cells, Accepted);
 	const TMap<uint32, TArray<FVector>> FittedEnds = FindFittedEnds(Block, Accepted, WarmCandidates);
 	const TMap<uint32, FGradeFit> GradeFits = AcChamberFit::FindGradeFits(Block, Accepted, JoinedSockets);
+	TArray<TArray<AcEarthPillars::FSupport>> Pillars;
 	TArray<FSHAHash> Keys;
 	// Break up repeating banks in adjacent halls while keeping the fitted set bounded.
 	const auto RockfallVariant = [&Accepted](uint32 Id) -> uint32
@@ -1170,6 +1178,7 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 		Writer.Word(static_cast<uint32>(Extensions.FindRef(Id)));
 		Writer.Word(JoinedSockets.Contains(Id) ? 1u : 0u);
 		WriteGradeKey(Writer, GradeFits.Find(Id));
+		Pillars.Add(AcEarthPillars::Collect(Cell, Writer));
 		const TArray<FVector>* Ends = FittedEnds.Find(Id);
 		Writer.Word(Ends ? Ends->Num() : 0);
 		if (Ends)
@@ -1227,9 +1236,9 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 		}
 		Keys.Add(Writer.Finish());
 	}
-	TArray<FSectionsPtr> NewLevels, NewRoots;
+	TArray<FSectionsPtr> NewLevels, NewDetails;
 	NewLevels.SetNum(Cells.Num());
-	NewRoots.SetNum(Cells.Num());
+	NewDetails.SetNum(Cells.Num());
 	const auto Fits = AcDungeonGeneration::FitDistinct(Session, Keys, [&](int32 Index) {
 		const EPart Part = Accepted.FindChecked(Cells[Index]);
 		using AcExcavatedPassageMesh::ELowerFit;
@@ -1342,6 +1351,7 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 		const TSharedRef<FPlacementFit> Fit = MakeShared<FPlacementFit>();
 		Fit->MemberRecords.Add(Record);
 		Fit->Sections.Add(&Piece.Get(), NewLevels[Index]);
+		TArray<FProcMeshSection> Detail;
 		if (bChamber)
 		{
 			const uint32 Id = Cells[Index];
@@ -1349,27 +1359,22 @@ static AcDungeonGeneration::FGeneratedBlock GeneratePassages(const AcDungeonGene
 			if (RoomFrame.GetTranslation().Z > 0. && !ChamberDoors.Contains(Id))
 			{
 				const auto& Roof = Roofs.FindChecked(ChamberOwners.FindChecked(Id));
-				TArray<FProcMeshSection> Roots = AcExcavatedPassageMesh::BuildChamberRoots(Roof, RoomFrame);
-				if (Roots.Num() > 0 && !Roots[0].ProcIndexBuffer.IsEmpty())
-				{
-					for (int32 Level = 1; Level < Roots.Num(); ++Level)
-					{
-						if (Roots[Level].ProcIndexBuffer.IsEmpty())
-						{
-							Roots[Level] = Roots[Level - 1];
-						}
-					}
-					const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
-					Root->SetStringField(TEXT("name"), TEXT("chamber_roots"));
-					Root->SetStringField(TEXT("material"),
-						TEXT("/Game/Mattekar/Rendition/WorldArt/TemperateCorner/M_BentEvergreenBark"));
-					Root->SetBoolField(TEXT("untraced"), true);
-					Root->SetArrayField(TEXT("swaps_cm"), {MakeShared<FJsonValueNumber>(1800.), MakeShared<FJsonValueNumber>(3600.)});
-					Pieces.Add(MakeShared<FJsonValueObject>(Root));
-					NewRoots[Index] = MakeShared<const TArray<FProcMeshSection>>(MoveTemp(Roots));
-					Fit->Sections.Add(&Root.Get(), NewRoots[Index]);
-				}
+				Detail = AcExcavatedPassageMesh::BuildChamberRoots(Roof, RoomFrame);
 			}
+		}
+		else if (!Pillars[Index].IsEmpty()) { Detail = AcEarthPillars::Build(Pillars[Index]); }
+		if (!Detail.IsEmpty() && !Detail[0].ProcIndexBuffer.IsEmpty())
+		{
+			const TSharedRef<FJsonObject> Addition = MakeShared<FJsonObject>();
+			Addition->SetStringField(TEXT("name"), bChamber ? TEXT("chamber_roots") : TEXT("earth_pillars"));
+			Addition->SetStringField(TEXT("material"), bChamber ?
+				TEXT("/Game/Mattekar/Rendition/WorldArt/TemperateCorner/M_BentEvergreenBark") : AcEarthTunnel::PassageMaterial);
+			Addition->SetBoolField(TEXT("untraced"), true);
+			Addition->SetBoolField(TEXT("architecture"), !bChamber);
+			Addition->SetArrayField(TEXT("swaps_cm"), Piece->GetArrayField(TEXT("swaps_cm")));
+			Pieces.Add(MakeShared<FJsonValueObject>(Addition));
+			NewDetails[Index] = MakeShared<const TArray<FProcMeshSection>>(MoveTemp(Detail));
+			Fit->Sections.Add(&Addition.Get(), NewDetails[Index]);
 		}
 		Record->SetArrayField(TEXT("pieces"), MoveTemp(Pieces));
 		return Fit;
@@ -1475,6 +1480,7 @@ void FAcExcavatedPassage::OnAttached(UStaticMeshComponent& Shell, const FJsonObj
 	}
 	for (UStaticMeshComponent* Piece : Pieces)
 	{
+		if (Piece->ComponentHasTag(TEXT("earth_pillars"))) { UAcEarthPillarBinding::Installed(Shell); }
 		if (UMaterialInstanceDynamic* Material = Piece->CreateDynamicMaterialInstance(0))
 		{
 			Material->SetTextureParameterValue(TEXT("LowerBed"), Textures[0].Get());

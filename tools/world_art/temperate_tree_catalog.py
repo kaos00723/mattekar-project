@@ -63,6 +63,20 @@ JUNGLE_ALIASES = {
     0x020007DB: JUNGLE_FANS[0x02000E72],
 }
 
+HANGING_ROOTS = {
+    0x010009C5: 'vault-roots',
+    0x01003E65: 'ink-drips',
+}
+
+# 02000186 uses the same part as 0100061D but has its own Academy banner.
+TORN_HANGINGS = {
+    0x0100061D: 'ochre-pennon',
+    0x02000A8F: 'marked-hide',
+    0x0100093A: 'split-pennon',
+    0x01003133: 'ember-frieze',
+    0x01003134: 'moss-frieze',
+}
+
 RIBBED_PODS = {
     0x020014B7: 'ribbed-pod-drift',
     0x02000A34: 'ribbed-pod-shore',
@@ -157,6 +171,15 @@ FLOWERING_MOUNDS = {
     0x02001294: 'temperate-gold-mound',
 }
 
+# Early flora has its own Setup identities. Subtracting 0x2000 would
+# replace the shrub with a tree and these flowers with broad bushes.
+EARLY_FLOWERS = {
+    0x02002246: 'copperthorn',
+    0x020027A2: 'carmine-star',
+    0x020027A3: 'violet-spire',
+    0x020027A4: 'rose-spire',
+}
+
 DARKMOSS_SCENERY = {
     0x02001C39: 'darkmoss-fir-row',
     0x02001C3A: 'darkmoss-fir-bend',
@@ -174,6 +197,7 @@ CORNER_FOLIAGE = {
     **DARKMOSS_SCENERY,
     **JUNGLE_FANS,
     **FLOWERING_MOUNDS,
+    **EARLY_FLOWERS,
     0x020003EA: 'temperate-bent-evergreen-tree',
     0x020003EB: 'temperate-small-bent-evergreen-tree',
     0x020003ED: 'temperate-low-green-wetland',
@@ -297,11 +321,11 @@ def _tree_specs(source, asset, mesh_path, setup_did, recipe, revision, bundle_sl
         raise ValueError('Temperate tree must have original MIT provenance')
     if asset == 'temperate-shrub-stones':
         validate_shrub_stone_surface(source)
-    if (asset == 'academy-low-open-fern' or asset in JUNGLE_FANS.values()
+    if (asset == 'academy-low-open-fern' or asset in JUNGLE_FANS.values() or asset in EARLY_FLOWERS.values()
             or asset in FLOWERING_MOUNDS.values() or asset in GIANT_FLOWERS.values()
             or asset in RIBBED_PODS.values() or asset in BANK_PLANTS.values()
             or asset in NATURAL_DEADWOOD.values() or asset in PALE_CLIFFS.values()
-            or setup_did in MOSS_BLOCKS):
+            or setup_did in HANGING_ROOTS or setup_did in TORN_HANGINGS or setup_did in MOSS_BLOCKS):
         surface = provenance['surface']
         if (_content_sha256(source / surface['shader']) != surface['shader_sha256']
                 or _content_sha256(source / (asset + '.mesh.json')) != provenance['promotion']['sha256']):
@@ -366,6 +390,41 @@ def build_specs():
                           'mattekar-ice-trees-v1', 1)
         records += ice[0]
         bundles += ice[1]
+    for asset, did in (('berg-tower', 0x010036E6), ('berg-divide', 0x010036E7),
+                       ('berg-saddle', 0x010036E8), ('berg-rifts', 0x010036E9),
+                       ('floe-pan', 0x0100369E), ('floe-raft', 0x0100369F), ('floe-ridge', 0x010036A0)):
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/SeaIce/{asset}/StaticMeshes/{asset}.{asset}'
+        sea_ice = _tree_specs(SOURCE.with_name('SeaIce'), asset, mesh, did, 'mattekar-sea-ice-v1', 1)
+        records += sea_ice[0]
+        bundles += sea_ice[1]
+    for did, asset in HANGING_ROOTS.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/HangingRoots/{asset}/StaticMeshes/{asset}.{asset}'
+        roots = _tree_specs(SOURCE.with_name('HangingRoots'), asset, mesh, did, 'mattekar-hanging-roots-v1', 1)
+        records += roots[0]
+        bundles += roots[1]
+    # The two passage screens differ only in their native collision marker.
+    # Animated webs stay on their skeletal rigs, dressed by AcAuthoredPropCatalog.
+    for asset, did in (('silk-veil', 0x0100093B), ('silk-left', 0x0100298A),
+                       ('silk-right', 0x0100298B), ('silk-bank', 0x0100298C),
+                       ('silk-rise', 0x010029A2), ('silk-arch', 0x01002995),
+                       ('silk-net', 0x010029A4), ('silk-fork', 0x010029A5),
+                       ('silk-wide-a', 0x01002A22), ('silk-wide-b', 0x01002A23),
+                       ('silk-small-b', 0x01002A24), ('silk-wide-c', 0x01002A25),
+                       ('silk-small-c', 0x01002A26), ('silk-small-a', 0x01002A27),
+                       ('silk-screen', 0x02000CCE), ('silk-screen', 0x02000D34),
+                       ('cocoon-pod', 0x010029AC), ('cocoon-rest', 0x02000CD1),
+                       ('cocoon-standing', 0x02000CDA)):
+        family = 'SilkPods' if asset.startswith('cocoon-') else 'SilkWebs'
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/{family}/{asset}/StaticMeshes/{asset}.{asset}'
+        silk = _tree_specs(SOURCE.with_name(family), asset, mesh, did, 'mattekar-silk-v1', 1,
+                           'silk-screen-d34' if did == 0x02000D34 else None)
+        records += silk[0]
+        bundles += silk[1]
+    for did, asset in TORN_HANGINGS.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/TornHangings/{asset}/StaticMeshes/{asset}.{asset}'
+        cloth = _tree_specs(SOURCE.with_name('TornHangings'), asset, mesh, did, 'mattekar-torn-hangings-v1', 1)
+        records += cloth[0]
+        bundles += cloth[1]
     for asset, did in (('snow-crag-pair', 0x010036AD), ('snow-crag', 0x010036AE),
                        ('floe-crag-pair', 0x01003A6B), ('floe-bluff-pair', 0x01003A6C),
                        ('floe-crag', 0x01003A6D)):
@@ -461,7 +520,8 @@ def build_specs():
         mesh = f'/Game/Mattekar/Rendition/WorldArt/TemperateCorner/{asset}/StaticMeshes/{asset}.{asset}'
         revision = (3 if asset == 'academy-strap-leaf-rosette' else
                     2 if asset == 'academy-upright-broadleaf-tree' else
-                    3 if asset in ('temperate-shrub-stones', 'temperate-world-fern', 'temperate-fern-stones') else
+                    4 if asset == 'temperate-world-fern' else
+                    3 if asset in ('temperate-shrub-stones', 'temperate-fern-stones') else
                     2 if asset == 'temperate-low-bush' else 1)
         extra = _tree_specs(SOURCE.with_name('TemperateCorner'), asset, mesh, setup,
                             f'mattekar-{asset}-v{revision}', revision, bundle_slug)

@@ -51,7 +51,7 @@ bool FAcSceneryLumenPolicyTest::RunTest(const FString&)
 
 		UInstancedStaticMeshComponent* Component =
 			AcWorldStreamerPrivate::CreateSceneryInstancedComponent(
-				*Actor, *Root, *Cube, 0x020003EE, 4);
+				*Actor, *Root, *Cube, 0x020003EE, 4, 0x020003EEull);
 		if (!TestNotNull(*FString::Printf(TEXT("%s creates component"), *Label), Component))
 		{
 			Actor->Destroy();
@@ -116,7 +116,7 @@ bool FAcSceneryAmbientReceiverTest::RunTest(const FString&)
 	const auto ReceiverOf = [&](UStaticMesh& Mesh)
 	{
 		const UInstancedStaticMeshComponent* Component =
-			AcWorldStreamerPrivate::CreateSceneryInstancedComponent(*Actor, *Root, Mesh, 0x020005C9, 1);
+			AcWorldStreamerPrivate::CreateSceneryInstancedComponent(*Actor, *Root, Mesh, 0x020005C9, 1, 0x020005C9ull);
 		return AcDungeonAmbientChannels::ReceiverFor(GetLightingChannelMaskForStruct(Component->LightingChannels));
 	};
 	TestTrue(TEXT("authored scenery takes the prop ambient"),
@@ -151,6 +151,40 @@ bool FAcSceneryAmbientReceiverTest::RunTest(const FString&)
 		DressingReceiverOf(*Boulder) == AcDungeonAmbientChannels::EReceiver::Prop);
 	TestTrue(TEXT("retail-derived set dressing keeps the native ambient"),
 		DressingReceiverOf(*Cube) == AcDungeonAmbientChannels::EReceiver::Native);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FAcSceneryStableVariationTest,
+	"Mattekar.Streaming.WorldStreamer.SceneryStableVariation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #8586: PerInstanceRandom (an Autumn wetland crown's whole turn) must follow the batch, not the component's
+// spawn-numbered object path. Stream the same batch twice in a different order, beside other components.
+bool FAcSceneryStableVariationTest::RunTest(const FString&)
+{
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!TestNotNull(TEXT("mesh"), Cube))
+	{
+		return false;
+	}
+	const auto Create = [Cube](uint64 Key)
+	{
+		AActor* Actor = NewObject<AActor>(GetTransientPackage());
+		USceneComponent* Root = NewObject<USceneComponent>(Actor);
+		return AcWorldStreamerPrivate::CreateSceneryInstancedComponent(*Actor, *Root, *Cube, 0x020003EF, 8, Key);
+	};
+	const uint64 Sawato = (1ull << 63) | (0xC95Cull << 32) | 0x020003EF;
+	const UInstancedStaticMeshComponent* First = Create(Sawato);
+	Create(Sawato ^ (1ull << 32));
+	Create(Sawato | (1ull << 62));
+	const UInstancedStaticMeshComponent* Again = Create(Sawato);
+	const UInstancedStaticMeshComponent* Neighbour = Create(Sawato ^ (1ull << 40));
+	TestNotEqual(TEXT("the two copies have different object paths"), First->GetPathName(), Again->GetPathName());
+	TestNotEqual(TEXT("the batch takes a seed of its own"), First->InstancingRandomSeed, 0);
+	TestEqual(TEXT("the same batch takes the same seed"), Again->InstancingRandomSeed, First->InstancingRandomSeed);
+	TestNotEqual(TEXT("the neighbouring landblock's batch varies on its own"),
+		Neighbour->InstancingRandomSeed, First->InstancingRandomSeed);
 	return true;
 }
 

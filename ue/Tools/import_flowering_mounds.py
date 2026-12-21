@@ -19,13 +19,13 @@ SOURCE = trees.SOURCE.with_name('TemperateCorner')
 ROOT = '/Game/Mattekar/Rendition/WorldArt/TemperateCorner'
 
 
-def material():
-    path = ROOT+'/M_FloweringMounds'
+def material(name='M_FloweringMounds'):
+    path = ROOT+'/'+name
     if unreal.EditorAssetLibrary.does_asset_exist(path):
         result = unreal.load_asset(path)
     else:
         result = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
-            'M_FloweringMounds', ROOT, unreal.Material, unreal.MaterialFactoryNew())
+            name, ROOT, unreal.Material, unreal.MaterialFactoryNew())
     editing = unreal.MaterialEditingLibrary
 
     def node(cls):
@@ -55,14 +55,24 @@ def material():
                         P=node(unreal.MaterialExpressionWorldPosition),
                         NormalWS=node(unreal.MaterialExpressionVertexNormalWS),
                         Camera=node(unreal.MaterialExpressionCameraVectorWS))
-        surface = surface_node(result, (SOURCE/'flowering_mounds.hlsl').read_text(encoding='ascii'), bindings,
+        shader = (SOURCE/'flowering_mounds.hlsl').read_text(encoding='ascii')
+        if name == 'M_EarlyWildflowers':
+            shader += '\n' + (SOURCE/'early_wildflowers.hlsl').read_text(encoding='ascii')
+        elif name == 'M_Copperthorn':
+            bindings['Season'], bindings['Cover'] = seasons.season_inputs(result, 2600, 1400)
+            rest = node(unreal.MaterialExpressionWorldPosition)
+            quiet(rest, 'world_position_shader_offset',
+                  unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS)
+            bindings['Rest'] = rest
+            shader += '\n' + (SOURCE/'copperthorn.hlsl').read_text(encoding='ascii')
+        surface = surface_node(result, shader, bindings,
                                (('Colour', 3), ('Normal', 3), ('Roughness', 1), ('Subsurface', 3)))
-        for name, prop in (('Colour', unreal.MaterialProperty.MP_BASE_COLOR),
+        for output, prop in (('Colour', unreal.MaterialProperty.MP_BASE_COLOR),
                            ('Normal', unreal.MaterialProperty.MP_NORMAL),
                            ('Roughness', unreal.MaterialProperty.MP_ROUGHNESS),
                            ('Subsurface', unreal.MaterialProperty.MP_SUBSURFACE_COLOR)):
-            if not editing.connect_material_property(surface[name], '', prop):
-                raise RuntimeError('Cannot connect mound surface '+name)
+            if not editing.connect_material_property(surface[output], '', prop):
+                raise RuntimeError('Cannot connect mound surface '+output)
         specular = node(unreal.MaterialExpressionConstant)
         quiet(specular, 'r', .24)
         editing.connect_material_property(specular, '', unreal.MaterialProperty.MP_SPECULAR)
@@ -90,7 +100,11 @@ def material():
                                    ('Pivot', pivot, ''), ('Position', position, '')], triple, -300, 700)
         if not editing.connect_material_property(sway, '', unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET):
             raise RuntimeError('Cannot connect leaf motion')
-        seasons.apply(result, 'flowering-mounds')
+        if name == 'M_EarlyWildflowers':
+            import winter_ground_flowers
+            winter_ground_flowers.apply(result, authored=True)
+        else:
+            seasons.apply(result, 'flowering-mounds')
         if not unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(result, True):
             raise RuntimeError('Cannot compose exterior weather')
     material_weather_intent.require(result, path)
@@ -109,6 +123,10 @@ def install(asset, finish):
     mesh.set_editor_property('static_materials', mesh.get_editor_property('static_materials')[:1])
     temperate_conifer_authored_lods.install(mesh)
     editor.remove_collisions(mesh)
+    if asset == 'copperthorn':
+        # Camera and weather queries only. Gameplay uses the Setup's 85 cm x 5 m cylinder.
+        import import_cloud_scenery
+        import_cloud_scenery.collision(mesh, {'collision': {'capsule_radius_cm': 85, 'capsule_height_cm': 500}})
     mesh.set_editor_property('lod_for_collision', mesh.get_num_lods()-1)
     for name in ('positive_bounds_extension', 'negative_bounds_extension'):
         mesh.set_editor_property(name, unreal.Vector(8, 8, 8))
@@ -121,6 +139,15 @@ def install(asset, finish):
     if not unreal.EditorAssetLibrary.save_loaded_asset(mesh, only_if_is_dirty=False):
         raise RuntimeError('Cannot save '+asset)
     print('MOUND_IMPORT', asset, counts)
+
+
+def build_early_flowers():
+    require_no_play_session('Importing early flowers')
+    trees.build_specs()
+    shrub = material('M_Copperthorn')
+    flowers = material('M_EarlyWildflowers')
+    for asset in trees.EARLY_FLOWERS.values():
+        install(asset, shrub if asset == 'copperthorn' else flowers)
 
 
 def build():

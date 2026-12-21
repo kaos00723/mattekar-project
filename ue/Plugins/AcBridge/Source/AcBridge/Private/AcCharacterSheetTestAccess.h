@@ -194,6 +194,16 @@ struct FAcCharacterSheetWidgetTestAccess
 			Sheet.ShowActivePage();
 		}
 	}
+	/** The domain's information changes under the page, with nothing marking it stale (a qualities update). */
+	static void ReplaceInformationQuietly(UAcCharacterSheetWidget& Sheet,
+		const AcCore::FPlayerDescriptionQualities& Qualities, int32 Weight, int32 Capacity)
+	{
+		Sheet.TestInformation = AcRetailCharacter::ReadInformation(Qualities, Weight, Capacity);
+	}
+	static bool RefreshInformationIfSocietyChanged(UAcCharacterSheetWidget& Sheet)
+	{
+		return Sheet.RefreshInformationIfSocietyChanged();
+	}
 	static void ClearInformation(UAcCharacterSheetWidget& Sheet)
 	{
 		Sheet.TestInformation.Reset();
@@ -411,6 +421,9 @@ namespace AcCharacterSheetTestData
 		Integers[355] = 12; // Ranged mastery: Magical Spells
 		Integers[362] = 1; // Summoning mastery: Primalist
 		Integers[230] = 3; // Burden augmentations (+60% capacity)
+		Integers[281] = 2; // Society: Eldrytch Web
+		Integers[287] = 700; // Celestial Hand standing, not the member society's
+		Integers[288] = 1234; // Eldrytch Web standing: Master
 		// Strength=100+150=250, Endurance=90+130=220 -> Str+End=470 (Indomitable), Str+2*End=690 (Resilient).
 		// Quickness (index 2) != Coordination (index 3) so display order vs raw order is distinguished.
 		auto& Attrs = Qualities.Attributes.Attributes;

@@ -4,8 +4,8 @@
 #include "AcExcavatedChamberFit.h"
 #include "AcExcavatedPassageMesh.h"
 #include "AcNarrowPassage.h"
+#include "AcVaultedChamber.h"
 #include "Math/Box.h"
-#include "Math/RandomStream.h"
 #include "Math/RotationMatrix.h"
 #include "ProceduralMeshComponent.h"
 
@@ -198,14 +198,20 @@ static bool IsBankRamp(const FAcEnvCell& Cell)
 	return Cell.ShapeKey >= 0x041D0000u && Cell.ShapeKey <= 0x041F0000u;
 }
 
-// At a ramp one full-height polygon faces two independent returns.
-// Their XY centres coincide, but each return spans only part of its height.
+// The bank owns both halves of its doorway. From a plain room the
+// same opening can lead to the walk and the strip over its arch.
+static bool MeetsBankDoor(const FAcEnvCell& Cell, const FAcEnvCell& Other)
+{
+	return !IsBankedShape(Cell.ShapeKey) && IsBankDoor(Other) &&
+		FVector::DistSquared2D(Cell.AcPos, Other.AcPos) > .0001;
+}
+
 static bool HasBankReturn(const FAcEnvCell& Cell, uint16 Index, const FAcEnvCellPortal& Link, const FAcEnvCell& Other)
 {
 	if (AcChamberFit::Reciprocal(Other, Index, Link, Cell)) { return true; }
 	// Several cutouts can share a single return. Require a coplanar
 	// overlap in both dimensions, even when the two origins differ.
-	if (IsCutBay(Cell.ShapeKey >> 16) || IsCutBay(Other.ShapeKey >> 16))
+	if (IsCutBay(Cell.ShapeKey >> 16) || IsCutBay(Other.ShapeKey >> 16) || MeetsBankDoor(Cell, Other))
 	{
 		const auto Bounds = [](const FAcEnvCell& Part, const FAcEnvCellPortal& Portal)
 		{
@@ -228,6 +234,8 @@ static bool HasBankReturn(const FAcEnvCell& Cell, uint16 Index, const FAcEnvCell
 		}
 		return false;
 	}
+	// At a ramp one full-height polygon faces two independent returns.
+	// Their XY centres coincide, but each return spans only part of its height.
 	if (!IsBankRamp(Cell) && !IsBankRamp(Other) && Cell.ShapeKey != 0x04200000 && Other.ShapeKey != 0x04200000)
 	{
 		return false;
@@ -700,20 +708,23 @@ static TArray<AcDarkChamber::FLedge> FindBankLedges(TConstArrayView<uint16> Memb
 				const FVector A = Frame.TransformPosition(Points[I]);
 				const FVector B = Frame.TransformPosition(Points[(I + 1) % Points.Num()]);
 				if (FMath::Abs(A.Z - B.Z) > .1 || FVector::DistSquared(A, B) < 200. * 200.) { continue; }
-				const FVector Mid = ((A + B) * .5).GridSnap(1.);
+				// Quantize only the lookup. The roll tests the actual edge
+				// to a millimetre, including on slightly pitched soffits.
+				const FVector Mid = (A + B) * .5;
 				const FEdge Edge{Mid, Normal, Center - Mid, (B - A) * .5};
 				if (Rise > .999) { Flats.Add(Edge); }
-				else { Walls.Add(FIntVector(Mid), Edge); }
+				else { Walls.Add(FIntVector(Mid.GridSnap(1.)), Edge); }
 			}
 		}
 	}
 	TArray<AcDarkChamber::FLedge> Ledges;
 	for (const FEdge& Flat : Flats)
 	{
-		const FIntVector Key(Flat.Center);
+		const FIntVector Key(Flat.Center.GridSnap(1.));
 		for (auto It = Walls.CreateConstKeyIterator(Key); It; ++It)
 		{
 			const FEdge& Wall = It.Value();
+			if (!Wall.Center.Equals(Flat.Center, .05)) { continue; }
 			if (!Wall.Half.Equals(Flat.Half, .1) && !Wall.Half.Equals(-Flat.Half, .1)) { continue; }
 			if (FVector::DotProduct(Wall.Normal, Flat.Inside) >= -1. ||
 				FVector::DotProduct(Flat.Normal, Wall.Inside) >= -1.) { continue; }
@@ -790,6 +801,7 @@ bool AcDarkChamber::FChamberSurvey::MeasureConnectedRoom(const FAcEnvCell& Cell,
 			if (!MatchesConnectedStone(*Other, bOchre, FindCell) && !IsOpenStorey(*Other)) { continue; }
 			if (!HasBankReturn(Part, Members[Next], Link, *Other) &&
 				!HasDeckReturn(Part, Members[Next], Link, *Other)) { return false; }
+			if (MeetsBankDoor(Part, *Other)) { continue; }
 			Members.AddUnique(Link.OtherCell);
 			if (Members.Num() > 512) { return false; }
 		}
@@ -988,7 +1000,10 @@ static void RollBankLedge(const AcDarkChamber::FTile& Tile, const FVector& Point
 		OutOffset = FMath::Lerp(OutOffset, Radius * Round, Strength * Shoulder);
 		const FVector Other = bFlat ? Ledge.Outward : Vertical;
 		const FVector Bend = Tile.Frame.InverseTransformVectorNoScale((Face + Other * Lip).GetSafeNormal());
-		OutNormal = FMath::Lerp(OutNormal, Bend, Strength * Shoulder).GetSafeNormal();
+		// Taper the silhouette toward the corner, but keep the shared
+		// ceiling normal until the last edge sample on both panels.
+		const double NormalStrength = Ledge.bCeiling ? FMath::SmoothStep(0., 20., End) : Strength;
+		OutNormal = FMath::Lerp(OutNormal, Bend, NormalStrength * Shoulder).GetSafeNormal();
 		if (!Ledge.bCeiling)
 		{
 			OutEdge = FMath::Min(OutEdge, FMath::Max(0., Inset));
@@ -1046,8 +1061,33 @@ static void BlendWalkFolds(const AcDarkChamber::FTile& Tile, const FVector& Poin
 	}
 }
 
+// Some shafts have a short vertical course between the open soffit and
+// the pitched crown. Measure that course from the lower portal and slope.
+static FBox ShaftCourse(const FAcEnvCell& Cell)
+{
+	if (IsCutBay(Cell.ShapeKey >> 16))
+	{
+		double Spring = UE_BIG_NUMBER;
+		for (const FAcEnvCellPatch& Patch : Cell.Patches)
+		{
+			if (Patch.Normal.Z > -.1 || Patch.Normal.Z < -.99) { continue; }
+			for (const FVector& Corner : BankOutline(Patch)) { Spring = FMath::Min(Spring, Corner.Z); }
+		}
+		for (const FAcEnvCellPortal& Portal : Cell.Portals)
+		{
+			if (!Portal.bHasBounds || !FMath::IsNearlyEqual(Portal.Min.Z, Portal.Max.Z, .001)) { continue; }
+			const double Rise = Spring - Portal.Min.Z * 100.;
+			const FVector Span = (Portal.Max - Portal.Min) * 100.;
+			if (Rise < 50. || Rise > 130. || FMath::Min(Span.X, Span.Y) < 5. * Rise) { continue; }
+			return FBox(FVector(Portal.Min.X, -Portal.Max.Y, Portal.Min.Z) * 100.,
+				FVector(Portal.Max.X * 100., -Portal.Min.Y * 100., Spring));
+		}
+	}
+	return FBox(ForceInit);
+}
+
 static FProcMeshVertex BankVertex(const FAcEnvCell& Cell, const AcDarkChamber::FTile& Tile, const FVector& Local,
-	const FVector& Host, TConstArrayView<FTransform> Openings)
+	const FVector& Host, TConstArrayView<FTransform> Openings, const AcVaultedChamber::FShaftProfile& Shaft)
 {
 	const FTransform& Frame = Tile.Frame;
 	const FVector P = Frame.TransformPosition(Local);
@@ -1109,15 +1149,33 @@ static FProcMeshVertex BankVertex(const FAcEnvCell& Cell, const AcDarkChamber::F
 		const FVector Arch = Chart.InverseTransformVectorNoScale(AcNarrowPassage::ChamberOffset(Point));
 		Vertex.Position = FMath::Lerp(Vertex.Position, Local + Arch, Weight);
 	}
+	FVector Projection = P;
+	Shaft.Shape(Frame, Local, Vertex.Position, Normal, Projection);
 	Vertex.Normal = Normal;
 	Vertex.Tangent = FProcMeshTangent(AcEnvCellPatch::Along(Normal), false);
 	// Keep the projection on its original face. Blending the wall flag
 	// would project the horizontal chart up a vertical return.
-	Vertex.Color = FColor(FMath::Abs(Host.Z) < .5 ? 255 : 0, FMath::RoundToInt(Course),
+	const bool bWall = !Shaft.CourseBounds.IsValid && !Shaft.Throat.IsValid && FMath::Abs(Host.Z) < .5;
+	Vertex.Color = FColor(bWall ? 255 : 0, FMath::RoundToInt(Course),
 		Tile.IsOchre() ? FMath::RoundToInt(Route) : 255,
 		FMath::RoundToInt(255. * AcDarkChamber::BankGrain(P, Course >= 112. ? 0. : Height)));
-	Vertex.UV0 = FVector2D(.92388 * P.X - .38268 * P.Y, .38268 * P.X + .92388 * P.Y) / 100.;
-	Vertex.UV1 = FVector2D(P.Z / 100., FMath::Min(300., Door) / 100.);
+	Vertex.UV0 = FVector2D(.92388 * Projection.X - .38268 * Projection.Y, .38268 * Projection.X + .92388 * Projection.Y) / 100.;
+	// Keep the worn lane at the threshold, but expose stone before the
+	// drop. The floor opening can be off center or have several entries.
+	double WearDistance = Door;
+	if (bWalk && IsCutBay(Cell.ShapeKey >> 16))
+	{
+		const FVector Point = Local * FVector(.01, -.01, .01);
+		for (const FAcEnvCellPortal& Portal : Cell.Portals)
+		{
+			if (!Portal.bHasBounds || FMath::Abs(Portal.Max.Z - Point.Z) > .002 ||
+				FMath::Abs(Portal.Min.Z - Point.Z) > .002) { continue; }
+			const FVector Closest = Point.ComponentMax(Portal.Min).ComponentMin(Portal.Max);
+			const double Lip = 1. - FMath::SmoothStep(0., 2., FVector::Dist2D(Point, Closest));
+			WearDistance = FMath::Max(WearDistance, 250. * Lip);
+		}
+	}
+	Vertex.UV1 = FVector2D(P.Z / 100., FMath::Min(300., WearDistance) / 100.);
 	return Vertex;
 }
 
@@ -1126,6 +1184,9 @@ TArray<FProcMeshSection> AcDarkChamber::BuildBankedRoom(const FAcEnvCell& Cell, 
 {
 	TArray<FVector> Rim;
 	for (const FTransform& Chart : Openings) { AcNarrowPassage::AppendChamberRim(Chart, Rim); }
+	AcVaultedChamber::FShaftProfile Shaft;
+	Shaft.CourseBounds = ShaftCourse(Cell);
+	Shaft.Fit(Cell, Rim);
 	TArray<FProcMeshSection> Levels;
 	Levels.SetNum(3);
 	for (const FAcEnvCellPatch& Patch : Cell.Patches)
@@ -1133,13 +1194,21 @@ TArray<FProcMeshSection> AcDarkChamber::BuildBankedRoom(const FAcEnvCell& Cell, 
 		const FVector Normal = Patch.Normal * FVector(1., -1., 1.);
 		const double Spacing = Normal.Z > .99 ? 46. : Normal.Z > .5 ? 29. : 22.;
 		AcExcavatedPassageMesh::AddChamberPanel(Levels, BankOutline(Patch), Spacing, 21.,
-			[&](const FVector& Local) { return BankVertex(Cell, Tile, Local, Normal, Openings); }, Rim);
+			[&](const FVector& Local) { return BankVertex(Cell, Tile, Local, Normal, Openings, Shaft); }, Rim);
 	}
 	return Levels;
 }
 
 // One light per column, anchored on a real face. Include the opposite
 // layer and both halves of the throat in the retail fixture check.
+// The light service only assigns dungeon rules on enclosed cells. A
+// surface entrance still contributes its props and lamps to the column.
+static bool IsSurfaceEntrance(const FAcEnvCell& Cell)
+{
+	bool bOutside = false;
+	return Cell.TryGetSeenOutside(bOutside) && bOutside;
+}
+
 static const FAcEnvCellPatch* BankSeat(const FAcEnvCell& Cell, bool bCeiling, FVector& OutCenter)
 {
 	const FAcEnvCellPatch* Best = nullptr;
@@ -1169,28 +1238,6 @@ static const FAcEnvCellPatch* BankSeat(const FAcEnvCell& Cell, bool bCeiling, FV
 	return Best;
 }
 
-// Scatter only on the broad square caps. A clipped end or split opening
-// still needs its measured seat. Sample in room space so a turned cell
-// or a second light survey cannot change the direction of the fracture.
-static void FitCapVein(const FTransform& Frame, FVector& OutSeat, FVector& OutStrike, double& OutScale)
-{
-	const FIntVector Center(Frame.GetTranslation());
-	FRandomStream Stream(static_cast<int32>(GetTypeHash(Center)));
-	const double Angle = Stream.FRand() * UE_TWO_PI;
-	const FVector Direction(FMath::Cos(Angle), FMath::Sin(Angle), 0.);
-	OutScale = .54 + .5 * Stream.FRand();
-
-	// Keep the long arm inside the panel. The mineral runs farther
-	// forward than back from its light, leaving more room crosswise.
-	const FVector Across(-Direction.Y, Direction.X, 0.);
-	const FVector Margin = Direction.GetAbs() * 235. + Across.GetAbs() * 112.;
-	const double X = (2. * Stream.FRand() - 1.) * (444. - Margin.X);
-	const double Y = (2. * Stream.FRand() - 1.) * (444. - Margin.Y);
-	const FVector Seat = (FVector(X, Y, 0.) - Direction * 74.) * OutScale;
-	OutSeat = Frame.InverseTransformVectorNoScale(Seat);
-	OutStrike = Frame.InverseTransformVectorNoScale(Direction);
-}
-
 // The ceiling over a descending bay is high enough for its pool to
 // miss the walk. Put the column's mineral across the grade, with the
 // outer banks lit from their lower wall instead. A two-wide run has
@@ -1206,9 +1253,9 @@ static bool IsGradeSeat(const FAcEnvCell& Ramp, TFunctionRef<const FAcEnvCell*(u
 	return true;
 }
 
-// One mineral on a real face per column, splitting high wells into
-// walking and overhead pools. Sibling halves share a stable choice even
-// when the light survey visits the ceiling before the tread.
+// Share a stable choice even when the light survey visits the ceiling first.
+// At the head of a shaft the open well separates the walks. Give the lid
+// its own pool opposite the wall vein, retaining the same retail light reach.
 static bool FitConnectedPocket(const FAcEnvCell& Cell, const AcDarkChamber::FTile& Tile,
 	TFunctionRef<const FAcEnvCell*(uint16)> FindCell, uint16 Index, FTransform& OutMount,
 	bool& bOutCeiling, TArray<uint16>& OutMembers)
@@ -1222,7 +1269,12 @@ static bool FitConnectedPocket(const FAcEnvCell& Cell, const AcDarkChamber::FTil
 		for (const FAcEnvCellPortal& Portal : Part.Portals)
 		{
 			const FAcEnvCell* Other = FindCell(Portal.OtherCell);
-			if (Other && FVector::DistSquared2D(Other->AcPos, Cell.AcPos) < .0001 && MatchesConnectedStone(*Other, Tile.IsOchre(), FindCell))
+			if (!Other || FVector::DistSquared2D(Other->AcPos, Cell.AcPos) >= .0001) { continue; }
+			// A shaft landing shades the storey below. Keep only its own
+			// wall, sloped lid and collar together for retail light checks.
+			if (((Part.ShapeKey >> 16) == 0x585 || (Other->ShapeKey >> 16) == 0x585) &&
+				!FMath::IsNearlyEqual(Part.AcPos.Z, Other->AcPos.Z, .01)) { continue; }
+			if (MatchesConnectedStone(*Other, Tile.IsOchre(), FindCell))
 			{
 				Column.AddUnique(Portal.OtherCell);
 			}
@@ -1243,6 +1295,12 @@ static bool FitConnectedPocket(const FAcEnvCell& Cell, const AcDarkChamber::FTil
 	};
 	Column.RemoveAll([&](uint16 Id) { return Level(*FindCell(Id)) != Level(Cell); });
 	Column.Sort();
+	using AcVaultedChamber::IsShaftLid;
+	if (IsShaftLid(Cell))
+	{
+		Column.RemoveSingle(Index);
+		Column.Add(Index);
+	}
 	const double Phase = Cell.AcPos.X * .243 + Cell.AcPos.Y * .568;
 	const bool bPreferWall = FMath::Sin(Phase) < .33;
 	double Best = 0.;
@@ -1254,10 +1312,17 @@ static bool FitConnectedPocket(const FAcEnvCell& Cell, const AcDarkChamber::FTil
 	for (const uint16 Id : Column)
 	{
 		const FAcEnvCell& Part = *FindCell(Id);
+		if (IsSurfaceEntrance(Part)) { continue; }
+		const bool bLid = IsShaftLid(Part);
+		if (bLid && Id != Index) { continue; }
+		const FVector WallSeat = Seat;
+		const FVector WallDirection = AcVaultedChamber::ShaftWallDirection(Part);
+		if (bLid) { Best = 0.; }
 		const bool bRamp = IsBankRamp(Part);
 		const bool bAcross = bRamp && IsGradeSeat(Part, FindCell);
 		for (const FAcEnvCellPatch& Patch : Part.Patches)
 		{
+			if (bLid && Patch.Normal.Z > -.5) { continue; }
 			const TArray<FVector> Points = BankOutline(Patch);
 			FVector Center = FVector::ZeroVector;
 			for (const FVector& Point : Points) { Center += Point; }
@@ -1275,8 +1340,9 @@ static bool FitConnectedPocket(const FAcEnvCell& Cell, const AcDarkChamber::FTil
 			const bool bFloor = Patch.Normal.Z > .5;
 			const bool bOnGrade = bAcross && Patch.Normal.Z > .8 && FMath::Abs(Patch.Normal.X) < .01;
 			const bool bOnBank = bRamp && !bAcross && bWall && Points.Num() == 4;
-			const double Score = Radius + (bWall == bPreferWall ? 110. : 0.) + (bFloor ? 0. : 420.) +
-				(bOnGrade || bOnBank ? 900. : 0.);
+			const double Score = bLid ? FVector::Dist2D(Center, WallSeat) + .25 * Radius :
+				Radius + (bWall == bPreferWall ? 110. : 0.) + (bFloor ? 0. : 420.) +
+				(bOnGrade || bOnBank ? 900. : 0.) + (bWall ? FVector::DotProduct(WallDirection, Center) : 0.);
 			if (Score <= Best) { continue; }
 			Best = Score;
 			Owner = &Part;
@@ -1323,10 +1389,20 @@ static bool FitConnectedPocket(const FAcEnvCell& Cell, const AcDarkChamber::FTil
 	FVector Strike = FMath::Abs(Inward.Z) > .999 ? FVector(1., .82 * FMath::Cos(Phase * 2.), 0.) :
 		FVector::CrossProduct(Inward, FVector::UpVector);
 	if (bGrade) { Strike = FVector::XAxisVector; }
+	// The shaft shelf shades the walk five metres below the crown.
+	// Use the tall-well light profile but size the fracture for its panel.
 	double VeinScale = 1.;
+	// An enclosed cap above a surface entrance has no lower bank light.
+	const bool bOverEntrance = bOutCeiling && Cell.AcPos.Z >= Bottom + 5.99 &&
+		Column.ContainsByPredicate([&](uint16 Id) { return IsSurfaceEntrance(*FindCell(Id)); });
+	if (IsShaftLid(Cell) || bOverEntrance)
+	{
+		VeinScale = FMath::Min(.8, Width * .55);
+		Width = 2.62;
+	}
 	if (bOutCeiling && Cell.ShapeKey == 0x00CA0000 && Cell.Portals.Num() == 1)
 	{
-		FitCapVein(Tile.Frame, Seat, Strike, VeinScale);
+		AcVaultedChamber::FitCapVein(Tile.Frame, Seat, Strike, VeinScale);
 	}
 	const FRotator Turn = FRotationMatrix::MakeFromXY(Strike, Inward).Rotator();
 	const FVector Point = Tile.Frame.TransformPosition(Seat);
@@ -1366,14 +1442,14 @@ bool AcDarkChamber::FitBankedPocket(const FAcEnvCell& Cell, const FTile& Tile,
 	const double Phase = Body->AcPos.X * .243 + Body->AcPos.Y * .568;
 	const bool bTall = Cap->AcPos.Z - Body->AcPos.Z > 10.;
 	FVector Seat = FVector::ZeroVector;
-	const FAcEnvCellPatch* Wall = BankSeat(*Body, false, Seat);
+	const FAcEnvCellPatch* Wall = IsSurfaceEntrance(*Body) ? nullptr : BankSeat(*Body, false, Seat);
 	// In deep wells keep a separate grazing light below the crown.
 	const bool bBoth = bTall && Wall;
 	// Graze more of the mineral band from the wall. Both halves of the
 	// column must make the same choice, even on a plain charcoal cap.
 	const bool bPreferCrown = !Tile.IsOchre() && HasIronBank(*Body)
 		? FMath::Cos(Phase) > .6 : FMath::Sin(Phase) > .41;
-	const bool bOverhead = !Wall || (!bBoth && bPreferCrown);
+	const bool bOverhead = !Wall || (!bBoth && bPreferCrown && !IsSurfaceEntrance(*Cap));
 	bOutCeiling = &Cell == Cap;
 	if (!bBoth && bOutCeiling != bOverhead) { return false; }
 	const FAcEnvCellPatch* Face = bOutCeiling ? BankSeat(Cell, true, Seat) : Wall;
@@ -1391,7 +1467,7 @@ bool AcDarkChamber::FitBankedPocket(const FAcEnvCell& Cell, const FTile& Tile,
 		{
 			Turn = FRotator(0., 65. * FMath::Cos(Phase), 90.);
 		}
-		Width = bTall || IsBankRamp(*Body) ? 2.62 : 2.36;
+		Width = bTall || IsBankRamp(*Body) || IsSurfaceEntrance(*Body) ? 2.62 : 2.36;
 	}
 	else
 	{

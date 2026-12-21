@@ -42,6 +42,7 @@ static const FPayloadMapKind GPayloadMaps[] = {
 	{TEXT("wet"), TC_Alpha, false},   // the wet ichor coat mask, read by .R (fx-6)
 	{TEXT("faces"), TC_BC7, true},   // the retail looks' faces, alpha their coverage (faces.json)
 	{TEXT("faces-glow"), TC_BC7, true},   // what glows under each face, laid out as faces.png
+	{TEXT("ao"), TC_Alpha, false},   // the baked ambient occlusion, read by .R (#8962)
 };
 
 static UE::DDS::EDXGIFormat AcDdsFormat(EPixelFormat Format, bool bSRGB)

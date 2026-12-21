@@ -85,4 +85,12 @@ struct FAcCharacterInformation
 	int32 BurdenCapacity = 0;
 	int32 BurdenPenalty = 0;
 	int32 BurdenAugmentations = 0;
+	/**
+	 * The character's Society as retail's player examine names it (#8978): int 281's first society bit (Celestial
+	 * Hand 1, Eldrytch Web 2, Radiant Blood 4), else empty; its rank from that society's standing (ints 287-289) by
+	 * retail's bands, empty outside them; and the standing itself, which each ribbon turned in raises.
+	 */
+	FString SocietyName;
+	FString SocietyRank;
+	int32 SocietyStanding = 0;
 };

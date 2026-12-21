@@ -56,6 +56,7 @@ struct FWindFamily
 // their own streams budget their wind there, and Winter's bare trees swap onto components tracked here.
 // Mattekar.SurfaceResponse.VegetationWindCoverage fails when a biome-motion mesh falls outside these.
 static const FWindFamily WindFamilies[] = {
+	{TEXT("/Game/Mattekar/Rendition/WorldArt/SilkWebs/")},
 	{TEXT("/Game/Mattekar/Rendition/WorldArt/TemperateCorner/")},
 	{TEXT("/Game/Mattekar/Rendition/WorldArt/BankPlants/")},
 	{TEXT("/Game/Mattekar/Rendition/WorldArt/CloudScenery/Plants/")},

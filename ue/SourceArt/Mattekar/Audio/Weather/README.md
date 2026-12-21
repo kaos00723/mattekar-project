@@ -7,7 +7,9 @@ music bank there is no fetch step. AcBridge.Build.cs stages the manifest and eve
 WAV into Content/Mattekar/Audio/Weather as UFS files.
 
 - manifest.json: each runtime file and its role. `rain` is exactly one looping bed;
-  `thunder_near` takes play for bolts under 750 m and `thunder_far` takes beyond.
+  `thunder_close` takes play for very close bolts (< 520 m, with index 1+ reserved for rare
+  ultra-close strikes < 385 m), `thunder_near` for mid-distance bolts (< 960 m), and
+  `thunder_far` for distant bolts and intracloud sheets.
 - provenance.json: each source's Freesound page, author, licence, SHA-256 and size, and each
   output's span, processing and SHA-256.
 - CREDITS.md: per-recording credits. Only CC0 1.0 or CC BY 4.0 recordings are accepted.

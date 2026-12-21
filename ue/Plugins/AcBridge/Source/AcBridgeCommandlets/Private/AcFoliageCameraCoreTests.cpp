@@ -4,6 +4,7 @@
 #include "AcAuthoredMeshCollision.h"
 #include "AcFoliageCameraCore.h"
 #include "AcFoliageCanopy.h"
+#include "AcFoliageTrunkCore.h"
 #include "AcHoltburgPreviewLibrary.h"
 #include "AcWeatherCanopies.h"
 
@@ -132,7 +133,7 @@ bool FAcFoliageCameraCoreTest::RunTest(const FString&)
 	{
 		Indices.Add(static_cast<uint32>(Index));
 	}
-	const TArray<FKConvexElem> Core = AcFoliageCameraCore::DeriveTrunkCore(Positions, Indices);
+	const TArray<FKConvexElem> Core = AcFoliageTrunkCore::DeriveTrunkCore(Positions, Indices);
 	if (!TestTrue(TEXT("the trunk yields a core"), Core.Num() > 0))
 	{
 		return false;

@@ -61,4 +61,7 @@ namespace AcLightingMenuWeather
 
 	/** Applies one quick phase preset via console overrides (clears prior weather/sky forces first). */
 	bool ApplyPhasePreset(EPhasePreset Preset, FString& OutStatus);
+
+	/** Triggers one forward-framed storm lightning strike in the active play world (ForcedType: -1 auto, 0 CG, 1 sheet). */
+	bool TriggerLightning(FString& OutStatus, int32 ForcedType = -1);
 }

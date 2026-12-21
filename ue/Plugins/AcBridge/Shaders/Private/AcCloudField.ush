@@ -119,7 +119,7 @@ void AcCloudSampleMacro(
 	float WhiteoutSeal = smoothstep(0.68f, 0.78f, Cov);
 	float SealedRift = lerp(RiftLane, lerp(0.64f, 1.0f, RiftLane), WhiteoutSeal);
 	float SealedWave = lerp(OvercastWave, lerp(0.58f, 1.0f, WaveSignal), WhiteoutSeal);
-	LowerMacro = lerp(BaseCov, BaseCov * SealedRift * SealedWave, smoothstep(0.48f, 0.78f, Cov));
+	LowerMacro = lerp(BaseCov, BaseCov * SealedRift * SealedWave, smoothstep(0.44f, 0.68f, Cov));
 
 	// Vary cloud top heights across regional weather cells with a gentle plateau across puffs
 	// (avoiding peaked BaseCov pyramids while 3D Worley lobes sculpt rounded cauliflower tops).
@@ -169,12 +169,13 @@ float4 AcCloudEvaluateConservative(
 	float CirrusAmount,
 	float2 WindDirXY)
 {
-	// Skip grazing sea-horizon dead-band and beyond-horizon rays right in the conservative pass
-	// so UE's empty-space skipper strides past them without invoking the 3D volume evaluator.
+	// Skip the 1-pixel sea-horizon depth seam and beyond-horizon rays right in the conservative pass
+	// so UE's empty-space skipper strides past them without invoking the 3D volume evaluator, while
+	// letting storm and rain decks sweep all the way down to the curved horizon (~165 km).
 	float3 FromCamCm = WorldPosCm - CameraPosCm;
 	float HorizDistKm = length(FromCamCm.xy) * 0.00001f;
 	float SinRay = FromCamCm.z / max(length(FromCamCm), 1.0f);
-	if (SinRay <= 0.004f || HorizDistKm >= 62.0f)
+	if (SinRay <= 0.001f || HorizDistKm >= 165.0f)
 	{
 		return float4(0.0f, 0.0f, 0.5f, 0.0f);
 	}
@@ -228,6 +229,7 @@ void AcCloudEvaluateVolume(
 	float3 TopAlbedoColor,
 	float UndersideAO,
 	float4 LightningFlashPos,
+	float4 LightningFlashAxis,
 	float3 HorizonMistColor,
 	float HorizonMistStrength,
 	out float3 OutExtinction,
@@ -244,11 +246,12 @@ void AcCloudEvaluateVolume(
 	float DistCm = max(length(FromCamCm), 1.0f);
 	float SinRay = FromCamCm.z / DistCm;
 
-	// Grazing-angle & far-horizon atmospheric attenuation (#8814): keeps clouds out of the 1-pixel
-	// half-res depth seam right on the sea horizon (~0.2..1.4 deg) while letting overcast/rain decks
-	// extend naturally all the way to the cloud layer's tracing horizon.
-	float HorizonElevFade = smoothstep(0.004f, 0.025f, SinRay);
-	float HorizonDistFade = 1.0f - smoothstep(46.0f, 62.0f, HorizDistKm);
+	// Grazing-angle & far-horizon atmospheric attenuation (#8814, #8958): keeps clouds out of the
+	// 1-pixel half-res depth seam right on the sea horizon (~0.06..0.57 deg) while extending the
+	// cloud horizon out to ~165 km so storm and rain decks reach all the way down to distant ridges
+	// instead of leaving a flat clear strip above the horizon.
+	float HorizonElevFade = smoothstep(0.001f, 0.010f, SinRay);
+	float HorizonDistFade = 1.0f - smoothstep(105.0f, 165.0f, HorizDistKm);
 	float HorizonVisibility = HorizonElevFade * HorizonDistFade;
 	if (HorizonVisibility <= 0.001f)
 	{
@@ -284,7 +287,7 @@ void AcCloudEvaluateVolume(
 			// while keeping rolling cloud billows legible out over open sea.
 			const float ShapeScaleCm = 280000.0f;
 			const float ErosionScaleCm = 75000.0f;
-			float ShapeMip = saturate((HorizDistKm - 14.0f) / 28.0f) * 1.15f;
+			float ShapeMip = saturate((HorizDistKm - 14.0f) / 68.0f) * 2.1f;
 			float2 ShapeTravelUV = frac(MacroTravelUV * (MacroScaleCm / ShapeScaleCm));
 			float3 ShapeUVW = float3(WorldPosCm.xy / ShapeScaleCm - ShapeTravelUV,
 				WorldPosCm.z / (ShapeScaleCm * 0.75f))
@@ -361,18 +364,49 @@ void AcCloudEvaluateVolume(
 	float LowerAO = lerp(BaseAO, 1.0f, smoothstep(0.0f, 0.68f, LowerNormH));
 	OutAO = lerp(LowerAO, 1.0f, CirrusShare);
 
-	// Localized in-cloud sheet lightning glow around the active strike anchor (km-scale storm cell).
+	// Localized two-scale in-cloud lightning illumination (#8814, #8958):
+	// LightningFlashPos = (anchorKm.xyz, wideScatterIntensity)
+	// LightningFlashAxis = (spiderAxisXY.xy, wideSpreadKm, coreChannelIntensity)
 	OutEmissive = float3(0.0f, 0.0f, 0.0f);
-	float FlashIntensity = LightningFlashPos.w;
-	if (FlashIntensity > 0.001f && LowerExtinction > 1e-5f)
+	float FlashWide = LightningFlashPos.w;
+	float FlashCore = LightningFlashAxis.w;
+	if ((FlashWide > 0.001f || FlashCore > 0.001f) && LowerExtinction > 1e-5f)
 	{
 		float3 SampleKm = WorldPosCm * 0.00001f;
 		float3 DeltaKm = SampleKm - LightningFlashPos.xyz;
-		// Flatter horizontal spread (sheet lightning travels wide through the cloud deck).
-		float DistSq = dot(DeltaKm.xy, DeltaKm.xy) * 0.032f + DeltaKm.z * DeltaKm.z * 0.25f;
-		float Glow = exp(-DistSq) * FlashIntensity;
-		float ScatterMask = saturate(LowerExtinction * 120.0f) * smoothstep(0.0f, 0.22f, LowerNormH);
-		OutEmissive = float3(0.76f, 0.88f, 1.25f) * (Glow * ScatterMask * 22.0f);
+
+		// Stretch along the intracloud channel axis when spider lightning threads the deck.
+		float2 AxisXY = LightningFlashAxis.xy;
+		float AxisLen = length(AxisXY);
+		float2 AxisDir = AxisLen > 0.01f ? (AxisXY / AxisLen) : float2(1.0f, 0.0f);
+		float2 PerpDir = float2(-AxisDir.y, AxisDir.x);
+		float AlongKm = dot(DeltaKm.xy, AxisDir);
+		float PerpKm = dot(DeltaKm.xy, PerpDir);
+		// Clamp along the finite spider segment [0..AxisLen] so the hot core hugs the channel tightly.
+		float ClampedAlong = clamp(AlongKm, 0.0f, max(AxisLen, 0.0f));
+		float CoreAlong = AlongKm - ClampedAlong;
+		float CoreDistSq = (CoreAlong * CoreAlong + PerpKm * PerpKm) * 2.20f + DeltaKm.z * DeltaKm.z * 2.00f;
+		float CoreGlow = exp(-CoreDistSq) * FlashCore;
+
+		// Localized storm-cell scatter: illuminates the thunderhead around the strike without
+		// flooding distant overhead clouds across the entire upper screen.
+		float SpreadKm = max(LightningFlashAxis.z, 1.4f);
+		float InvSpreadSq = 1.0f / (SpreadKm * SpreadKm);
+		float WideAlong = AlongKm - 0.5f * AxisLen;
+		float WideDistSq = (WideAlong * WideAlong * 0.65f + PerpKm * PerpKm) * InvSpreadSq + DeltaKm.z * DeltaKm.z * 0.45f;
+		float WideGlow = exp(-WideDistSq * 1.35f) * FlashWide;
+
+		// Cloud-belly silhouetting: thin seams and towering domes/anvil flare bright electric
+		// blue-white while thick dense lower bellies stay darker dramatic foreground silhouettes.
+		float OpticalPresence = saturate(LowerExtinction * 110.0f);
+		float DomeLift = lerp(0.48f, 1.35f, smoothstep(0.14f, 0.74f, LowerNormH));
+		float DenseBellyMask = smoothstep(0.40f, 0.88f, LowerMacro) * (1.0f - smoothstep(0.06f, 0.40f, LowerNormH));
+		float SilhouetteFactor = lerp(1.0f, 0.22f, DenseBellyMask);
+		float ScatterMask = OpticalPresence * DomeLift * SilhouetteFactor;
+
+		float3 CoreColor = float3(0.96f, 1.04f, 1.48f) * (CoreGlow * 9.5f);
+		float3 WideColor = float3(0.42f, 0.60f, 1.25f) * (WideGlow * 3.2f);
+		OutEmissive = (CoreColor + WideColor) * ScatterMask;
 	}
 
 	// Soft weather-mist horizon blend (Rain/Snow/Blizzard/Dust/Ash during daytime; 0 in clear weather
@@ -380,8 +414,8 @@ void AcCloudEvaluateVolume(
 	// (no additive emissive, which accumulates along shallow grazing rays into a glowing white band).
 	if (HorizonMistStrength > 0.005f && TotalExtinction > 1e-5f)
 	{
-		float MistDist = smoothstep(10.0f, 30.0f, HorizDistKm);
-		float MistElev = 1.0f - smoothstep(0.02f, 0.16f, SinRay);
+		float MistDist = smoothstep(16.0f, 72.0f, HorizDistKm);
+		float MistElev = 1.0f - smoothstep(0.005f, 0.14f, SinRay);
 		float MistWeight = saturate(MistDist * MistElev * HorizonMistStrength);
 		if (MistWeight > 0.001f)
 		{

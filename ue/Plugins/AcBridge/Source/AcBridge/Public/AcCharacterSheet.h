@@ -186,6 +186,12 @@ private:
 	bool GetInformation(FAcCharacterInformation& OutInformation) const;
 	/** Under ACUI, frame ContentScroll in list_box while the Information tab shows populated facts. */
 	void UpdateInformationScrollFrame();
+	/**
+	 * Rebuilds the open Information page when the Society it shows changed (#8978): a membership or
+	 * rank update reaches the player's qualities without a character-model change, so nothing else
+	 * marks the page stale. Throttled by the caller; returns whether it rebuilt.
+	 */
+	bool RefreshInformationIfSocietyChanged();
 	/** The Property tab without a house, and its parts with one. */
 	void BuildPropertyNoHouse();
 	void BuildPropertyActions();
@@ -439,6 +445,10 @@ private:
 	uint64 ContentRebuildCount = 0;
 	int32 LastInformationBurdenWeight = -1;
 	int32 LastInformationBurdenCapacity = -1;
+	/** The Society the Information page was built with, and the time to the next check of it. */
+	FString LastInformationSocietyName;
+	int32 LastInformationSocietyStanding = 0;
+	float InformationSocietyCheckSeconds = 0.0f;
 	bool bInformationPopulated = false;
 	bool bCharacterSheetOpen = false;
 	bool bPreferencesLoaded = false;

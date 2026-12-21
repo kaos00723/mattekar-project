@@ -781,6 +781,25 @@ static bool HasExcavatedVault(const UStaticMeshComponent& Shell)
 	return false;
 }
 
+// A three-way can own the west arm right up to the bend. Only use
+// that roof if the elbow actually built the mouth there.
+bool UAcPrefabLightService::HasWestElbow(const FRoomState& State) const
+{
+	for (const uint32 Id : State.Cells)
+	{
+		if (GetCellShape(Id) != 0x01250001) { continue; }
+		if (const UStaticMeshComponent* Mouth = GetCellShell(Id))
+		{
+			return Mouth->GetAttachChildren().ContainsByPredicate([](const USceneComponent* Piece)
+			{
+				return IsValid(Piece) && Piece->IsVisible() &&
+					(Piece->ComponentHasTag(TEXT("gray_elbow")) || Piece->ComponentHasTag(TEXT("warm_elbow")));
+			});
+		}
+	}
+	return false;
+}
+
 void UAcPrefabLightService::Resolve(FRoomState& State, double NowSeconds)
 {
 	State.DirtySince = -1.0;
@@ -814,7 +833,11 @@ void UAcPrefabLightService::Resolve(FRoomState& State, double NowSeconds)
 	if (Room->Prefab == TEXT("EarthTunnel") && !Room->Name.StartsWith(TEXT("gray-chamber-")))
 	{
 		if (Room != &FittedRoom) { FittedRoom = *Room; }
-		FittedRoom.FitPassageQuartz(State.AnchorCell, Props);
+		if (Room->Name == TEXT("gray-elbow") || Room->Name == TEXT("warm-elbow"))
+		{
+			State.bHadWestElbow = HasWestElbow(State);
+		}
+		FittedRoom.FitPassageQuartz(State.AnchorCell, Props, State.bHadWestElbow.Get(false));
 		Room = &FittedRoom;
 	}
 	// Additional passage slots only have seats where the generator drew the
@@ -988,9 +1011,11 @@ void UAcPrefabLightService::Tick(const FAcCoherentPresentationFrameV1& Presentat
 			continue;
 		}
 		// Geometry may arrive after the lights settled, or stream out while the room stays.
-		if (State.bHadExcavatedVault.IsSet() && State.DirtySince < 0.0 && NowSeconds - LastServerScanSeconds >= AcPrefabLightServerScanSeconds)
+		if (State.DirtySince < 0.0 && NowSeconds - LastServerScanSeconds >= AcPrefabLightServerScanSeconds)
 		{
-			if (const UStaticMeshComponent* Shell = GetCellShell(State.AnchorCell); Shell && HasExcavatedVault(*Shell) != State.bHadExcavatedVault.GetValue())
+			const UStaticMeshComponent* Shell = State.bHadExcavatedVault.IsSet() ? GetCellShell(State.AnchorCell) : nullptr;
+			if ((Shell && HasExcavatedVault(*Shell) != State.bHadExcavatedVault.GetValue()) ||
+				(State.bHadWestElbow.IsSet() && HasWestElbow(State) != State.bHadWestElbow.GetValue()))
 			{
 				State.DirtySince = NowSeconds;
 			}

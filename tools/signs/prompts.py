@@ -61,6 +61,21 @@ DIRECTION = {
         "reference's dark brown wood behind the emblem. Style: a sign-painter's hand-painted emblem in oils on "
         "weathered boards, bold readable shapes and strong outlines so the shop reads from across the street, "
         "worn and sun-faded paint, visible grain and small chips along the board edges, muted natural pigments."),
+    'projecting': (
+        "A square shop emblem painted in oils on five weathered horizontal oak planks, subdued mineral "
+        "pigments, strong graphic silhouette. Omit the dark iron tabs at the top corners, modelled separately."),
+    'sho-shop': (
+        "An indigo and madder ink emblem on warm buff woven hemp cloth. Spare, broad calligraphic brushwork "
+        "with fine dry edges and pigment worn through along raised threads. No writing. The narrow dark side "
+        "bindings and lacquered rods are separate from this painting. Leave the corners clear."),
+    'round': (
+        "A desert market shopkeeper's hand-painted trade emblem. A square texture cropped in game to a perfect "
+        "circle inscribed in the square. Ignore the cyan corners and dark outer border. Extend the same warm "
+        "ochre-orange painted wood to all four edges with no rim or margin, no circle outline. Fine worn grain "
+        "and tiny drying cracks as in the reference. Repaint the symbol in bold dark umber brush strokes with "
+        "the same colours and negative spaces. Strong graphic silhouette readable at street distance, simple "
+        "folk art with subtle dry-brush skips, scuffed paint and nuanced pigment. No lettering or extra ornaments. "
+        "Fit every stroke inside a centred circle 92 percent of image width."),
     'scroll': (
         "The sign: the name panel of a hanging parchment scroll in a fantasy town portal hall -- the destination's "
         "name centred on warm aged parchment in an ornate calligraphic script with swashy capitals and tendril "

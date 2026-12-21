@@ -95,6 +95,7 @@ static FAcVolcanicGroundEnvelope MakeStudyIslandEnvelope()
 	Envelope.RadiusXcm = VolcanicGroundRadiusXcm;
 	Envelope.RadiusYcm = VolcanicGroundRadiusYcm;
 	Envelope.Feather = VolcanicGroundFeatherFraction;
+	Envelope.bCalderaSnowField = true;
 	return Envelope;
 }
 
@@ -365,9 +366,12 @@ void AcWorldStreamerVolcanic::ApplyVolcanicGroundParameters(
 	MID->SetScalarParameterValue(
 		TEXT("VolcanicSnowHeatTransitionStrength"), VolcanicSnowHeatTransitionStrength);
 	MID->SetScalarParameterValue(TEXT("VolcanicCalderaSnowScour"), VolcanicCalderaSnowScour);
-	MID->SetScalarParameterValue(TEXT("VolcanicCalderaSnowFirn"), VolcanicCalderaSnowFirn);
-	MID->SetScalarParameterValue(
-		TEXT("VolcanicCalderaSnowDriftRelief"), VolcanicCalderaSnowDriftRelief);
+	// No envelope is the island's own default; a cluster's snow keeps the authored tile alone.
+	const bool bCalderaSnowField = !Envelope || Envelope->bCalderaSnowField;
+	MID->SetScalarParameterValue(TEXT("VolcanicCalderaSnowFirn"),
+		bCalderaSnowField ? VolcanicCalderaSnowFirn : 0.0f);
+	MID->SetScalarParameterValue(TEXT("VolcanicCalderaSnowDriftRelief"),
+		bCalderaSnowField ? VolcanicCalderaSnowDriftRelief : 0.0f);
 }
 
 void UAcWorldStreamer::DumpVolcanicThermalLights() const

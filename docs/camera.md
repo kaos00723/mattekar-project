@@ -273,8 +273,17 @@ occlusion and picking all read it through `AcUtil::IsOpaqueCameraBlocker`:
   leaf footprint), and the weather shelter test and rain drops find a tree by its trunk body on
   `WeatherBlocker` and test its canopy (`FAcWeatherCanopies`); the validator also refuses foliage with
   no canopy. A trunkless plant has no body to be found by, so it is no cover (it is lower than the
-  shelter test's head-height start anyway). Native DAT-exported trees (`Rendition/Local`) are not saved
-  through the editor and still trace their leaves.
+  shelter test's head-height start anyway).
+- Native foliage (#8963). DAT-exported scenery (`Rendition/Local`) is built at run time and never saved.
+  Its leaves, fronds and needles are cut-out (masked) surfaces, so a native scenery mesh with a masked
+  section is a plant: the world streamer's first scenery placement of it derives the same trunk core
+  (`AcFoliageTrunkCore`, shared with the save hook) from all of its triangles and cooks it at run time
+  (`AcUtil::UseNativeFoliageCameraCore`). The geometry decides, not the sections: many retail trees draw
+  their trunk in opaque bark, but small broadleafs share the leaves' cut-out texture, and crossed-card
+  trees have no closed trunk at all (their core is empty). The cut-out triangles become the mesh's
+  canopy, so weather still finds the crown. Character collision stays with the client. Scene objects
+  (the landblock's placed statics) keep their render-triangle body, since doors, grilles and reed
+  shades are masked too. `Mattekar.Rendering.Presentation.NativeFoliageCamera` covers the rule.
 - Collision LOD (#3510). The cooked body is a second copy of the collision LOD's triangles, so a mesh
   over 10,000 triangles cooks it from its deepest LOD that keeps a twentieth of LOD0's triangles
   (`AcAuthoredMeshCollision::WantedCollisionLod`; never a distant bake). The camera does not need

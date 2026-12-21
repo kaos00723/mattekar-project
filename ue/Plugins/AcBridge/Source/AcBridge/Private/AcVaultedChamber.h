@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Containers/Array.h"
+#include "Math/Box.h"
 #include "Math/Transform.h"
 #include "Templates/Function.h"
 
@@ -24,6 +25,21 @@ struct FRoom
 bool IsCandidate(const FAcEnvCell& Cell);
 bool Measure(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FRoom& OutRoom);
 uint8 DoorBit(const FVector& Position);
+struct FShaftProfile
+{
+	FBox CourseBounds{ForceInit};
+	FBox Throat{ForceInit};
+	TArray<FTransform> Doors;
+	bool bFacetedWell = false;
+
+	void Fit(const FAcEnvCell& Cell, TArray<FVector>& OutRim);
+	void Shape(const FTransform& Frame, const FVector& Local, FVector& OutPosition, FVector& OutNormal,
+		FVector& OutProjection) const;
+};
+
+FVector ShaftWallDirection(const FAcEnvCell& Cell);
+bool IsShaftLid(const FAcEnvCell& Cell);
 FTransform Pocket(const FRoom& Room);
+void FitCapVein(const FTransform& Frame, FVector& OutSeat, FVector& OutStrike, double& OutScale);
 TArray<FProcMeshSection> Build(const FAcEnvCell& Cell, const FRoom& Room);
 }

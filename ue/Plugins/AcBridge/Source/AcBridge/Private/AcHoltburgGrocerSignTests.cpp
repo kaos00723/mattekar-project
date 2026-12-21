@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcCameraBodyTestHelpers.h"
+#include "AcDungeonAmbientChannels.h"
 #include "AcWorldStreamer.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -182,6 +183,36 @@ bool FAcGrocerSignAttachmentTest::RunTest(const FString&)
 	TestEqual(TEXT("Releasing removes the oak sign"), OakParts, 0);
 	UAcHoltburgPresentationComponent::AttachShopSign(*Base, 0x02000290, 0x0500FFFF, TEXT("Part00"));
 	TestNull(TEXT("An unknown face keeps the retail sign"), Actor->FindComponentByClass<UAcHoltburgPresentationComponent>());
+	// The round wall sign is static. The healer eye must replace the master's default wheat.
+	AActor* Shop = World->SpawnActor<AActor>();
+	UStaticMeshComponent* Board = NewObject<UStaticMeshComponent>(Shop);
+	Shop->SetRootComponent(Board);
+	Board->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+	Board->SetMaterial(0, Original);
+	Board->RegisterComponent();
+	UAcHoltburgPresentationComponent::AttachShopSign(*Board, 0x020005C5, 0x050017DA);
+	FlushAsyncLoading();
+	Presentation = Shop->FindComponentByClass<UAcHoltburgPresentationComponent>();
+	if (TestNotNull(TEXT("Round shop sign owner"), Presentation))
+	{
+		Presentation->FinishGrocerSign();
+		Presentation->Present(true);
+		TestTrue(TEXT("Round sign masks native board"), Board->GetMaterial(0) == Hidden);
+		UTexture* Face = nullptr;
+		for (UStaticMeshComponent* Part : TInlineComponentArray<UStaticMeshComponent*>(Shop))
+		{
+			if (Part == Board) { continue; }
+			if (UMaterialInterface* Plaque = Part->GetMaterial(Part->GetMaterialIndex(TEXT("Plaque"))))
+			{
+				Plaque->GetTextureParameterValue(FMaterialParameterInfo(TEXT("Painting")), Face);
+			}
+			TestTrue(TEXT("Round sign takes prop ambient"),
+				GetLightingChannelMaskForStruct(Part->LightingChannels) == AcDungeonAmbientChannels::PropExact);
+		}
+		TestTrue(TEXT("Healer eye replaces the default wheat"), Face && Face->GetName() == TEXT("T_050017DA"));
+		Presentation->Present(false);
+		TestTrue(TEXT("Round sign restores native board"), Board->GetMaterial(0) == Original);
+	}
 	World->DestroyWorld(false);
 	return !HasAnyErrors();
 }

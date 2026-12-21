@@ -2,6 +2,7 @@
 
 #include "AcBridgeSubsystem.h"
 #include "AcLobbyDomain.h"
+#include "AcWeatherDomain.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
@@ -202,6 +203,43 @@ bool AcLightingMenuWeather::ApplyPhasePreset(EPhasePreset Preset, FString& OutSt
 		OutStatus = TEXT("preset: Volcanic ash plumes");
 		return true;
 	}
+	return false;
+}
+
+bool AcLightingMenuWeather::TriggerLightning(FString& OutStatus, int32 ForcedType)
+{
+	if (GEngine)
+	{
+		for (const EWorldType::Type WorldType : { EWorldType::PIE, EWorldType::Game })
+		{
+			for (const FWorldContext& Context : GEngine->GetWorldContexts())
+			{
+				const UWorld* World = Context.World();
+				if (!World || Context.WorldType != WorldType)
+				{
+					continue;
+				}
+				if (UAcBridgeSubsystem* Bridge = World->GetSubsystem<UAcBridgeSubsystem>())
+				{
+					if (UAcWeatherDomain* Weather = Bridge->GetDomain<UAcWeatherDomain>())
+					{
+						if (Weather->RequestManualLightningStrike(ForcedType))
+						{
+							OutStatus = ForcedType == 0
+								? TEXT("triggered cloud-to-ground fork in front of camera")
+								: (ForcedType == 1
+									? TEXT("triggered intracloud spider sheet in front of camera")
+									: TEXT("triggered lightning strike in front of camera"));
+							return true;
+						}
+						OutStatus = TEXT("lightning disabled (weather off or snow climate)");
+						return false;
+					}
+				}
+			}
+		}
+	}
+	OutStatus = TEXT("no active play world for lightning");
 	return false;
 }
 

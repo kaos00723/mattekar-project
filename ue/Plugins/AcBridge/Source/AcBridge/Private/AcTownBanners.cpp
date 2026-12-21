@@ -2,6 +2,7 @@
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
 #include "AcEffectsDomain.h"
+#include "AcFittedSigns.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcTownDecorationAssets.h"
 #include "AcWorldStreamer.h"
@@ -97,7 +98,21 @@ static bool AwaitsWeather(const UMeshComponent& Source, const UMaterialInterface
 	return Weather && !Weather->GetSurfaceWeatherSource(Current);
 }
 
-static void Bind(UMeshComponent& Source, uint32 SetupId, bool bWaitForWeather)
+static const FSoftObjectPath* BannerModel(const UMeshComponent& Source, uint32 SetupId)
+{
+	if (SetupId >= 0x020006D7 && SetupId <= 0x020006DF)
+	{
+		return &AcFittedSigns::Marker;
+	}
+	if (SetupId >= 0x020006E1 && SetupId <= 0x020006E9 &&
+		Source.GetMaterialIndex(TEXT("surface_0x08000D1D")) != INDEX_NONE)
+	{
+		return &AcFittedSigns::Arch;
+	}
+	return nullptr;
+}
+
+static void Bind(UMeshComponent& Source, uint32 SetupId, TOptional<float> WaitedSeconds = {})
 {
 	AActor* Actor = Source.GetOwner();
 	if (!Actor || !AcTownBanners::IsBannerSetup(SetupId) || Source.ComponentHasTag(BoundTag)) { return; }
@@ -107,6 +122,21 @@ static void Bind(UMeshComponent& Source, uint32 SetupId, bool bWaitForWeather)
 	UTexture* Painting = Cast<UTexture>(Path.ResolveObject());
 	// A slot under a fade the effects domain no longer knows has no stable material yet.
 	UMaterialInterface* Original = UAcEffectsDomain::ResolveStableMaterial(&Source, Source.GetMaterial(Slot));
+	if (const FSoftObjectPath* Model = BannerModel(Source, SetupId))
+	{
+		if (!WaitedSeconds.IsSet())
+		{
+			UAcTownBannerLoadComponent::Start(Source, SetupId, Path);
+			return;
+		}
+		if (Painting && Original && AcFittedSigns::Mount(Source, NAME_None, *Model, *Painting, SetupId))
+		{
+			Source.ComponentTags.Add(BoundTag);
+			return;
+		}
+		// A missing frame still gets the town's painting on its native plaque.
+	}
+	const bool bWaitForWeather = WaitedSeconds.Get(0.0f) < WeatherWaitSeconds;
 	const bool bReady = Painting && Original && !(bWaitForWeather && AwaitsWeather(Source, Original));
 	// Not a component's MID: a later re-wrap by the mirror wraps it as the banner's own surface.
 	UMaterialInstanceDynamic* Material = bReady ? AcTownBanners::MakeMaterial(*Original, *Painting, *Actor) : nullptr;
@@ -123,7 +153,7 @@ static void Bind(UMeshComponent& Source, uint32 SetupId, bool bWaitForWeather)
 void AcTownBanners::Attach(UMeshComponent& Source, uint32 SetupId)
 {
 	UAcTownBannerFrameLoadComponent::Attach(Source, SetupId);
-	Bind(Source, SetupId, true);
+	Bind(Source, SetupId);
 }
 
 UAcTownBannerLoadComponent::UAcTownBannerLoadComponent()
@@ -139,7 +169,13 @@ void UAcTownBannerLoadComponent::Start(UMeshComponent& Source, uint32 SetupId, c
 	UAcTownBannerLoadComponent* Component = NewObject<UAcTownBannerLoadComponent>(Actor);
 	Component->Source = &Source;
 	Component->SetupId = SetupId;
-	Component->Load.Request({Painting});
+	TArray<FSoftObjectPath> Paths{Painting};
+	if (const FSoftObjectPath* Model = BannerModel(Source, SetupId))
+	{
+		Paths.Add(*Model);
+		Paths.Add(AcFittedSigns::Mask);
+	}
+	Component->Load.Request(Paths);
 	Actor->AddInstanceComponent(Component);
 	Component->RegisterComponent();
 }
@@ -165,7 +201,7 @@ void UAcTownBannerLoadComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	// still under a fade keeps this owner until the fade lets go; one the mirror has not wrapped by
 	// WeatherWaitSeconds binds dry rather than stay retail.
 	WaitedSeconds += DeltaTime;
-	Bind(*Source, SetupId, WaitedSeconds < WeatherWaitSeconds);
+	Bind(*Source, SetupId, WaitedSeconds);
 	if (Source->ComponentHasTag(BoundTag)) { DestroyComponent(); }
 }
 

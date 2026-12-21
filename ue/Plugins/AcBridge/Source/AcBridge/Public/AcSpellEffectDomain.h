@@ -256,7 +256,8 @@ private:
 	/** Effects requested Remastered in the Remastered view; each kind's own switch is checked on top. */
 	bool IsRemasteredView() const;
 	/** Start or keep the creature effects of ObjectId's claimed emitters; their keys go into OutSeen. */
-	void PresentCreatureEffects(uint32 ObjectId, const FAcNativeParticleOwner& Owner, TSet<uint64>& OutSeen);
+	void PresentCreatureEffects(uint32 ObjectId, const FAcNativeParticleOwner& Owner, const FAcFrameContextV2& Ctx,
+		TSet<uint64>& OutSeen);
 	/** Fire one-shot directional breath/spit bursts for new mouth emitters of ObjectId's claimed breath scripts. */
 	void PresentCreatureBreaths(uint32 ObjectId, const FAcNativeParticleOwner& Owner, const FAcFrameContextV2& Ctx,
 		TSet<uint64>& OutSeen);

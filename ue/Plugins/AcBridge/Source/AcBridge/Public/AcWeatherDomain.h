@@ -121,6 +121,7 @@ struct ACBRIDGE_API FAcThunderTrigger
 	float  DistanceMeters = 0.0f; // bolt distance; audio picks a near or far take and filters by it
 	float  Exposure = 1.0f;      // exterior exposure sampled AT STRIKE: max(0.18, 1 - ShelterAmount)
 	bool   bReduced = false;     // reduced-flashes accessibility state at strike (quieter thunder)
+	bool   bIntracloud = false;  // true for high intracloud spider sheets (rolling rumble vs ground crack)
 	uint32 Seq = 0;              // trigger sequence, monotonic WITHIN an epoch (reset with the queue on an
 	                             // epoch change) -- (Epoch, Seq) is the exactly-once key, no re-fire
 	uint32 Epoch = 0;            // weather epoch; a stale pre-reload record is dropped on epoch change
@@ -191,6 +192,8 @@ public:
 	// The ac.weather.Audio gate (ADR 0015): when 0, weather audio is silenced entirely. Owned here (with
 	// its GWeatherOverridableCVars entry); the audio domain reads it through this seam.
 	bool IsWeatherAudioEnabled() const;
+	/** Request an immediate forward-framed lightning strike (ForcedType: -1 auto, 0 CG, 1 intracloud). */
+	bool RequestManualLightningStrike(int32 ForcedType = -1);
 	// Move every pending thunder trigger to Out and clear the queue. Audio drains ALL records each frame
 	// (same-dispatch: Weather ticks first), then schedules each at its due time; a stale-epoch record is
 	// dropped by the consumer. Exactly-once: Weather enqueues one record per strike, Audio drains it once.
@@ -271,15 +274,18 @@ private:
 	void ResetRainImpacts();
 	void SuppressRainImpactSpawning();
 	void UpdateLightning(const FAcFrameContextV2& Ctx, const FAcWeatherProfile& Profile, float Dt);
+	void ClearLightningBolt();
 	void UpdateCaptureMotionFrames(float Dt);
 	/** Estimate TransitionResidual from this frame's eased steps: an FInterpTo step is the remaining
 	 *  distance times Dt * Speed, so the step divided by that is what was left before it. */
 	void UpdateTransitionResidual(float Dt, float Speed);
-	void TriggerLightning(const FVector& CameraLocation, bool bReduced, uint32 WeatherEpoch);
+	void TriggerLightning(const FAcFrameContextV2& Ctx, const FVector& CameraLocation,
+		const FVector& CameraForward, bool bReduced, uint32 WeatherEpoch, bool bForced,
+		int32 ForcedTypeOverride);
 	// PR-F: enqueue one thunder trigger on a strike (replaces the single ThunderDelay countdown). Bounded;
 	// an overflow is counted + logged (never drop-oldest -- it must never occur in-spec).
 	void EnqueueThunder(float StrikeSeconds, float DueSeconds, float DistanceMeters, float Exposure, bool bReduced,
-		uint32 Epoch);
+		bool bIntracloud, uint32 Epoch);
 	void ResetPrecipitationField(float RestartDelaySeconds);
 	int32 EffectiveQuality() const;
 	bool EffectiveReducedFlashes() const;
@@ -361,7 +367,11 @@ private:
 	TArray<FAcVolcanicSteamVent> VolcanicSteamVents;
 	float VolcanicSteamScanCountdown = 0.0f;
 	UPROPERTY(Transient)
-	TObjectPtr<class UPointLightComponent> LightningLight;
+	TObjectPtr<class UDirectionalLightComponent> LightningLight;
+	UPROPERTY(Transient)
+	TObjectPtr<class UProceduralMeshComponent> LightningBoltMesh;
+	UPROPERTY(Transient)
+	TObjectPtr<class UMaterialInstanceDynamic> LightningBoltMID;
 	// PR-F: the rain rig (RainAudio/RainSound) and thunder rendering (ThunderSound) moved to
 	// UAcAudioDomain's Weather bus. Weather keeps only the SCHEDULING -- the thunder trigger queue below.
 
@@ -414,7 +424,15 @@ private:
 	int32 LastAppliedPerSampleTransmittance = -1;
 	FVector2D LastAppliedCloudWindVelocity = FVector2D(1e30, 1e30);
 	float LastAppliedLightningFlash = -1.0f;
+	float LastAppliedLightningCloudCore = -1.0f;
 	FVector LightningStrikeOffsetCm = FVector(0.0, 0.0, 400000.0);
+	FVector LightningCloudAnchorWorld = FVector::ZeroVector;
+	FVector LightningEndAnchorWorld = FVector::ZeroVector;
+	FVector LightningFlashAxisKm = FVector(0.0, 0.0, 5.2);
+	float LightningCloudCoreIntensity = 0.0f;
+	float LightningCloudWideIntensity = 0.0f;
+	FIntVector LightningWorldOrigin = FIntVector::ZeroValue;
+	bool bLightningBoltVisible = false;
 	float CurrentCloudStormBreakup = 0.0f;
 	float CurrentSnowStormAtmosphere = 0.0f;
 	float CurrentSnowWindBlend = 0.0f;
@@ -445,7 +463,14 @@ private:
 	bool bWarnedShelterFallback = false;
 	float NextLightningSeconds = 0.0f;
 	float LightningRemaining = 0.0f;
+	float LightningDuration = 0.0f;
+	uint32 LightningStrikeSeed = 0;
+	uint8 LightningStrikeKind = 0;
 	float LightningDistanceMeters = 0.0f;
+	bool bManualLightningRequested = false;
+	int32 ManualLightningForcedType = -1;
+	bool bLightningCapturePending = false;
+	bool bLightningCaptureReduced = false;
 	// PR-F thunder trigger queue: one record per lightning strike, drained by UAcAudioDomain each frame.
 	// Bounded (a full queue is a counted anomaly, never in-spec since Audio drains every frame). The seq is
 	// monotonic WITHIN an epoch -- (Epoch, Seq) is the unique exactly-once key -- and both the queue and the

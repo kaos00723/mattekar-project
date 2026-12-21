@@ -370,6 +370,39 @@ private:
 		};
 		AddButtonRow(Row1);
 		AddButtonRow(Row2);
+
+		TSharedRef<SHorizontalBox> StrikeRow = SNew(SHorizontalBox);
+		StrikeRow->AddSlot().FillWidth(1.0f).Padding(1.0f, 0.0f)
+		[
+			SNew(SButton).Text(FText::FromString(TEXT("Lightning"))).HAlign(HAlign_Center)
+				.ToolTipText(FText::FromString(TEXT("Fire one auto-mix storm lightning strike in front of the camera (ac.weather.TriggerLightning)")))
+				.OnClicked_Lambda([this]()
+				{
+					AcLightingMenuWeather::TriggerLightning(WeatherStatus, -1);
+					return FReply::Handled();
+				})
+		];
+		StrikeRow->AddSlot().FillWidth(1.0f).Padding(1.0f, 0.0f)
+		[
+			SNew(SButton).Text(FText::FromString(TEXT("Fork (CG)"))).HAlign(HAlign_Center)
+				.ToolTipText(FText::FromString(TEXT("Fire one cloud-to-ground forked lightning bolt in front of the camera (ac.weather.TriggerLightning cg)")))
+				.OnClicked_Lambda([this]()
+				{
+					AcLightingMenuWeather::TriggerLightning(WeatherStatus, 0);
+					return FReply::Handled();
+				})
+		];
+		StrikeRow->AddSlot().FillWidth(1.0f).Padding(1.0f, 0.0f)
+		[
+			SNew(SButton).Text(FText::FromString(TEXT("Sheet (Cloud)"))).HAlign(HAlign_Center)
+				.ToolTipText(FText::FromString(TEXT("Fire one intracloud spider lightning sheet in front of the camera (ac.weather.TriggerLightning sheet)")))
+				.OnClicked_Lambda([this]()
+				{
+					AcLightingMenuWeather::TriggerLightning(WeatherStatus, 1);
+					return FReply::Handled();
+				})
+		];
+		Weather->AddSlot().AutoHeight().Padding(0.0f, 2.0f)[StrikeRow];
 	}
 
 	bool SettlePendingWeather()

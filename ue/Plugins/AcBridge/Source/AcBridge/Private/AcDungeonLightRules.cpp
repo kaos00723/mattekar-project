@@ -786,6 +786,18 @@ static void AcGenerateNarrowPassage(const FString& Set, const AcDungeonLightRule
 					Opposite.Mount = FTransform(FRotator(0., (Inward * Mirror).Rotation().Yaw - 90., 0.),
 						Opposite.Mount.GetLocation() * Mirror);
 					Out.Room.Slots.Add(MoveTemp(Opposite));
+					// A double gate can occupy both sides of the taper. The
+					// measured broad mouth resumes the straight bank between
+					// -500 and -167 cm. Keep the alternatives behind both
+					// taper seats so a clear doorway still gets its usual light.
+					for (const double Side : {1., -1.})
+					{
+						FAcLightSlot Mouth = Out.Room.Slots[0];
+						Mouth.Id += Side > 0. ? TEXT("-mouth-right") : TEXT("-mouth-left");
+						Mouth.Priority += Side > 0. ? 2 : 3;
+						Mouth.Mount = FTransform(FRotator(0., Side * 90., 0.), FVector(Side * 265., -310., 240.));
+						Out.Room.Slots.Add(MoveTemp(Mouth));
+					}
 				}
 				Out.bVisibleLightsOnly = Rule.bVisibleLightsOnly;
 				AcPortalReach(Cell, Out.Reach);
@@ -831,6 +843,26 @@ static void AcGenerateNarrowPassage(const FString& Set, const AcDungeonLightRule
 		Opposite.Mount.AddToTranslation(-2. * Lateral * Across);
 		Opposite.Mount.SetRotation(FRotator(0., Opposite.Mount.Rotator().Yaw + 180., 0.).Quaternion());
 		Out.Room.Slots.Add(MoveTemp(Opposite));
+		// Paired supports can block both midpoints. Try the gaps to either
+		// side on long level runs, keeping the same one-light budget.
+		if (Run.Count == 2 && !Run.bGrade)
+		{
+			const FVector Span = Run.Ends[1].Center - Run.Ends[0].Center;
+			if (Span.Size2D() >= 800.)
+			{
+				for (const double Direction : {-1., 1.})
+				{
+					for (int32 Bank = 0; Bank < 2; ++Bank)
+					{
+						FAcLightSlot Alternate = Out.Room.Slots[Bank];
+						Alternate.Id += Direction < 0. ? TEXT("-near") : TEXT("-far");
+						Alternate.Priority = Out.Room.Slots[0].Priority + Out.Room.Slots.Num();
+						Alternate.Mount.AddToTranslation(Span * (Direction / 6.));
+						Out.Room.Slots.Add(MoveTemp(Alternate));
+					}
+				}
+			}
+		}
 	}
 	Out.bVisibleLightsOnly = Rule.bVisibleLightsOnly;
 	AcPortalReach(Cell, Out.Reach);

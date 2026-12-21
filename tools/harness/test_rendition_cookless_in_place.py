@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -29,6 +30,11 @@ def _cache_globals():
     return mock.patch.multiple(pack, CACHE_ROOT=pack.CACHE_ROOT, CONTENT_ACASSETS=pack.CONTENT_ACASSETS,
                                EXPORT_SOURCE_DIR=pack.EXPORT_SOURCE_DIR,
                                EXPORT_CACHE_PATH=pack.EXPORT_CACHE_PATH)
+
+
+def _deny_this_account(path: Path, rights: str) -> None:
+    account = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
+    subprocess.run(["icacls", str(path), "/deny", f"{account}:({rights})"], check=True, capture_output=True)
 
 
 class InPlaceTests(unittest.TestCase):
@@ -147,6 +153,21 @@ class InPlaceTests(unittest.TestCase):
         self.assertLess(output.index("[ACPACK] dat_warning 12"), output.index("step=validate status=ok"))
         prepare.assert_called_once()
 
+    @unittest.skipUnless(os.name == "nt", "Windows ACLs")
+    def test_a_cached_scoped_base_this_account_cannot_write_is_replaced(self):
+        stale = self.cache / "scoped-base" / base_manifest.CATALOG_NAME
+        stale.parent.mkdir(parents=True)
+        stale.write_bytes(b"left by an elevated run")
+        _deny_this_account(stale, "W")
+        with self.assertRaises(PermissionError):
+            stale.write_bytes(b"x")
+        with (mock.patch.object(pack, "authored_base_root", return_value=self.base),
+              contextlib.redirect_stdout(io.StringIO()) as output):
+            scoped = pack._scope_runtime_base(self.game, self.cache)
+        self.assertEqual(scoped, self.cache / "scoped-base")
+        self.assertIn("cannot be written", output.getvalue())
+        self.assertEqual(stale.read_bytes(), b"test catalog")
+
     def test_refuses_a_release_whose_tiers_do_not_match_its_base(self):
         self.write_base(pack._SHIPPED_TIERS[0][0].SIDECAR_NAME)
         code, output, prepare, _copier = self.run_main(tiers_match=False)
@@ -259,6 +280,52 @@ class CacheAndFingerprintTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "belongs to a different source"):
                 dat_source.prepare_cache(cache, second, adopt_legacy=False)
             self.assertEqual(dat_source.prepare_cache(cache, first, adopt_legacy=False), slot)
+
+    def test_a_slot_key_denied_to_lstat_is_rebuilt(self):
+        # #8985: lstat of slot-key.txt raised WinError 5 and the whole update was refused.
+        key = "2072-982-994-" + "1" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            slot = dat_source.prepare_cache(cache, key, adopt_legacy=False)
+            (slot / dat_source.EXPORT_CACHE_NAME).write_bytes(b"stale")
+            marker = slot / dat_source.SOURCE_CACHE_KEY_FILE
+            real_lstat = os.lstat
+
+            def denied(path, *args, **kwargs):
+                if Path(path) == marker:
+                    raise PermissionError(13, "Access is denied", str(path))
+                return real_lstat(path, *args, **kwargs)
+
+            with (mock.patch.object(dat_source.os, "lstat", side_effect=denied),
+                  contextlib.redirect_stdout(io.StringIO()) as output):
+                self.assertEqual(dat_source.prepare_cache(cache, key, adopt_legacy=False), slot)
+            self.assertIn("cannot be read", output.getvalue())
+            self.assertEqual(marker.read_bytes(), f"{key}\n".encode("ascii"))
+            self.assertFalse((slot / dat_source.EXPORT_CACHE_NAME).exists())
+            self.assertEqual([path.name for path in slot.parent.iterdir()], [slot.name])
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACLs and open-file rename rules")
+    def test_a_denied_slot_held_open_falls_back_to_an_alternate_slot(self):
+        key = "2072-982-994-" + "1" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            slot = dat_source.prepare_cache(cache, key, adopt_legacy=False)
+            marker = slot / dat_source.SOURCE_CACHE_KEY_FILE
+            # This account is denied reading the key, as after an elevated or other-account run;
+            # an open file keeps the slot from being moved.
+            _deny_this_account(marker, "R")
+            with self.assertRaises(PermissionError):
+                marker.read_bytes()
+            with (open(slot / "held.bin", "wb"), contextlib.redirect_stdout(io.StringIO())):
+                alternate = dat_source.prepare_cache(cache, key, adopt_legacy=False)
+                self.assertNotEqual(alternate, slot)
+                self.assertEqual(len(alternate.name), dat_source.SOURCE_CACHE_NAME_LENGTH)
+                self.assertTrue(slot.is_dir())
+                self.assertEqual(dat_source.prepare_cache(cache, key, adopt_legacy=False), alternate)
+            # Released, the denied slot is moved aside and rebuilt where it was.
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(dat_source.prepare_cache(cache, key, adopt_legacy=False), slot)
+            self.assertEqual(marker.read_bytes(), f"{key}\n".encode("ascii"))
 
     def test_a_different_python_misses_steps_that_run_on_it(self):
         with tempfile.TemporaryDirectory() as tmp:

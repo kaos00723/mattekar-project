@@ -663,7 +663,9 @@ private:
 	const AcBridgeShared* Shared = nullptr;
 	const UAcLobbyDomain* const NativeLobby;
 	uint32 ReadNativeUiEvents(uint32& InOutLastSeq, TArray<FAcUiEvent>& OutEvents, uint32& OutDropped) const;
-	static void ProjectNativeUiEvents(TArrayView<FAcNativeUiEvent> NativeEvents, TArray<FAcUiEvent>& OutEvents);
+	/** ViewerSocietyMembership: the player's own int 281, for a character examine's Society row tone. */
+	static void ProjectNativeUiEvents(TArrayView<FAcNativeUiEvent> NativeEvents, TArray<FAcUiEvent>& OutEvents,
+		int32 ViewerSocietyMembership = 0);
 	TUniquePtr<AcBridgeFrame> NativeFrame;
 	// The session's last native frame copies, oldest first, for stamping its sounds with their frame (#5819).
 	TArray<FNativeFrameCopy> NativeFrameCopies;

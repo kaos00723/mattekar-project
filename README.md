@@ -4,7 +4,9 @@
 long-defunct MMO, built on **Unreal Engine 5**. It plays on community
 [ACE](https://github.com/ACEmulator/ACE) emulated servers with a modern renderer, native UI and
 modern controls, while the game itself aims to play as retail did: the server stays the
-authority, and retail's own behaviour is the default. (GDLE servers are untested.)
+authority, and retail's own behaviour is the default. Each release is also smoke-tested on a
+GDLE server, and players use it on community servers such as Derptide, Dreamweave and Dark
+Destiny (which has its own game files).
 
 ## How it works
 
@@ -13,7 +15,7 @@ decodes every server message into its own object model, and runs physics and mot
 match retail's, checked against the retail client (a few known differences are still open). It draws the world from content that setup builds out of the player's own game files.
 
 ```
-ACE server      <--UDP--> Mattekar (Unreal Engine 5, 64-bit)
+ACE/GDLE server <--UDP--> Mattekar (Unreal Engine 5, 64-bit)
                             native core: login, messages, object model, physics, motion
                             presentation: world, effects, UI, audio, input, camera
                                  ^
@@ -39,12 +41,16 @@ native only.
   rubber-bands, a snap when a jump lands), between Faithful (retail exactly) and Modern
   (smoothed on screen only); Original View is always Faithful, and a switch never changes
   what the server sees.
+- **Weather and seasons** dress the world on top of the retail sky and terrain, and the
+  native UI offers an **ACUI** theme modelled on the retail interface beside Mattekar's own.
 
 ## Getting it
 
 Players install and update through the Mattekar setup app, which builds the game's content
-from their own Asheron's Call installation; no Turbine assets are shipped. Player builds are
-in a private beta; a public download will be announced.
+from their own Asheron's Call installation; no Turbine assets are shipped. The public beta
+downloads from [mattekar.ac](https://mattekar.ac). Mattekar opens its own server lobby, with
+the community server directory, saved servers and saved accounts, and can load Decal plugins
+through a bundled plugin host and RynthSuite through RynthLink.
 
 To add another release channel, run that channel's current Setup and select the same Asheron's
 Call game files. Each channel has its own Start menu shortcut, settings and updates.

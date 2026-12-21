@@ -78,11 +78,20 @@ def cmd_export(args):
     faces = {catalog.face_texture(datpipe('item-texture-changes', clothing, catalog.SHOP_RIG)): shop
              for clothing, shop in catalog.SHOP_SIGNS}
     faces[catalog.NOTICE_BOARD_FACE] = 'Notice board'
-    datpipe('export-textures', ','.join(faces), '--out', str(EXPORT))
-    for texture, shop in faces.items():
-        # export-textures names a texture by its bare id (05000EF2.png); the catalog keys art by 0x id.
-        shutil.move(EXPORT / 'textures' / f'{texture[2:]}.png', EXPORT / f'{texture}.png')
-        signs.append({'setup': catalog.SHOP_RIG, 'town': shop, 'culture': 'shop', 'surface': texture})
+    round_faces = {catalog.face_texture(datpipe('item-texture-changes', clothing, catalog.ROUND_RIG)): shop
+                   for clothing, shop in catalog.ROUND_SIGNS}
+    sho = {catalog.face_texture(datpipe('item-texture-changes', clothing, catalog.SHO_SHOP_RIG)): shop
+           for clothing, shop in catalog.SHO_SHOPS}
+    sho[catalog.CRANE] = 'Crane'
+    families = ((catalog.SHOP_RIG, 'shop', faces), (catalog.ROUND_RIG, 'round', round_faces),
+                (catalog.SHO_SHOP_RIG, 'sho-shop', sho),
+                (catalog.PROJECTING_RIG, 'projecting', {catalog.GOLDEN_BIRD: 'Golden bird'}))
+    datpipe('export-textures', ','.join(key for _, _, family in families for key in family), '--out', str(EXPORT))
+    for setup, culture, family in families:
+        for texture, shop in family.items():
+            # export-textures names a texture by its bare id. The catalog keys art by 0x id.
+            shutil.move(EXPORT / 'textures' / f'{texture[2:]}.png', EXPORT / f'{texture}.png')
+            signs.append({'setup': setup, 'town': shop, 'culture': culture, 'surface': texture})
     for family, culture in ((catalog.TOWN_NETWORK_SCROLLS, 'scroll'), (catalog.TOWN_NETWORK_PORTRAITS, 'portrait')):
         family_textures = catalog.surface_textures(datpipe('inspect-surface', *[row[2] for row in family]))
         for setup, town, surface, *upright in family:

@@ -387,12 +387,49 @@ FERN_WEIGHT_CODE = 'return saturate(Season*(Role>0.5?Clump:Scenery));'
 FERN_COLOR_CODE = '''
 float W=saturate(Winter);
 float Height=dot(Position-Origin,normalize(UpPoint-Origin));
-float Rust=Autumn*(Role>0.5?ClumpStand:WorldStand);
+float Rust=Autumn*(Role>0.5?ClumpStand:max(WorldStand,0.0));
+// The standalone fern carries a meadow stand channel. UV2 carries
+// the wind heading of the whole frond, UV0 runs from rib (V=1) to tip.
+bool Standalone=Role<0.5 && WorldStand>=0.0;
+float Leaf=1.0-step(1.5,Blade.x);
+float T=saturate(1.0-Blade.y);
 [branch] if(Rust>0.0)
 {
     Surface=AcAutumnPasture(Surface,Rust,Height,0.0);
+    if(Standalone)
+    {
+        float Age=0.5+0.5*sin(FrameUV.y*12.56637+0.8);
+        float Ends=smoothstep(0.88-0.37*Age,1.0,T)*Age*Leaf;
+        float3 Pigment=lerp(float3(1.1,1.09,0.94),float3(0.65,0.32,0.55),Age);
+        Surface*=lerp(1.0, Pigment*lerp(float3(1,1,1),float3(.39,.41,.32),Ends),Rust);
+    }
 }
 float L=dot(Surface,float3(0.2126,0.7152,0.0722));
+[branch] if(W>0.0 && Standalone)
+{
+    float Fold=saturate(abs(Blade.x*2.0-1.0));
+    float Body=smoothstep(0.0,0.43,T)*(1.0-smoothstep(0.66,1.0,T))*Leaf;
+    float3 Bracken=lerp(float3(.028,.012,.005),float3(.129,.056,.024),Body);
+    Bracken*=lerp(.62,1.24,saturate(L*5.0))*(.76+.24*Fold);
+    // Sample across adjacent pinnae, independent of the repeated blade
+    // UVs. Use the unbent position so the patches travel with the plant.
+    float3 P=Position-Origin;
+    float2 Grid=(P.xy+P.z*float2(.36,-.22))*.041;
+    float Noise=0.0;
+    [unroll] for(int Octave=0;Octave<2;++Octave)
+    {
+        float2 F=frac(Grid);
+        F=F*F*(3.0-2.0*F);
+        float Key=dot(floor(Grid),float2(17.13,61.71));
+        float4 Corners=frac(sin(Key+float4(0,17.13,61.71,78.84))*43758.54);
+        float2 Rows=lerp(Corners.xz,Corners.yw,F.x);
+        Noise+=lerp(Rows.x,Rows.y,F.y)*(Octave==0?.72:.28);
+        Grid=Grid*4.13+17.0;
+    }
+    float Facing=smoothstep(.35,.92,Parameters.TangentToWorld[2].z);
+    float Catch=Facing*Leaf*smoothstep(.62,.82,Noise+.075*Fold+.06*T);
+    return lerp(Surface,lerp(Bracken,float3(.72,.77,.82),Catch*.8),W);
+}
 float3 Dead=lerp(L*float3(1.55,1.18,0.70),float3(0.20,0.15,0.09),lerp(0.62,0.45,Allow));
 // A fern the guard keeps (Allow 0: it collides) stays a dark, dormant clump with only a light frost, so it reads
 // against the snow where the player meets it; culled dressing keeps the heavier frost on its survivors.
@@ -485,7 +522,10 @@ def winter_fern(material):
     stand.set_editor_property('const_default_value', 0.0)
     world = helper(unreal.MaterialExpressionPerInstanceCustomData, 2600, 2500)
     world.set_editor_property('data_index', 3)  # SceneryFernStandCustomData
-    world.set_editor_property('const_default_value', 0.0)
+    world.set_editor_property('const_default_value', -1.0)  # Absent on fern-stones.
+    blade = helper(unreal.MaterialExpressionTextureCoordinate, 2400, 2500)
+    frame = helper(unreal.MaterialExpressionTextureCoordinate, 2400, 2580)
+    frame.set_editor_property('coordinate_index', 2)
     allow = helper(unreal.MaterialExpressionScalarParameter, 2600, 2580)
     allow.set_editor_property('parameter_name', 'SeasonVanishAllowed')
     allow.set_editor_property('default_value', 0.0)
@@ -495,7 +535,8 @@ def winter_fern(material):
     color = custom_node(material, FERN_DIEBACK, FERN_COLOR_CODE,
                         [('Surface', source, output), ('Winter', weight, ''), ('Position', position, ''),
                          ('Origin', origin, ''), ('UpPoint', up_point, ''), ('Autumn', autumn, ''),
-                         ('Role', role, ''), ('ClumpStand', stand, ''), ('WorldStand', world, ''), ('Allow', allow, '')],
+                         ('Role', role, ''), ('ClumpStand', stand, ''), ('WorldStand', world, ''),
+                         ('Blade', blade, ''), ('FrameUV', frame, ''), ('Allow', allow, '')],
                         unreal.CustomMaterialOutputType.CMOT_FLOAT3, 3300, 1500)
     color.set_editor_property('include_file_paths', ['/Plugin/AcBridge/Private/AcAutumnPasture.ush'])
     assert mel.connect_material_property(color, '', unreal.MaterialProperty.MP_BASE_COLOR)

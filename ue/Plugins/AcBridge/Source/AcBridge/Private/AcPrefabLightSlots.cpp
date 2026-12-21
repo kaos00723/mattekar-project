@@ -2,6 +2,7 @@
 
 #include "AcAuthoredPropPolicy.h"
 #include "AcBridgeLog.h"
+#include "AcExcavatedPassageMesh.h"
 #include "Algo/BinarySearch.h"
 #include "Containers/BitArray.h"
 #include "Dom/JsonObject.h"
@@ -52,7 +53,77 @@ static bool IsSlotBlocked(const FAcLightSlot& Slot, TConstArrayView<FBox> Props)
 	return false;
 }
 
-void FAcLightRoom::FitPassageQuartz(uint32 AnchorCell, TConstArrayView<FBox> Props)
+static void FitElbowCrown(FAcLightSlot& Slot, TConstArrayView<FBox> Props, FRandomStream& Random, bool bHasWestElbow)
+{
+	// Vary the strike and station through repeated turns. If the first
+	// choice is obstructed, try the other shoulder of the same vault.
+	const FTransform Original = Slot.Mount;
+	const double Turn = Random.FRandRange(31.f, 62.f);
+	const double Strike = Random.FRandRange(-18.f, 18.f);
+	for (const double Angle : {Turn, Turn < 46. ? 68. : 27., Turn < 46. ? 27. : 68., 78., 20.})
+	{
+		// A pendant or column can occupy the entire bend. Fit a shorter
+		// seam on the approach, testing its actual footprint as usual.
+		if (Angle > 68. || Angle < 27.)
+		{
+			Slot.Mount.SetScale3D(Original.GetScale3D().ComponentMin(FVector(.9, 1., 1.)));
+		}
+		Slot.Mount.SetLocation(AcExcavatedPassageMesh::ElbowCrown(Angle));
+		Slot.Mount.SetRotation(FRotator(0., Angle - 90. + Strike, 90.).Quaternion());
+		if (!IsSlotBlocked(Slot, Props)) { return; }
+	}
+	// Keep the short seam across the straight panel beyond the turn.
+	// A web can cover both the bend and the entire outgoing panel.
+	for (const bool bWest : {false, true})
+	{
+		if (bWest && !bHasWestElbow) { break; }
+		Slot.Mount.SetLocation(AcExcavatedPassageMesh::ElbowApproachCrown(bWest));
+		Slot.Mount.SetRotation(FRotator(0., bWest ? 90. : 0., 90.).Quaternion());
+		if (!IsSlotBlocked(Slot, Props)) { return; }
+	}
+	Slot.Mount = Original;
+}
+
+static void FitJunctionCrown(FAcLightSlot& Slot, TConstArrayView<FBox> Props, uint32 AnchorCell, bool bFourWay)
+{
+	// Keep the wide end of a landmark on the central roof panel. Across
+	// adjacent junctions vary both the mineral seam and its direction,
+	// independently of the bank size and spill sequence.
+	FRandomStream Placement(static_cast<int32>(AcPrefabLightSlots::MineralSeed(AnchorCell, Slot.Id)));
+	const double Angle = Placement.FRandRange(0.f, 360.f);
+	const double Strike = Angle + Placement.FRandRange(-35.f, 35.f);
+	const FVector2D Offset = FVector2D(Placement.FRandRange(95.f, 148.f), 0.).GetRotated(Angle);
+	const FTransform Original = Slot.Mount;
+	for (const double Side : {1., -1.})
+	{
+		FVector2D Station = Offset * Side;
+		// The tee has a solid bank on the negative Y side.
+		if (!bFourWay) { Station.Y = FMath::Max(-75., Station.Y); }
+		Slot.Mount.SetLocation(AcExcavatedPassageMesh::JunctionCrown(Station, bFourWay));
+		Slot.Mount.SetRotation(FRotator(0., Strike, 90.).Quaternion());
+		if (!IsSlotBlocked(Slot, Props)) { return; }
+	}
+	Slot.Mount = Original;
+	if (bFourWay && IsSlotBlocked(Slot, Props))
+	{
+		// A full-height centre pillar can take the entire central panel.
+		// Lay the seam across a clear arm, short of its broken lintel.
+		// Size it for a floor pool before testing the wider footprint.
+		const FVector Scale = Slot.Mount.GetScale3D();
+		Slot.Mount.SetScale3D(FVector(FMath::Max(2.12, Scale.X), Scale.Y, Scale.Z));
+		const int32 First = Placement.RandRange(0, 3);
+		for (int32 Arm = 0; Arm < 4; ++Arm)
+		{
+			const double Yaw = 90. * (First + Arm);
+			Slot.Mount.SetLocation(AcExcavatedPassageMesh::JunctionCrown(FVector2D(238., 0.).GetRotated(Yaw), true));
+			Slot.Mount.SetRotation(FRotator(0., Yaw + 90., 90.).Quaternion());
+			if (!IsSlotBlocked(Slot, Props)) { return; }
+		}
+		Slot.Mount = Original;
+	}
+}
+
+void FAcLightRoom::FitPassageQuartz(uint32 AnchorCell, TConstArrayView<FBox> Props, bool bHasWestElbow)
 {
 	FRandomStream Random(static_cast<int32>(AnchorCell * 2654435769u));
 	for (FAcLightSlot& Slot : Slots)
@@ -62,7 +133,6 @@ void FAcLightRoom::FitPassageQuartz(uint32 AnchorCell, TConstArrayView<FBox> Pro
 			continue;
 		}
 		// Only the straight and the grade have two interchangeable banks.
-		// Keep surveyed turn and junction roots in place and vary their spread.
 		const bool bGrade = Name.EndsWith(TEXT("-descent"));
 		if (Name.EndsWith(TEXT("-straight")) || bGrade)
 		{
@@ -81,6 +151,7 @@ void FAcLightRoom::FitPassageQuartz(uint32 AnchorCell, TConstArrayView<FBox> Pro
 		// Five consecutive cells make up a crossing. Alternate the preferred
 		// landmark across a run, leaving the other mount as a clearance fallback.
 		const bool bWarmCrossing = Name == TEXT("warm-four-way");
+		const bool bCrossing = bWarmCrossing || Name == TEXT("gray-four-way");
 		if (bWarmCrossing)
 		{
 			Slot.Priority = Slot.bCeilingQuartz == ((AnchorCell & 1u) == 0) ? 0 : 1;
@@ -88,32 +159,54 @@ void FAcLightRoom::FitPassageQuartz(uint32 AnchorCell, TConstArrayView<FBox> Pro
 		const double Spread = Random.FRandRange(.85f, 1.85f);
 		// A few cool crowns mark a choice of routes. Widen along the rock
 		// before clearance testing, keeping both the root and glow in place.
-		const bool bJunction = Name == TEXT("gray-three-way") || Name == TEXT("gray-compact-three-way") ||
-			Name == TEXT("gray-four-way");
-		const bool bLandmark = bJunction && Slot.bCeilingQuartz && Spread > 1.35 &&
+		const bool bGrayTee = Name == TEXT("gray-three-way") || Name == TEXT("gray-compact-three-way");
+		const bool bGrayJunction = bGrayTee || Name == TEXT("gray-four-way");
+		const bool bLandmark = bGrayJunction && Slot.bCeilingQuartz && Spread > 1.35 &&
 			(AcPrefabLightSlots::MineralSeed(AnchorCell, Slot.Id) & 1u) == 0;
 		const double Width = bLandmark || (bWarmCrossing && Slot.bCeilingQuartz) ? Spread + .85 : Spread;
 		Slot.Mount.SetScale3D(FVector(Width, 1., .65 + .41 * Spread));
-		// Only these banks are symmetric at the same height and station.
-		// Refit the same optional slot before resolving the retail minimum.
-		if (bRetailLightsFirst && !Slot.bRequired && (bGrade || Name.EndsWith(TEXT("-straight"))) &&
+		// Refit one optional slot before resolving the retail minimum.
+		if (bRetailLightsFirst && !Slot.bRequired && Slot.bCeilingQuartz)
+		{
+			if (Name == TEXT("gray-elbow") || Name == TEXT("warm-elbow"))
+			{
+				FitElbowCrown(Slot, Props, Random, bHasWestElbow);
+			}
+			else if (bCrossing || bGrayTee || Name == TEXT("warm-three-way"))
+			{
+				FitJunctionCrown(Slot, Props, AnchorCell, bCrossing);
+			}
+		}
+		else if (bRetailLightsFirst && !Slot.bRequired && (bGrade || Name.EndsWith(TEXT("-straight"))) &&
 			IsSlotBlocked(Slot, Props))
 		{
 			const FTransform Original = Slot.Mount;
-			FVector Root = Original.GetLocation();
-			Root.X = -Root.X;
-			Slot.Mount.SetLocation(Root);
-			Slot.Mount.SetRotation(FRotator(0., Root.X > 0. ? 90. : -90., 0.).Quaternion());
-			if (IsSlotBlocked(Slot, Props)) { Slot.Mount = Original; }
+			const FVector Root = Original.GetLocation();
+			const auto TryBank = [&](double Across, double Along)
+			{
+				Slot.Mount.SetLocation(FVector(Across, Along, Root.Z));
+				Slot.Mount.SetRotation(FRotator(0., Across > 0. ? 90. : -90., 0.).Quaternion());
+				return !IsSlotBlocked(Slot, Props);
+			};
+			// Roots and pillars can block both banks at mid-run. The level
+			// course continues on either side, short of the end openings.
+			// Grades can only mirror in place at this elevation.
+			const double Near = Root.Y < 0. ? -265. : 265.;
+			if (!TryBank(-Root.X, Root.Y) && (bGrade ||
+				(!TryBank(Root.X, Near) && !TryBank(-Root.X, Near) &&
+				 !TryBank(Root.X, -Near) && !TryBank(-Root.X, -Near))))
+			{
+				Slot.Mount = Original;
+			}
 		}
 
 		// Short alcoves often frame an active portal. Keep their spill on the side bank.
 		Slot.MoodyQuartzSpill = Name == TEXT("narrow-end") ? .18f : 1.f;
 		// Gray junctions have paired lights. Let the small crystals catch
 		// the rock locally and reserve full floor pools for the broad ones.
-		if (bJunction)
+		if (bGrayJunction)
 		{
-			const double Spill = Slot.bCeilingQuartz ? (Width - 1.35) / .85 : (Width - 1.24) / .33;
+			const double Spill = Slot.bCeilingQuartz ? (Slot.Mount.GetScale3D().X - 1.35) / .85 : (Width - 1.24) / .33;
 			Slot.MoodyQuartzSpill = static_cast<float>(FMath::Clamp(Spill, 0., 1.));
 		}
 	}

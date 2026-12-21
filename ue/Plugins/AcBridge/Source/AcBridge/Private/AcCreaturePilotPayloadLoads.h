@@ -67,6 +67,7 @@ struct FAcCreaturePilotPayloadRead
 	float GlowPulseDepth = 0.0f;
 	float SurfaceSpecular = 0.0f;
 	float GlowWaveSpeed = 0.0f;
+	float MagmaFlow = 0.0f;
 	float WetStrength = 0.0f;
 	float WetFlowSpeed = 0.0f;
 	float WetDarkening = 0.0f;

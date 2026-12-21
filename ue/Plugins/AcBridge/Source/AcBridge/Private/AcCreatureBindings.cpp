@@ -121,6 +121,7 @@ void FAcCreatureBindingsSim::Reset(TConstArrayView<FLinkPose> Links, TConstArray
 	VortexMotes.Reset();
 	Pebbles.Reset();
 	DustPuffs.Reset();
+	MagmaGlobs.Reset();
 	const double SafeScale = FMath::Max(Scale,0.05);
 
 	// Measure vertical range across all links so upper/core joints (chest, shoulders, elbows) carry stronger glow
@@ -141,6 +142,15 @@ void FAcCreatureBindingsSim::Reset(TConstArrayView<FLinkPose> Links, TConstArray
 		State.PointA = Links[Index].PointA;
 		State.PointB = Links[Index].PointB;
 		State.PrevMid = 0.5 * (State.PointA + State.PointB);
+		State.MagmaMidOffset = FVector::ZeroVector;
+		State.MagmaMidVelocity = FVector::ZeroVector;
+		// Fix canonical flow direction once from rest pose so swinging limbs above shoulders never flip endpoints.
+		State.bMagmaFlipFlow = (State.PointA.Z < State.PointB.Z - 4.0 * SafeScale);
+		const FVector InitStart = State.bMagmaFlipFlow ? State.PointB : State.PointA;
+		const FVector InitEnd = State.bMagmaFlipFlow ? State.PointA : State.PointB;
+		State.MagmaPrevAxis = (InitEnd - InitStart).GetSafeNormal(UE_SMALL_NUMBER,FVector::DownVector);
+		FVector InitForward;
+		BuildOrthonormalBasis(State.MagmaPrevAxis,State.MagmaFrameRight,InitForward);
 		State.RestLengthCm = FMath::Max(Links[Index].RestLengthCm,MinLinkGapCm);
 		State.Seed = Random.FRand();
 		const double HeightNorm = (Links.Num() > 1) ? FMath::Clamp((State.PrevMid.Z - MinZ) / SpanZ,0.0,1.0) : 0.85;
@@ -150,6 +160,11 @@ void FAcCreatureBindingsSim::Reset(TConstArrayView<FLinkPose> Links, TConstArray
 		State.bIntact = bAlive && Gap >= MinLinkGapCm * SafeScale && Gap <= MaxGap;
 		State.Health = State.bIntact ? 1.0f : 0.0f;
 		State.Strain = 0.0f;
+		// Stagger continuous sagging drip-loop phase [0..1) across joints so outer lava loops shed globs asynchronously
+		// with zero popping or topology rebuilds.
+		State.TearState = 0;
+		State.TearTimer = Random.FRandRange(0.0,1.0);
+		State.TearProgress = 0.0f;
 
 		// Graduated fractured-stone joint cluster snugly hugging the anatomical joint contour.
 		// Proportional tier split so even low counts (4-7/joint) include socket slabs, bridge chunks, and a loose shard.
@@ -293,9 +308,33 @@ void FAcCreatureBindingsSim::SpawnDustPuff(const FDustSource& Source, const FVec
 	Puff.Seed = Random.FRand();
 }
 
+void FAcCreatureBindingsSim::SpawnMagmaGlob(const FVector& Position, const FVector& Velocity, double RadiusCm, double Scale)
+{
+	if (MagmaGlobs.Num() >= MaxMagmaGlobs)
+	{
+		MagmaGlobs.RemoveAtSwap(0);
+	}
+	FMagmaGlob& Glob = MagmaGlobs.AddDefaulted_GetRef();
+	Glob.Position = Position;
+	Glob.Velocity = Velocity;
+	Glob.Orientation = FRotator(Random.FRandRange(-180.0,180.0), Random.FRandRange(-180.0,180.0),
+		Random.FRandRange(-180.0,180.0)).Quaternion();
+	Glob.SpinAxis = FVector(Random.FRandRange(-1.0,1.0), Random.FRandRange(-1.0,1.0),
+		Random.FRandRange(-1.0,1.0)).GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);
+	Glob.SpinSpeed = Random.FRandRange(1.2,4.6);
+	Glob.RadiusCm = FMath::Clamp(RadiusCm,1.6,5.8) * FMath::Max(Scale,0.05);
+	Glob.Age = 0.0;
+	Glob.Lifetime = Random.FRandRange(1.8,2.6);
+	Glob.GroundAge = 0.0;
+	Glob.GroundLifetime = Random.FRandRange(1.7,2.5);
+	Glob.PuddleSpread = Random.FRandRange(1.85,2.45);
+	Glob.Seed = Random.FRand();
+	Glob.bGrounded = false;
+}
+
 void FAcCreatureBindingsSim::Step(TConstArrayView<FLinkPose> Links, TConstArrayView<FDustSource> DustSources,
 	const FVector& WindAccelCm, float DustRate, int32 PebblesPerLink, int32 Strands, double Scale,
-	double DeltaSeconds, bool bAlive)
+	double DeltaSeconds, bool bAlive, bool bMagmaStyle, double GroundZCm)
 {
 	if (Links.Num() != LinkStates.Num() || DustSources.Num() != DustEmitters.Num() ||
 		FMath::Max(0,PebblesPerLink) != ConfiguredPebblesPerLink ||
@@ -317,6 +356,7 @@ void FAcCreatureBindingsSim::Step(TConstArrayView<FLinkPose> Links, TConstArrayV
 	if (bTeleported)
 	{
 		DustPuffs.Reset();
+		MagmaGlobs.Reset();
 		for (int32 Index = 0; Index < DustEmitters.Num(); ++Index)
 		{
 			DustEmitters[Index].PrevPosition = DustSources[Index].Position;
@@ -343,9 +383,59 @@ void FAcCreatureBindingsSim::Step(TConstArrayView<FLinkPose> Links, TConstArrayV
 		State.PointA = Links[Index].PointA;
 		State.PointB = Links[Index].PointB;
 		const FVector Mid = 0.5 * (State.PointA + State.PointB);
+		const FVector MidDelta = bTeleported ? FVector::ZeroVector : (Mid - State.PrevMid);
 		const double JointSpeed = (ClampedDt > 0.0 && !bTeleported)
-			? (FVector::Dist(Mid,State.PrevMid) / (ClampedDt * SafeScale)) : 0.0;
+			? (MidDelta.Size() / (ClampedDt * SafeScale)) : 0.0;
 		State.PrevMid = Mid;
+		const FVector FlowStart = State.bMagmaFlipFlow ? State.PointB : State.PointA;
+		const FVector FlowEnd = State.bMagmaFlipFlow ? State.PointA : State.PointB;
+		const FVector FlowDelta = FlowEnd - FlowStart;
+		const double FlowGap = FMath::Max(FlowDelta.Size(),MinLinkGapCm * SafeScale);
+		const FVector FlowAxis = FlowDelta / FlowGap;
+		if (bTeleported)
+		{
+			State.MagmaPrevAxis = FlowAxis;
+			FVector UnusedForward;
+			BuildOrthonormalBasis(FlowAxis,State.MagmaFrameRight,UnusedForward);
+		}
+		else
+		{
+			// Parallel-transport the joint's reference frame smoothly so limbs swinging past vertical never snap 90 deg.
+			const FQuat StepRot = FQuat::FindBetweenNormals(State.MagmaPrevAxis,FlowAxis);
+			FVector RotRight = StepRot.RotateVector(State.MagmaFrameRight);
+			RotRight -= FlowAxis * FVector::DotProduct(RotRight,FlowAxis);
+			if (RotRight.SizeSquared() > 1e-6)
+			{
+				State.MagmaFrameRight = RotRight.GetSafeNormal();
+			}
+			else
+			{
+				FVector UnusedForward;
+				BuildOrthonormalBasis(FlowAxis,State.MagmaFrameRight,UnusedForward);
+			}
+			State.MagmaPrevAxis = FlowAxis;
+		}
+		if (bTeleported || !bAlive)
+		{
+			State.MagmaMidOffset = FVector::ZeroVector;
+			State.MagmaMidVelocity = FVector::ZeroVector;
+		}
+		else if (ClampedDt > 0.0)
+		{
+			// Heavy viscous liquid inertia strictly perpendicular to the joint axis so compressed joints never fold/kink.
+			const FVector TransverseDelta = MidDelta - FlowAxis * FVector::DotProduct(MidDelta,FlowAxis);
+			State.MagmaMidOffset -= TransverseDelta * 0.32;
+			const FVector SpringAccel = -State.MagmaMidOffset * 52.0 - State.MagmaMidVelocity * 9.5;
+			State.MagmaMidVelocity += SpringAccel * ClampedDt;
+			State.MagmaMidOffset += State.MagmaMidVelocity * ClampedDt;
+			State.MagmaMidOffset -= FlowAxis * FVector::DotProduct(State.MagmaMidOffset,FlowAxis);
+			const double MaxLagCm = FMath::Min(6.5 * SafeScale,FlowGap * 0.26);
+			if (State.MagmaMidOffset.SizeSquared() > MaxLagCm * MaxLagCm)
+			{
+				State.MagmaMidOffset = State.MagmaMidOffset.GetSafeNormal() * MaxLagCm;
+				State.MagmaMidVelocity *= 0.5;
+			}
+		}
 		State.RestLengthCm = FMath::Max(Links[Index].RestLengthCm,MinLinkGapCm);
 		const double HeightNorm = (Links.Num() > 1) ? FMath::Clamp((Mid.Z - MinZ) / SpanZ,0.0,1.0) : 0.85;
 		State.HierarchyGain = static_cast<float>(FMath::Lerp(0.56,1.22,FMath::Pow(HeightNorm,0.85)));
@@ -365,6 +455,53 @@ void FAcCreatureBindingsSim::Step(TConstArrayView<FLinkPose> Links, TConstArrayV
 			const float SpeedStrain = static_cast<float>(FMath::Clamp((JointSpeed - 35.0) / 160.0,0.0,1.0));
 			const float TargetStrain = FMath::Clamp(StretchStrain + SpeedStrain * 0.7f,0.0f,1.2f);
 			State.Strain = FMath::Lerp(State.Strain,TargetStrain,static_cast<float>(FMath::Clamp(ClampedDt * 6.0,0.0,1.0)));
+
+			// Smooth C1-continuous outer lava drip-loop cycle (Strand 3) for magma style:
+			// TearTimer runs [0..1) continuously; TearProgress is a smooth sag envelope (0 -> 1 -> 0) that
+			// peaks at 0.72, sheds a heavy molten glob off the sagging belly without popping/removing the strand,
+			// and rebounds smoothly back upward as the weight releases.
+			if (bMagmaStyle && ConfiguredStrands >= 4 && ClampedDt > 0.0)
+			{
+				const double PrevPhase = State.TearTimer;
+				const double CycleRate = 0.24 + 0.36 * State.Strain;
+				State.TearTimer += ClampedDt * CycleRate;
+				static constexpr double DropPhase = 0.72;
+				if (PrevPhase < DropPhase && State.TearTimer >= DropPhase)
+				{
+					const double OuterAngle = State.Seed * 6.2831853 + Index * 1.73 + 3.0 * 2.39996323;
+					const FVector FlowForward = FVector::CrossProduct(State.MagmaFrameRight,FlowAxis).GetSafeNormal();
+					const FVector OutDir = State.MagmaFrameRight * FMath::Cos(OuterAngle) +
+						FlowForward * FMath::Sin(OuterAngle);
+					const FVector JointVel = (ClampedDt > 0.0 && !bTeleported) ? (MidDelta / ClampedDt) : FVector::ZeroVector;
+					const int32 GlobCount = (State.Strain > 0.30f) ? 2 : 1;
+					for (int32 G = 0; G < GlobCount; ++G)
+					{
+						const FVector SpawnPos = Mid + OutDir * (11.0 * SafeScale) +
+							FVector(0.0,0.0,-8.5 * SafeScale);
+						const FVector FlingVel = JointVel * 0.45 + OutDir * Random.FRandRange(10.0,36.0) * SafeScale +
+							FVector(Random.FRandRange(-14.0,14.0), Random.FRandRange(-14.0,14.0),
+								Random.FRandRange(-28.0,12.0)) * SafeScale;
+						SpawnMagmaGlob(SpawnPos,FlingVel,Random.FRandRange(2.8,4.6),SafeScale);
+					}
+				}
+				if (State.TearTimer >= 1.0)
+				{
+					State.TearTimer = FMath::Frac(State.TearTimer);
+				}
+				const double P = State.TearTimer;
+				double Env = 0.0;
+				if (P < DropPhase)
+				{
+					const double U = P / DropPhase;
+					Env = U * U * (3.0 - 2.0 * U);
+				}
+				else
+				{
+					const double U = (P - DropPhase) / (1.0 - DropPhase);
+					Env = 1.0 - U * U * (3.0 - 2.0 * U);
+				}
+				State.TearProgress = static_cast<float>(Env);
+			}
 		}
 	}
 
@@ -398,6 +535,92 @@ void FAcCreatureBindingsSim::Step(TConstArrayView<FLinkPose> Links, TConstArrayV
 	}
 
 	// Step articulated fractured-stone joint chunks (Tier 0 socket slabs, Tier 1 bridge chunks, Tier 2 slip-arrest-recall).
+	StepPebbles(SafeScale,ClampedDt,bTeleported);
+
+	// Velocity-gated dust shedding from underside points (only while alive).
+	if (ClampedDt > 0.0)
+	{
+		for (int32 Index = 0; Index < DustEmitters.Num(); ++Index)
+		{
+			FDustEmitterState& Emitter = DustEmitters[Index];
+			const FDustSource& Source = DustSources[Index];
+			FVector BoneVelocity = FVector::ZeroVector;
+			double NormalizedAccel = 0.0;
+			if (Emitter.bHasPrev && !bTeleported)
+			{
+				BoneVelocity = (Source.Position - Emitter.PrevPosition) / ClampedDt;
+				NormalizedAccel = (BoneVelocity - Emitter.PrevVelocity).Size() / (ClampedDt * SafeScale);
+			}
+			Emitter.PrevPosition = Source.Position;
+			Emitter.PrevVelocity = BoneVelocity;
+			Emitter.bHasPrev = true;
+			if (!bAlive) { continue; }
+			const double NormalizedSpeed = BoneVelocity.Size() / SafeScale;
+			const double SpeedNorm = FMath::Clamp(
+				(NormalizedSpeed - MotionSpeedFloorCmPerSec) / MotionSpeedSpanCmPerSec,0.0,2.5);
+			const double JoltNorm = FMath::Clamp(
+				(NormalizedAccel - JoltAccelFloorCmPerSecSq) / JoltAccelSpanCmPerSecSq,0.0,1.5);
+			if (bMagmaStyle)
+			{
+				// Velocity-gated heavy molten glob shedding off swinging limbs, blade, and undersides.
+				const double MagmaRate = 0.14 + 3.2 * FMath::Pow(SpeedNorm,1.25) + 2.4 * JoltNorm;
+				Emitter.Accumulator += MagmaRate * ClampedDt;
+				int32 SpawnedThisStep = 0;
+				while (Emitter.Accumulator >= 1.0 && SpawnedThisStep < 2)
+				{
+					Emitter.Accumulator -= 1.0;
+					const double Ang = Random.FRandRange(0.0,2.0 * UE_DOUBLE_PI);
+					const double Rad = FMath::Sqrt(Random.FRand()) * Source.RadiusCm * 0.75 * SafeScale;
+					const FVector Pos = Source.Position + FVector(FMath::Cos(Ang) * Rad, FMath::Sin(Ang) * Rad,
+						Random.FRandRange(-2.0,2.0) * SafeScale);
+					const FVector FlingVel = BoneVelocity * 0.55 +
+						FVector(FMath::Cos(Ang) * Random.FRandRange(12.0,42.0),
+							FMath::Sin(Ang) * Random.FRandRange(12.0,42.0),
+							Random.FRandRange(-18.0,28.0)) * SafeScale;
+					SpawnMagmaGlob(Pos,FlingVel,Random.FRandRange(2.5,4.6),SafeScale);
+					++SpawnedThisStep;
+				}
+				Emitter.Accumulator = FMath::Min(Emitter.Accumulator,1.4);
+				continue;
+			}
+			if (DustRate <= 0.0f) { continue; }
+			const double MotionRate = MotionDustBoost * FMath::Pow(SpeedNorm,1.3);
+			const double Rate = static_cast<double>(DustRate) *
+				(BaseIdleDustRate + MotionRate + JoltDustBoost * JoltNorm);
+			Emitter.Accumulator += Rate * ClampedDt;
+			int32 SpawnedThisStep = 0;
+			while (Emitter.Accumulator >= 1.0 && SpawnedThisStep < 4)
+			{
+				Emitter.Accumulator -= 1.0;
+				SpawnDustPuff(Source,BoneVelocity,SafeScale);
+				++SpawnedThisStep;
+			}
+			Emitter.Accumulator = FMath::Min(Emitter.Accumulator,1.5);
+		}
+	}
+
+	// Integrate existing world-space dust puffs under gravity, drag and wind.
+	for (int32 Index = DustPuffs.Num() - 1; Index >= 0; --Index)
+	{
+		FDustPuff& Puff = DustPuffs[Index];
+		Puff.Age += ClampedDt;
+		if (Puff.Age >= Puff.Lifetime)
+		{
+			DustPuffs.RemoveAtSwap(Index);
+			continue;
+		}
+		const FVector Accel(WindAccelCm.X,WindAccelCm.Y,WindAccelCm.Z + Puff.GravityCm);
+		const double Keep = FMath::Pow(FMath::Clamp(1.0 - Puff.Drag,0.05,1.0),ClampedDt);
+		Puff.Velocity = Puff.Velocity * Keep + Accel * ClampedDt;
+		Puff.Position += Puff.Velocity * ClampedDt;
+		Puff.RollRadians += Puff.RollSpeed * ClampedDt;
+	}
+
+	StepMagmaGlobs(SafeScale,ClampedDt,GroundZCm);
+}
+
+void FAcCreatureBindingsSim::StepPebbles(double SafeScale, double ClampedDt, bool bTeleported)
+{
 	for (FPebble& Chip : Pebbles)
 	{
 		if (!LinkStates.IsValidIndex(Chip.LinkIndex)) { Chip.bActive = false; continue; }
@@ -432,7 +655,6 @@ void FAcCreatureBindingsSim::Step(TConstArrayView<FLinkPose> Links, TConstArrayV
 				}
 				else if (Chip.MotionState == EShardMotionState::Slipping)
 				{
-					// Gravity briefly wins: loose shard breaks free and starts falling downward.
 					Chip.Velocity.Z += SlipGravityCm * SafeScale * ClampedDt;
 					if (Chip.StateTimer <= 0.0)
 					{
@@ -442,7 +664,6 @@ void FAcCreatureBindingsSim::Step(TConstArrayView<FLinkPose> Links, TConstArrayV
 				}
 				else if (Chip.MotionState == EShardMotionState::Arrested)
 				{
-					// Supernatural mid-air suspension brake: hangs impossibly before snapping upward.
 					Chip.Velocity *= FMath::Exp(-18.0 * ClampedDt);
 					if (Chip.StateTimer <= 0.0)
 					{
@@ -452,7 +673,6 @@ void FAcCreatureBindingsSim::Step(TConstArrayView<FLinkPose> Links, TConstArrayV
 				}
 				else
 				{
-					// Sharp, authoritative upward magnetic recall back into the fractured stone joint.
 					const FVector ToHome = HomePos - Chip.WorldPos;
 					const double Damping = FMath::Exp(-7.5 * ClampedDt);
 					Chip.Velocity = Chip.Velocity * Damping + ToHome * (62.0 * ClampedDt);
@@ -465,7 +685,6 @@ void FAcCreatureBindingsSim::Step(TConstArrayView<FLinkPose> Links, TConstArrayV
 			}
 			else
 			{
-				// Tier 0 (heavy socket slabs) & Tier 1 (interlocking bridge chunks): damped spring with real punch inertia.
 				const FVector ToHome = HomePos - Chip.WorldPos;
 				const double Stiffness = Chip.PullStiffness * (1.0 + 0.55 * Link.Strain);
 				const double Damping = FMath::Exp(-Chip.DampingRate * ClampedDt);
@@ -478,7 +697,6 @@ void FAcCreatureBindingsSim::Step(TConstArrayView<FLinkPose> Links, TConstArrayV
 				Chip.Velocity = Chip.Velocity.GetSafeNormal() * MaxSpeed;
 			}
 			Chip.WorldPos += Chip.Velocity * ClampedDt;
-			// Bound tracking lag on structural chunks so idle/walk arm sway never separates chunks from the elbow core.
 			if (Chip.Tier != EShardTier::LooseShard)
 			{
 				const double MaxLag = ((Chip.Tier == EShardTier::SocketSlab) ? 4.5 : 11.0) * SafeScale;
@@ -514,60 +732,43 @@ void FAcCreatureBindingsSim::Step(TConstArrayView<FLinkPose> Links, TConstArrayV
 			}
 		}
 	}
+}
 
-	// Velocity-gated dust shedding from underside points (only while alive).
-	if (ClampedDt > 0.0)
+void FAcCreatureBindingsSim::StepMagmaGlobs(double SafeScale, double ClampedDt, double GroundZCm)
+{
+	// Integrate flung molten magma globs: ballistic arc -> ground splatter puddle -> slow volcanic cooling.
+	for (int32 Index = MagmaGlobs.Num() - 1; Index >= 0; --Index)
 	{
-		for (int32 Index = 0; Index < DustEmitters.Num(); ++Index)
+		FMagmaGlob& Glob = MagmaGlobs[Index];
+		if (!Glob.bGrounded)
 		{
-			FDustEmitterState& Emitter = DustEmitters[Index];
-			const FDustSource& Source = DustSources[Index];
-			FVector BoneVelocity = FVector::ZeroVector;
-			double NormalizedAccel = 0.0;
-			if (Emitter.bHasPrev && !bTeleported)
+			Glob.Age += ClampedDt;
+			if (Glob.Age >= Glob.Lifetime)
 			{
-				BoneVelocity = (Source.Position - Emitter.PrevPosition) / ClampedDt;
-				NormalizedAccel = (BoneVelocity - Emitter.PrevVelocity).Size() / (ClampedDt * SafeScale);
+				MagmaGlobs.RemoveAtSwap(Index);
+				continue;
 			}
-			Emitter.PrevPosition = Source.Position;
-			Emitter.PrevVelocity = BoneVelocity;
-			Emitter.bHasPrev = true;
-			if (!bAlive || DustRate <= 0.0f) { continue; }
-			const double NormalizedSpeed = BoneVelocity.Size() / SafeScale;
-			const double SpeedNorm = FMath::Clamp(
-				(NormalizedSpeed - MotionSpeedFloorCmPerSec) / MotionSpeedSpanCmPerSec,0.0,2.5);
-			const double MotionRate = MotionDustBoost * FMath::Pow(SpeedNorm,1.3);
-			const double JoltNorm = FMath::Clamp(
-				(NormalizedAccel - JoltAccelFloorCmPerSecSq) / JoltAccelSpanCmPerSecSq,0.0,1.5);
-			const double Rate = static_cast<double>(DustRate) *
-				(BaseIdleDustRate + MotionRate + JoltDustBoost * JoltNorm);
-			Emitter.Accumulator += Rate * ClampedDt;
-			int32 SpawnedThisStep = 0;
-			while (Emitter.Accumulator >= 1.0 && SpawnedThisStep < 4)
+			Glob.Velocity.Z += -960.0 * SafeScale * ClampedDt;
+			Glob.Velocity *= FMath::Pow(0.92,ClampedDt);
+			Glob.Position += Glob.Velocity * ClampedDt;
+			Glob.Orientation = (FQuat(Glob.SpinAxis,Glob.SpinSpeed * ClampedDt) * Glob.Orientation).GetNormalized();
+			if (GroundZCm > -1.0e8 && Glob.Position.Z <= GroundZCm + 1.8 * SafeScale)
 			{
-				Emitter.Accumulator -= 1.0;
-				SpawnDustPuff(Source,BoneVelocity,SafeScale);
-				++SpawnedThisStep;
+				Glob.bGrounded = true;
+				Glob.Position.Z = GroundZCm + 0.65 * SafeScale;
+				Glob.Velocity = FVector::ZeroVector;
+				Glob.Orientation = FQuat(FVector::UpVector,Glob.Seed * 6.2831853);
+				Glob.GroundAge = 0.0;
 			}
-			Emitter.Accumulator = FMath::Min(Emitter.Accumulator,1.5);
 		}
-	}
-
-	// Integrate existing world-space dust puffs under gravity, drag and wind.
-	for (int32 Index = DustPuffs.Num() - 1; Index >= 0; --Index)
-	{
-		FDustPuff& Puff = DustPuffs[Index];
-		Puff.Age += ClampedDt;
-		if (Puff.Age >= Puff.Lifetime)
+		else
 		{
-			DustPuffs.RemoveAtSwap(Index);
-			continue;
+			Glob.GroundAge += ClampedDt;
+			if (Glob.GroundAge >= Glob.GroundLifetime)
+			{
+				MagmaGlobs.RemoveAtSwap(Index);
+			}
 		}
-		const FVector Accel(WindAccelCm.X,WindAccelCm.Y,WindAccelCm.Z + Puff.GravityCm);
-		const double Keep = FMath::Pow(FMath::Clamp(1.0 - Puff.Drag,0.05,1.0),ClampedDt);
-		Puff.Velocity = Puff.Velocity * Keep + Accel * ClampedDt;
-		Puff.Position += Puff.Velocity * ClampedDt;
-		Puff.RollRadians += Puff.RollSpeed * ClampedDt;
 	}
 }
 
@@ -668,6 +869,149 @@ void FAcCreatureBindingsSim::GetPebbles(double Scale, TArray<FPebbleInstance>& O
 		Out.ScaleCm = Chip.AspectCm * (Scale * Shrink);
 		Out.Seed = Chip.Seed;
 		Out.CoreGlowLocal = CoreGlowLocal;
+	}
+}
+
+void FAcCreatureBindingsSim::GetMagmaStrands(float WidthCm, double Scale, TArray<FMagmaStrand>& OutStrands) const
+{
+	OutStrands.Reset();
+	if (WidthCm <= 0.0f) { return; }
+	const double SafeScale = FMath::Max(Scale,0.05);
+	const int32 StrandsPerLink = FMath::Clamp(ConfiguredStrands,1,4);
+	OutStrands.Reserve(LinkStates.Num() * StrandsPerLink);
+
+	// Unequal viscous hierarchy: 1 thick molten core column + 2 braided spilling tendons + 1 wild tearing outer thread.
+	static constexpr double SocketMul[4] = {1.38, 0.84, 0.64, 0.48};
+	static constexpr double NeckMul[4]   = {0.66, 0.34, 0.23, 0.16};
+	static constexpr double RootOff[4]   = {0.10, 0.94, 1.22, 1.48};
+	static constexpr double BowMul[4]    = {0.30, 0.78, 1.04, 1.32};
+	static constexpr double SagMul[4]    = {0.16, 0.28, 0.38, 0.56};
+	static constexpr float ThickClass[4] = {1.00f, 0.58f, 0.34f, 0.16f};
+
+	for (int32 LinkIdx = 0; LinkIdx < LinkStates.Num(); ++LinkIdx)
+	{
+		const FLinkState& Link = LinkStates[LinkIdx];
+		if (!Link.bIntact || Link.Health <= 0.01f) { continue; }
+
+		// Use canonical rest-pose flow direction and parallel-transported frame so animation never swaps/flips strands.
+		const FVector AnchorA = Link.bMagmaFlipFlow ? Link.PointB : Link.PointA;
+		const FVector AnchorB = Link.bMagmaFlipFlow ? Link.PointA : Link.PointB;
+		const FVector Delta = AnchorB - AnchorA;
+		const double Gap = FMath::Max(Delta.Size(),MinLinkGapCm * SafeScale);
+		const FVector Axis = Delta / Gap;
+		const FVector Right = Link.MagmaFrameRight;
+		const FVector Forward = FVector::CrossProduct(Right,Axis).GetSafeNormal();
+
+		const double Stretch = FMath::Clamp(Gap / FMath::Max(Link.RestLengthCm,MinLinkGapCm * SafeScale),0.55,3.2);
+		const double StretchThin = 1.0 / FMath::Pow(FMath::Max(Stretch,0.72),0.50);
+		const double HierarchyRad = FMath::Lerp(0.86,1.15,FMath::Clamp((Link.HierarchyGain - 0.56f) / 0.66f,0.0f,1.0f));
+		const double BaseRad = FMath::Clamp(static_cast<double>(WidthCm) * 0.58,3.2,11.5) * SafeScale * HierarchyRad;
+		// Anchors are already inset ~3.5 cm into each rock face; a modest extra 2.5-4.5 cm embed keeps the flared
+		// molten meniscus collar fully visible where the stream pours out of the rock crevices.
+		const double EmbedCm = FMath::Clamp(BaseRad * 0.52,2.2 * SafeScale,4.5 * SafeScale);
+		const double HorizontalFactor = FMath::Sqrt(FMath::Clamp(1.0 - Axis.Z * Axis.Z,0.0,1.0));
+		const double BaseAzimuth = static_cast<double>(Link.Seed) * 6.2831853 + static_cast<double>(LinkIdx) * 1.73;
+		// Keep UV length anchored to rest length so stretching a limb stretches the lava skin instead of sliding UVs.
+		const double StableFlowLengthCm = FMath::Max(Link.RestLengthCm + 2.0 * EmbedCm,10.0 * SafeScale);
+
+		for (int32 S = 0; S < StrandsPerLink; ++S)
+		{
+			// Strand 3 stays continuously present (fixed vertex count -> zero render-proxy rebuilds/pops!) while
+			// smoothly sagging deeper under weight, necking slightly thinner, shedding a heavy glob, and rebounding.
+			const double SagEnv = (S == 3) ? static_cast<double>(Link.TearProgress) : 0.0;
+			const double NeckWeightMul = (S == 3) ? FMath::Lerp(1.08,0.62,SagEnv) : 1.0;
+			const double TearStretchBonus = (S == 3) ? (0.45 * SagEnv) : 0.0;
+			const double StrandSeed = FMath::Frac(static_cast<double>(Link.Seed) * 13.7 + static_cast<double>(S) * 0.371 +
+				static_cast<double>(LinkIdx) * 0.193);
+			const double AngleA = BaseAzimuth + static_cast<double>(S) * 2.39996323;
+			const double Twist = (S == 0) ? 0.18 : ((S % 2 == 1 ? 0.44 : -0.48));
+			const double AngleB = AngleA + Twist;
+			const double AngleMid = 0.5 * (AngleA + AngleB);
+
+			const FVector DirA = Right * FMath::Cos(AngleA) + Forward * FMath::Sin(AngleA);
+			const FVector DirB = Right * FMath::Cos(AngleB) + Forward * FMath::Sin(AngleB);
+			const FVector DirMid = Right * FMath::Cos(AngleMid) + Forward * FMath::Sin(AngleMid);
+			const FVector PerpMid = -Right * FMath::Sin(AngleMid) + Forward * FMath::Cos(AngleMid);
+
+			const double OffsetRad = BaseRad * RootOff[S];
+			const FVector Start = AnchorA - Axis * EmbedCm + DirA * OffsetRad;
+			const FVector End = AnchorB + Axis * EmbedCm + DirB * OffsetRad;
+			const FVector MidBase = 0.5 * (Start + End);
+
+			// Viscous outward arc + gentle slow liquid sway + gravity catenary sag + bounded limb inertia.
+			// Tension straightens the lateral bow smoothly when stretched far past rest length.
+			const double TensionStraighten = 1.0 / FMath::Max(Stretch,1.0);
+			const double Sway = FMath::Sin(ElapsedSeconds * (1.15 + 0.25 * S) + StrandSeed * 6.2831853);
+			const double SagCm = FMath::Min(Gap * SagMul[S] * HorizontalFactor + (1.6 + 1.1 * S) * SafeScale * HorizontalFactor +
+				((S == 3) ? (7.5 * SafeScale * SagEnv) : 0.0), Gap * 0.54);
+			const FVector Bow = DirMid * (BaseRad * BowMul[S] * TensionStraighten * (0.90 + 0.16 * Sway + 0.18 * SagEnv)) +
+				PerpMid * (BaseRad * 0.20 * TensionStraighten * FMath::Cos(ElapsedSeconds * 0.95 + StrandSeed * 11.0));
+			const FVector GravityOffset(0.0, 0.0, -SagCm);
+			const FVector InertiaOffset = Link.MagmaMidOffset * (0.75 + 0.22 * S);
+
+			FMagmaStrand& Out = OutStrands.AddDefaulted_GetRef();
+			Out.Start = Start;
+			Out.End = End;
+			Out.ControlMid = MidBase + Bow + GravityOffset + InertiaOffset;
+			Out.BaseRight = Right;
+			Out.SocketRadiusCm = BaseRad * SocketMul[S] * Link.Health;
+			Out.NeckRadiusCm = BaseRad * NeckMul[S] * StretchThin * Link.Health * NeckWeightMul;
+			Out.FlowLengthCm = StableFlowLengthCm;
+			Out.Stretch = static_cast<float>(Stretch + TearStretchBonus);
+			Out.Seed = static_cast<float>(StrandSeed);
+			Out.ThicknessClass = ThickClass[S];
+			Out.Health = Link.Health;
+			Out.ElapsedSeconds = ElapsedSeconds;
+		}
+	}
+}
+
+void FAcCreatureBindingsSim::GetMagmaGlobs(TArray<FMagmaGlobInstance>& OutGlobs) const
+{
+	OutGlobs.Reset();
+	OutGlobs.Reserve(MagmaGlobs.Num());
+	for (const FMagmaGlob& Glob : MagmaGlobs)
+	{
+		FMagmaGlobInstance& Out = OutGlobs.AddDefaulted_GetRef();
+		Out.Center = Glob.Position;
+		Out.Seed = Glob.Seed;
+		if (!Glob.bGrounded)
+		{
+			const double Speed = Glob.Velocity.Size();
+			if (Speed > 35.0)
+			{
+				const FVector VelDir = Glob.Velocity / Speed;
+				Out.Rotation = FQuat::FindBetweenNormals(FVector::UpVector,VelDir);
+				const double Stretch = FMath::Clamp(1.0 + Speed / 360.0,1.0,1.85);
+				const double Radial = 1.0 / FMath::Sqrt(Stretch);
+				const double D = 2.0 * Glob.RadiusCm;
+				Out.ScaleCm = FVector(D * Radial, D * Radial, D * Stretch);
+			}
+			else
+			{
+				Out.Rotation = Glob.Orientation;
+				const double D = 2.0 * Glob.RadiusCm;
+				Out.ScaleCm = FVector(D, D * 0.88, D * 1.12);
+			}
+			Out.Heat = 1.0f;
+			Out.Grounded = 0.0f;
+			Out.NormalizedAge = static_cast<float>(FMath::Clamp(Glob.Age / FMath::Max(Glob.Lifetime,0.1),0.0,1.0));
+		}
+		else
+		{
+			const double T = FMath::Clamp(Glob.GroundAge / FMath::Max(Glob.GroundLifetime,0.1),0.0,1.0);
+			// Rapid initial splat spread, then smooth volcanic crust cooling and shrink-out over final 28%.
+			const double Splat = FMath::Clamp(Glob.GroundAge / 0.14,0.35,1.0);
+			const double Vanish = FMath::Clamp((1.0 - T) / 0.28,0.0,1.0);
+			const double W = 2.0 * Glob.RadiusCm * Glob.PuddleSpread * Splat * FMath::Sqrt(Vanish);
+			const double Aspect = 0.78 + 0.36 * FMath::Frac(Glob.Seed * 9.73);
+			const double H = FMath::Max(2.0 * Glob.RadiusCm * 0.24 * Vanish,0.15);
+			Out.Rotation = Glob.Orientation;
+			Out.ScaleCm = FVector(W, W * Aspect, H);
+			Out.Heat = static_cast<float>(FMath::Pow(FMath::Clamp(1.0 - T * 1.08,0.0,1.0),1.35));
+			Out.Grounded = 1.0f;
+			Out.NormalizedAge = static_cast<float>(T);
+		}
 	}
 }
 

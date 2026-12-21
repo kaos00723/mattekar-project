@@ -61,6 +61,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'ue' / 'Tools'))
 from manifest_io import write_json_atomic  # noqa: E402
+from tools import payload_ao  # noqa: E402
 from tools.items import payload_store  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -68,7 +69,6 @@ ITEMS = ROOT / 'ue' / 'SourceArt' / 'Mattekar' / 'Items'
 # Candidates under review; AcItemReplacement.cpp reads the same place (ProjectSavedDir()/ItemCandidates).
 CANDIDATES = ROOT / 'ue' / 'Saved' / 'ItemCandidates'
 DATPIPE = ROOT / 'datpipe' / 'bin' / 'Release' / 'net10.0-windows' / 'datpipe.exe'
-MAPS = ('base-color.png', 'normal.png', 'roughness.png', 'metallic.png')
 MESHY_MAPS = {'base_color.png': 'base-color.png', 'normal.png': 'normal.png', 'roughness.png': 'roughness.png',
               'metallic.png': 'metallic.png'}
 
@@ -492,7 +492,8 @@ def cmd_payload(args):
         out = target / subdirectory
         out.mkdir(parents=True, exist_ok=True)
         # The previous maps' bake (#4394) would draw over the new PNGs; release bakes these again.
-        for derived in [payload_store.textures.MANIFEST] + [payload_store.textures.dds_name(png) for png in MAPS]:
+        for derived in ([payload_store.textures.MANIFEST, payload_ao.AO] +
+                        [payload_store.textures.dds_name(png) for png in payload_store.MAPS]):
             (out / derived).unlink(missing_ok=True)
         for source, name in MESHY_MAPS.items():
             image = Image.open(run / maps / source)
@@ -500,6 +501,9 @@ def cmd_payload(args):
             if max(image.size) > size:
                 image = image.resize((size, size), Image.LANCZOS)
             image.save(out / name, optimize=True)
+    # Each level's occlusion, baked from its own unwrap (#8962).
+    levels, report = payload_ao.bake_one(target, rebake=True)
+    print(f'ao: {len(levels)} levels, {len(report) // 2} occlusion bakes')
     catalog['items'] = [other for other in catalog['items'] if other['setup_id'] != setup] + [row]
     catalog['items'].sort(key=lambda other: other['setup_id'])
     write_json_atomic(catalog_path, catalog, indent=2, encoding='utf-8', newline='\n', trailing_newline=True)

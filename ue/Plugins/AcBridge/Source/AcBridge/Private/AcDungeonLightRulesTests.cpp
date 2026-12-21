@@ -737,6 +737,31 @@ bool FAcDungeonLightRulesServiceTest::RunTest(const FString&)
 	Service->OnEnvCellRealized(NextCell, Next, {}, NextShell, 10.0);
 	Service->Tick(Empty, 11.0);
 	TestEqual(TEXT("a lamp 8 m away leaves the torch lit"), FString(TorchState()), FString(TEXT("lit")));
+
+	// Reuse the two-cell reach to isolate streaming from the passage fitter.
+	// The anchor stays unchanged while the west mouth gains and loses its roof.
+	Service->Reset();
+	Rules->Name = TEXT("EarthTunnel");
+	Rules->Rules[0].Id = TEXT("gray-elbow");
+	Next.ShapeKey = 0x01250001;
+	Service->OnEnvCellRealized(HallCell, Hall, {}, HallShell, 20.0);
+	Service->OnEnvCellRealized(NextCell, Next, {}, NextShell, 20.0);
+	auto IsSettled = [&](double Now)
+	{
+		Service->Tick(Empty, Now);
+		FAcCellLightingView View;
+		return Service->DescribeCellLighting(HallCell, View) && !View.Rooms.IsEmpty() && View.bSettled;
+	};
+	TestTrue(TEXT("The bend settles before the west roof arrives"), IsSettled(21.0));
+	UStaticMeshComponent* Roof = NewObject<UStaticMeshComponent>(NextShell);
+	Roof->SetupAttachment(NextShell->GetRootComponent());
+	Roof->ComponentTags.Add(TEXT("gray_elbow"));
+	Roof->RegisterComponent();
+	TestFalse(TEXT("A late west roof reopens placement"), IsSettled(22.0));
+	TestTrue(TEXT("The same roof allows placement to settle"), IsSettled(23.0));
+	Roof->SetVisibility(false);
+	TestFalse(TEXT("Losing the west roof also reopens placement"), IsSettled(24.0));
+	TestTrue(TEXT("A hidden roof does not keep the bend dirty"), IsSettled(25.0));
 	World->DestroyWorld(false);
 	return !HasAnyErrors();
 }

@@ -30,7 +30,30 @@ class RoomTest(unittest.TestCase):
                  5: [(0, 4), (1, 6)], 6: [(0, 5), (1, 7), (2, 9)], 7: [(0, 6), (1, 8)],
                  8: [(0, 7), (1, 9)], 9: [(0, 6), (1, 10)], 10: [(0, 9)]}
         # 8 -> 9 has no return. The level run on the far side is not a climb.
-        self.assertEqual(list(rooms.earthen_climbs(parts, cells, links)), [(1, 2, 3, 4, 5), (7, 8)])
+        self.assertEqual(list(rooms.earthen_routes(parts, cells, links)), [(1, 2, 3, 4, 5), (7, 8)])
+        self.assertEqual(list(rooms.earthen_routes(parts, cells, links, include_level=True)),
+                         [(1, 2, 3, 4, 5), (7, 8), (9, 10)])
+
+    def test_junctions_follow_reciprocal_branches_without_claiming_approaches(self):
+        tee, cross, hall = 0x01830000, 0x01260000, 0x01290000
+        parts = [(1, 2), (3,), (4,), (5,), (6,), (7,), (8,)]
+        cells = {i: (shape, (STONE,)) for i, shape in enumerate(
+            (cross, cross + 1, tee, tee, tee, hall, hall, tee), 1)}
+        exits = {1: [2, 3, 4], 2: [1, 5, 6], 3: [1, 8, 20], 4: [1, 21, 22], 5: [2, 23, 24],
+                 6: [2, 7], 7: [6, 8], 8: [7, 25, 26]}
+        links = {i: list(enumerate(others)) for i, others in exits.items()}
+        # 3 -> 8 has no return and the level passage is a separate layout.
+        self.assertEqual(list(rooms.earthen_routes(parts, cells, links, junctions=True)), [(1, 2, 3, 4, 5)])
+        self.assertEqual(list(rooms.earthen_routes(parts, cells, links, include_level=True)), [(6, 7)])
+
+    def test_passage_anchor_checks_lighting_in_all_copies_without_reopening_approvals(self):
+        findings = {1: rooms.Finding("dressed", dark=True), 2: rooms.Finding("dressed", direct=True),
+                    3: rooms.Finding("closed"), 4: rooms.Finding("dressed"), 5: rooms.Finding("dressed")}
+        runs = [[(1, 2), (3, 4)]]
+        self.assertEqual(list(rooms.targets(runs, findings, {}, {}, 0, {1})), [])
+        self.assertEqual(list(rooms.targets(runs, findings, {}, {}, 0, {1}, passages=True)), [1, 4])
+        with self.assertRaisesRegex(ValueError, "Outside an Earthen passage"):
+            list(rooms.targets(runs, findings, {}, {}, 0, {5}, passages=True))
 
     def test_resumed_survey_uses_only_current_probes(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -422,7 +422,10 @@ bool AcFeedback::FRedactor::SummarizeDecalHostLine(const FString& Line, FString&
 	// offset, and the dump's file name. Its "crash dump path:" line, which names the player's folders, is dropped.
 	static const FRegexPattern Crashed(TEXT("^Decal plugin host crashed: exception 0x[0-9A-Fa-f]{8} at [A-Za-z0-9._-]{1,63}")
 		TEXT("\\+0x[0-9A-Fa-f]{1,8}; crash dump (?:DecalHost-[0-9]{8}-[0-9]{6}-[0-9]{1,10}\\.dmp|not written \\(error [0-9]{1,10}\\))$"));
-	if (FRegexMatcher(Crashed, Text).FindNext())
+	// A plugin's filter repaired that exception and the host ran on: the crash line above was no crash.
+	static const FRegexPattern Recovered(TEXT("^Decal plugin host recovered from exception 0x[0-9A-Fa-f]{8}; ")
+		TEXT("(?:crash dump deleted|crash dump not deleted \\(error [0-9]{1,10}\\)|no crash dump)$"));
+	if (FRegexMatcher(Crashed, Text).FindNext() || FRegexMatcher(Recovered, Text).FindNext())
 	{
 		OutSummary = Head + Text;
 		return true;

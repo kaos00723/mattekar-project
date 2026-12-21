@@ -39,7 +39,8 @@ WORN = REPO / 'ue' / 'SourceArt' / 'Mattekar' / 'Worn'
 RELEASE = Path('release') / 'worn'
 # The maps a worn payload's level may carry: a garment's are the creature payload's (with the region mask its
 # palette.json tints through), a piece's the item payload's; either may mark mail. Each is baked to <map>.dds.
-MAPS = ('base-color.png', 'normal.png', 'roughness.png', 'metallic.png', 'regions-skin-cloth-metal.png', 'mail.png')
+MAPS = ('base-color.png', 'normal.png', 'roughness.png', 'metallic.png', 'regions-skin-cloth-metal.png', 'mail.png',
+        'ao.png')
 LEVELS = ('', 'lod1/')
 # What AcBridge.Build.cs stages from a registered directory (a game build only the .dds of a baked map): the meshes, a
 # garment's palette.json and widths.json (the retail part widths of the body it was made on, which widens it on broader
@@ -163,6 +164,13 @@ def promote(payload: Path, slug: str, cuts=(), piece=None, worn: Path = WORN) ->
             (target / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target / name)
             copied += 1
+    # The baked occlusion (#8962), unless the payload brought one.
+    from tools import payload_ao
+    if (target / 'roughness.png').is_file():
+        try:
+            payload_ao.bake_one(target)
+        except (OSError, RuntimeError, ValueError) as error:
+            raise StoreError(f'{slug}: {error}') from None
     catalog = load_catalog(worn)
     if cuts:
         unique = []

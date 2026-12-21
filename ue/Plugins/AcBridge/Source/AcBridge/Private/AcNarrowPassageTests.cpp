@@ -1,6 +1,7 @@
 #include "AcNarrowPassage.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AcDungeonLightRules.h"
 #include "AcWorldStreamerTypes.h"
 #include "Misc/AutomationTest.h"
 #include "ProceduralMeshComponent.h"
@@ -36,6 +37,34 @@ bool FAcNarrowPassageTest::RunTest(const FString& Parameters)
 	Run.Ends[0].bJoined = true;
 	const FTransform Mount = AcNarrowPassage::QuartzMount(Run);
 	TestTrue(TEXT("Quartz points into the lane"), Mount.GetUnitAxis(EAxis::Y).X * Mount.GetLocation().X < 0.);
+	AcDungeonLightRules::FRuleSet Rules;
+	Rules.Name = TEXT("EarthTunnel");
+	Rules.bRetailLightsFirst = true;
+	AcDungeonLightRules::FRule& Rule = Rules.Rules.AddDefaulted_GetRef();
+	Rule.Selector = AcDungeonLightRules::ESelector::NarrowPassage;
+	Rule.Id = TEXT("narrow");
+	Rule.Minimum = 1;
+	FAcLightSlot& Pocket = Rule.Slots.AddDefaulted_GetRef();
+	Pocket.Kind = EAcLightSlotKind::QuartzPocket;
+	Pocket.Clearance = FBox(FVector(-40., 0., -30.), FVector(40., 50., 24.));
+	TArray<AcDungeonLightRules::FRuleRoom> Rooms;
+	AcDungeonLightRules::Generate(Rules, Cell, [](uint16) -> const FAcEnvCell* { return nullptr; },
+		[](const FAcEnvCell&) { return false; }, Rooms);
+	if (!TestEqual(TEXT("One light budget for the run"), Rooms.Num(), 1)) { return false; }
+	FAcLightRoom& Room = Rooms[0].Room;
+	const TArray<FBox> Posts{
+		FBox(FVector(-190., -60., 0.), FVector(-128., 60., 300.)),
+		FBox(FVector(128., -60., 0.), FVector(190., 60., 300.))};
+	Room.FitPassageQuartz(7, Posts);
+	const FAcLightSlotResolution Result = AcPrefabLightSlots::Resolve(Room, {}, Posts);
+	const int32 Lit = Result.States.IndexOfByKey(EAcLightSlotState::Lit);
+	TestTrue(TEXT("A single pocket clears paired posts and stays away from the ends"),
+		Result.LightCount == 1 && Lit != INDEX_NONE &&
+		FMath::Abs(Room.Slots[Lit].Mount.GetLocation().Y) < 300. &&
+		Room.Slots[Lit].PrefabClearance().Min.Y * Room.Slots[Lit].PrefabClearance().Max.Y > 0.);
+	const TArray<FVector> Torch{Mount.GetLocation()};
+	TestFalse(TEXT("A retail torch suppresses every alternate"),
+		AcPrefabLightSlots::Resolve(Room, Torch, Posts).States.Contains(EAcLightSlotState::Lit));
 	const TArray<FProcMeshSection> Levels = AcNarrowPassage::Build(Run, 1);
 	const TArray<FTransform> Arch{FTransform(FVector(0., 500., 0.))};
 	for (const FProcMeshSection& Level : AcNarrowPassage::Build(Run, 1, Arch))

@@ -9,6 +9,7 @@
 #include "AcNativeOriginalViewFrame.h"
 #include "AcNativeSession.h"
 #include "AcNativeUiEvent.h"
+#include "AcRetailCharacterText.h"
 #include "Math/UnrealMathUtility.h"
 
 THIRD_PARTY_INCLUDES_START
@@ -26,7 +27,7 @@ static bool CanRepresentAppraisalFloat(double Value)
 	return FMath::IsFinite(Value) && FMath::Abs(Value) <= MAX_flt;
 }
 
-static void ProjectNativeAppraisal(const FAcNativeAppraisal& Source, FAcUiAppraisalEvent& Out)
+static void ProjectNativeAppraisal(const FAcNativeAppraisal& Source, int32 ViewerSocietyMembership, FAcUiAppraisalEvent& Out)
 {
 	// Assessment property keys shared with the retail appraisal snapshot.
 	constexpr uint32 EncumbranceProperty = 5;
@@ -94,7 +95,7 @@ static void ProjectNativeAppraisal(const FAcNativeAppraisal& Source, FAcUiApprai
 			Out.CreatureSelf = Creature.Self;
 			Out.Flags |= AC_APPRAISAL_HAS_CREATURE_ATTRIBUTES;
 		}
-		AcProjectNativeActorExamine(Source, Out);
+		AcProjectNativeActorExamine(Source, ViewerSocietyMembership, Out);
 	}
 	if (Profile.Weapon)
 	{
@@ -342,11 +343,21 @@ uint32 FAcBridgeReader::ReadNativeUiEvents(uint32& InOutLastSeq, TArray<FAcUiEve
 	check(IsInGameThread() && NativeLobby);
 	TArray<FAcNativeUiEvent> NativeEvents;
 	NativeLobby->ReadNativeUiEvents(InOutLastSeq, NativeEvents, OutDropped);
-	ProjectNativeUiEvents(NativeEvents, OutEvents);
+	int32 ViewerSocietyMembership = 0;
+	if (NativeCharacterData)
+	{
+		const auto& Integers = NativeCharacterData->Qualities.Properties.Integers.Entries;
+		if (const auto Membership = Integers.find(AcRetailCharacter::SocietyMembershipProperty); Membership != Integers.end())
+		{
+			ViewerSocietyMembership = Membership->second;
+		}
+	}
+	ProjectNativeUiEvents(NativeEvents, OutEvents, ViewerSocietyMembership);
 	return static_cast<uint32>(NativeEvents.Num());
 }
 
-void FAcBridgeReader::ProjectNativeUiEvents(TArrayView<FAcNativeUiEvent> NativeEvents, TArray<FAcUiEvent>& OutEvents)
+void FAcBridgeReader::ProjectNativeUiEvents(TArrayView<FAcNativeUiEvent> NativeEvents, TArray<FAcUiEvent>& OutEvents,
+	int32 ViewerSocietyMembership)
 {
 	for (FAcNativeUiEvent& NativeEvent : NativeEvents)
 	{
@@ -373,7 +384,7 @@ void FAcBridgeReader::ProjectNativeUiEvents(TArrayView<FAcNativeUiEvent> NativeE
 		if (const FAcNativeAppraisalRef* Appraisal = std::get_if<FAcNativeAppraisalRef>(&NativeEvent.Payload))
 		{
 			Event.Kind = EAcUiEventKind::Appraisal;
-			ProjectNativeAppraisal(Appraisal->Get(), Event.Appraisal);
+			ProjectNativeAppraisal(Appraisal->Get(), ViewerSocietyMembership, Event.Appraisal);
 			continue;
 		}
 		if (FAcNativeCombatFeedback* Feedback = std::get_if<FAcNativeCombatFeedback>(&NativeEvent.Payload))

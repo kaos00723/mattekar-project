@@ -153,12 +153,13 @@ bool FAcSeasonVegetationResponseTest::RunTest(const FString&)
 		TestFalse(FString::Printf(TEXT("%08X is not a sandstone model"), Model),
 			AcSandstoneVariation::IsSupported(Model));
 	}
-	for (const uint32 Mound : {0x02001293u, 0x02001294u})
+	TestFalse(TEXT("copperthorn keeps its colliding core"), AcSeasonVegetation::IsGroundFlower(0x02002246));
+	for (const uint32 Mound : {0x02001293u, 0x02001294u, 0x02002246u})
 	{
 		TestTrue(TEXT("flowering mound takes seasonal pigment"), AcSeasonVegetation::IsFloweringMound(Mound));
 		TestFalse(TEXT("mound keeps its leaves in winter"), AcSeasonVegetation::IsWinterBroadleaf(Mound));
 	}
-	for (const uint32 Flower : {0x020007A5u, 0x020007A6u})
+	for (const uint32 Flower : {0x020007A5u, 0x020007A6u, 0x020027A2u, 0x020027A3u, 0x020027A4u})
 	{
 		TestTrue(TEXT("ground flowers use the rosette mask"), AcSeasonVegetation::IsGroundFlower(Flower));
 		TestFalse(TEXT("flowers cannot release canopy shelter"), AcBareCrownShelter::HasBareWinterCrown(Flower));

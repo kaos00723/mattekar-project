@@ -23,7 +23,9 @@ def saved():
         if counts!=expected or any(mesh.get_num_sections(i)!=1 for i in range(3)):
             raise RuntimeError('Boulder topology/sections changed: '+path)
         screens=editor.get_lod_screen_sizes(mesh)
-        if len(screens)!=3 or any(abs(a-b)>.0001 for a,b in zip(screens,[1,.35,.12])):
+        # Only the original cave boulder has the measured 4K switch distances.
+        thresholds=[1,.172430,.066959] if path==boulder.MESH_PATH else large['screen_sizes']
+        if len(screens)!=3 or any(abs(a-b)>.0001 for a,b in zip(screens,thresholds)):
             raise RuntimeError('Boulder LOD thresholds changed: '+path)
         if mesh.get_material(0).get_path_name()!=boulder.MATERIAL_PATH:
             raise RuntimeError('Boulder lost its shared cave finish: '+path)

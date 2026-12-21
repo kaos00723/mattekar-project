@@ -105,6 +105,17 @@
       "setups": {
         "0x02001706": ["0x320004FC", "0x320004FD", "0x32000799"]
       }
+    },
+    {
+      "name": "magmagolem",
+      "creature": "Magma Golem (default script 0x33000866): rising underlit volcanic ash smoke, drifting embers and furnace light",
+      "system": "/Game/Mattekar/RuntimeContent/Effects/Creatures/NS_AcCreatureMagmaAura.NS_AcCreatureMagmaAura",
+      "tint": "#FF5A14",
+      "height_cm": 267,
+      "radius_cm": 95,
+      "setups": {
+        "0x020007CB": ["0x3200047A", "0x3200048D"]
+      }
     }
   ]
 }

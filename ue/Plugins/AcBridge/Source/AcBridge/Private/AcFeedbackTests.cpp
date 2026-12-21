@@ -414,6 +414,10 @@ bool FAcFeedbackDecalFailureLineTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("whole"), Summary, Crashed);
 	TestTrue(TEXT("a crash with no dump is kept"), AcFeedback::FRedactor::SummarizeDecalHostLine(TEXT("[t]LogAcDecalHost: ")
 		TEXT("Decal plugin host crashed: exception 0xC00000FD at unknown+0x77001234; crash dump not written (error 5)"), Summary));
+	TestTrue(TEXT("a recovery from that crash is kept"), AcFeedback::FRedactor::SummarizeDecalHostLine(TEXT("[t]LogAcDecalHost: ")
+		TEXT("Decal plugin host recovered from exception 0xC0000005; crash dump deleted"), Summary));
+	TestTrue(TEXT("a recovery whose dump stayed is kept"), AcFeedback::FRedactor::SummarizeDecalHostLine(TEXT("[t]LogAcDecalHost: ")
+		TEXT("Decal plugin host recovered from exception 0xC0000005; crash dump not deleted (error 5)"), Summary));
 	for (const TCHAR* Leaky : {TEXT("[t]LogAcDecalHost: crash dump path: C:\\Users\\Friend\\DecalHost-20261220-183210-13500.dmp"),
 		TEXT("[t]LogAcDecalHost: Decal plugin host crashed: exception 0xC0000005 at Friend's.dll+0x1; crash dump x.dmp")})
 	{

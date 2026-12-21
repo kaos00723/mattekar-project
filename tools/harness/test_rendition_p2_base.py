@@ -355,8 +355,8 @@ class GeneratedBaseTests(unittest.TestCase):
                          'expected_class':'/Script/Engine.StaticMesh'})
         expected.append({"object_path": wai_jhou_sign_catalog.MESH,
                          "expected_class": "/Script/Engine.StaticMesh"})
-        expected.append({"object_path": amber_geyser_catalog.MESH,
-                         "expected_class": "/Script/Engine.StaticMesh"})
+        expected.extend({"object_path": mesh, "expected_class": "/Script/Engine.StaticMesh"}
+                        for mesh in set(amber_geyser_catalog.ROUTES.values()))
         expected.extend({
             "object_path": ancient_menhir_catalog.mesh_path(asset),
             "expected_class": "/Script/Engine.StaticMesh",
@@ -393,6 +393,20 @@ class GeneratedBaseTests(unittest.TestCase):
             "expected_class": "/Script/Engine.StaticMesh",
         } for asset in ("ice-cleft", "ice-sail", "ice-ledge", "ice-antler", "ice-antler-floe", "ice-sail-floe"))
         expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/SeaIce/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in ("berg-tower", "berg-divide", "berg-saddle", "berg-rifts",
+                        "floe-pan", "floe-raft", "floe-ridge"))
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/SilkWebs/silk-{name}/StaticMeshes/silk-{name}.silk-{name}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for name in ("veil", "left", "right", "bank", "rise", "arch", "net", "fork", "wide-a", "wide-b",
+                       "small-b", "wide-c", "small-c", "small-a", "screen"))
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/SilkPods/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in ("cocoon-pod", "cocoon-rest", "cocoon-standing"))
+        expected.extend({
             "object_path": f"/Game/Mattekar/Rendition/WorldArt/SnowRocks/{asset}/StaticMeshes/{asset}.{asset}",
             "expected_class": "/Script/Engine.StaticMesh",
         } for asset in ("snow-crag-pair", "snow-crag", "floe-crag-pair", "floe-bluff-pair", "floe-crag"))
@@ -417,6 +431,14 @@ class GeneratedBaseTests(unittest.TestCase):
             "object_path": f"/Game/Mattekar/Rendition/WorldArt/RibbedPods/{asset}/StaticMeshes/{asset}.{asset}",
             "expected_class": "/Script/Engine.StaticMesh",
         } for asset in temperate_tree_catalog.RIBBED_PODS.values())
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/HangingRoots/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.HANGING_ROOTS.values())
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/TornHangings/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.TORN_HANGINGS.values())
         expected.extend({
             "object_path": f"/Game/Mattekar/Rendition/WorldArt/BankPlants/{asset}/StaticMeshes/{asset}.{asset}",
             "expected_class": "/Script/Engine.StaticMesh",

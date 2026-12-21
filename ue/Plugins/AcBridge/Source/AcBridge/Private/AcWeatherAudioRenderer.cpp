@@ -14,8 +14,16 @@
 #include "Async/Async.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
 
 #include "ac_bridge_protocol.h" // Ctx.Frame->weather.weather_epoch (kept out of the UCLASS header)
+
+static TAutoConsoleVariable<float> CVarThunderVolume(
+	TEXT("ac.weather.ThunderVolume"), 0.65f,
+	TEXT("Master multiplier for storm thunder volume on the Weather bus (#8958)."));
+static TAutoConsoleVariable<int32> CVarDebugThunder(
+	TEXT("ac.weather.DebugThunder"), 0,
+	TEXT("Log each thunder trigger play/drop decision on LogAcAudio (0 = off, 1 = on)."));
 
 void UAcWeatherAudioRenderer::BeginLoadSounds()
 {
@@ -55,17 +63,22 @@ void UAcWeatherAudioRenderer::ConsumeLoadedSounds()
 		return Wave;
 	};
 	RainLoopSound = MakeWave(Bank->GetRain(), EAcRuntimeSoundPlayback::Loop);
+	for (const FAcRuntimeSoundData& Take : Bank->GetThunder(EAcThunderRange::Close))
+	{
+		ThunderCloseSounds.Add(MakeWave(AcWeatherAudio::TrimThunderLeadIn(Take), EAcRuntimeSoundPlayback::OneShot));
+	}
 	for (const FAcRuntimeSoundData& Take : Bank->GetThunder(EAcThunderRange::Near))
 	{
-		ThunderNearSounds.Add(MakeWave(Take, EAcRuntimeSoundPlayback::OneShot));
+		ThunderNearSounds.Add(MakeWave(AcWeatherAudio::TrimThunderLeadIn(Take), EAcRuntimeSoundPlayback::OneShot));
 	}
 	for (const FAcRuntimeSoundData& Take : Bank->GetThunder(EAcThunderRange::Far))
 	{
+		// Keep distant rumbles' natural onset fade-in intact.
 		ThunderFarSounds.Add(MakeWave(Take, EAcRuntimeSoundPlayback::OneShot));
 	}
-	UE_LOG(LogAcAudio, Log, TEXT("[audio] weather sounds loaded: rain bed %.1f s, thunder near=%d far=%d"),
+	UE_LOG(LogAcAudio, Log, TEXT("[audio] weather sounds loaded: rain bed %.1f s, thunder close=%d near=%d far=%d"),
 		static_cast<float>(Bank->GetRain().FrameCount) / FMath::Max(1, Bank->GetRain().SampleRate),
-		ThunderNearSounds.Num(), ThunderFarSounds.Num());
+		ThunderCloseSounds.Num(), ThunderNearSounds.Num(), ThunderFarSounds.Num());
 }
 
 void UAcWeatherAudioRenderer::Stop()
@@ -245,8 +258,8 @@ void UAcWeatherAudioRenderer::Update(const FAcFrameContextV2& Ctx, UAcWeatherDom
 				kThunderInFlightCap, T.Seq);
 			continue;
 		}
-		PendingThunder.Add(FAcScheduledThunder{ T.DueSeconds, T.DistanceMeters, T.Exposure, T.bReduced, T.Seq,
-			T.Epoch });
+		PendingThunder.Add(FAcScheduledThunder{ T.DueSeconds, T.DistanceMeters, T.Exposure, T.bReduced,
+			T.bIntracloud, T.Seq, T.Epoch });
 	}
 
 	const float Now = Weather->GetWeatherClockSeconds();
@@ -266,37 +279,69 @@ void UAcWeatherAudioRenderer::Update(const FAcFrameContextV2& Ctx, UAcWeatherDom
 		// strike is close enough to hear, and the recordings have loaded (else it is consumed silently).
 		// The voice and take are fixed per (epoch, seq).
 		const AcWeatherAudio::FAcThunderVoice Voice =
-			AcWeatherAudio::ShapeThunder(S.Epoch, S.Seq, S.DistanceMeters, S.Exposure, S.bReduced);
+			AcWeatherAudio::ShapeThunder(S.Epoch, S.Seq, S.DistanceMeters, S.Exposure, S.bReduced, S.bIntracloud);
 		EAcThunderRange Range = Voice.Range;
 		const int32 Take = Voice.bAudible ? AcWeatherAudio::PickThunderTake(S.Epoch, S.Seq,
-			ThunderNearSounds.Num(), ThunderFarSounds.Num(), Voice.Range, Range) : INDEX_NONE;
-		USoundBase* const ThunderSound = Take == INDEX_NONE ? nullptr
-			: (Range == EAcThunderRange::Near ? ThunderNearSounds[Take] : ThunderFarSounds[Take]).Get();
+			ThunderCloseSounds.Num(), ThunderNearSounds.Num(), ThunderFarSounds.Num(),
+			Voice.Range, S.DistanceMeters, Range) : INDEX_NONE;
+		USoundBase* ThunderSound = nullptr;
+		if (Take != INDEX_NONE)
+		{
+			if (Range == EAcThunderRange::Close)
+			{
+				ThunderSound = ThunderCloseSounds[Take].Get();
+			}
+			else if (Range == EAcThunderRange::Near)
+			{
+				ThunderSound = ThunderNearSounds[Take].Get();
+			}
+			else
+			{
+				ThunderSound = ThunderFarSounds[Take].Get();
+			}
+		}
 		if (bAudioOn && ThunderSound && World->bAllowAudioPlayback && !World->IsNetMode(NM_DedicatedServer))
 		{
-			FAudioDevice::FCreateComponentParams Params(World);
-			if (UAudioComponent* Comp = FAudioDevice::CreateComponent(ThunderSound, Params))
+			const float VolumeScale = FMath::Max(0.0f, CVarThunderVolume.GetValueOnGameThread());
+			const float FinalVolume = Voice.Volume * VolumeScale;
+			bool bPlayed = false;
+			if (FinalVolume > 0.001f)
 			{
-				// bAutoDestroy must be set EXPLICITLY: CreateComponent only copies it from params when
-				// bPlay=true, and we Play() manually -- without this the one-shot component would leak
-				// (rv-15572-8 #1). Track it so Stop() can silence an in-progress rumble.
-				Comp->bAutoDestroy = true;
-				Comp->bAllowSpatialization = false; // diffuse rumble, 2D
-				Comp->bIsUISound = false;
-				Comp->SoundClassOverride = WeatherBus;
-				Comp->SetVolumeMultiplier(Voice.Volume);
-				Comp->SetLowPassFilterEnabled(true);
-				Comp->SetLowPassFilterFrequency(Voice.LowPassHz);
-				Comp->Play();
-				if (Comp->IsPlaying())
+				FAudioDevice::FCreateComponentParams Params(World);
+				if (UAudioComponent* Comp = FAudioDevice::CreateComponent(ThunderSound, Params))
 				{
-					ActiveThunder.Add(Comp);
-					++ThundersRendered;
+					// bAutoDestroy must be set EXPLICITLY: CreateComponent only copies it from params when
+					// bPlay=true, and we Play() manually -- without this the one-shot component would leak
+					// (rv-15572-8 #1). Track it so Stop() can silence an in-progress rumble.
+					Comp->bAutoDestroy = true;
+					Comp->bAllowSpatialization = false; // diffuse rumble, 2D
+					Comp->bIsUISound = false;
+					Comp->SoundClassOverride = WeatherBus;
+					Comp->SetVolumeMultiplier(FinalVolume);
+					Comp->SetPitchMultiplier(Voice.Pitch);
+					Comp->SetLowPassFilterEnabled(true);
+					Comp->SetLowPassFilterFrequency(Voice.LowPassHz);
+					Comp->Play();
+					if (Comp->IsPlaying())
+					{
+						ActiveThunder.Add(Comp);
+						++ThundersRendered;
+						bPlayed = true;
+					}
+					else
+					{
+						Comp->DestroyComponent(); // device declined -- do not leak
+					}
 				}
-				else
-				{
-					Comp->DestroyComponent(); // device declined -- do not leak
-				}
+			}
+			if (CVarDebugThunder.GetValueOnGameThread() != 0)
+			{
+				const TCHAR* RangeLabel = Range == EAcThunderRange::Close ? TEXT("close")
+					: (Range == EAcThunderRange::Near ? TEXT("near") : TEXT("far"));
+				UE_LOG(LogAcAudio, Display,
+					TEXT("[audio] thunder seq=%u kind=%s dist=%.0fm range=%s take=%d vol=%.2f(%d) lpf=%.0fHz pitch=%.2f"),
+					S.Seq, S.bIntracloud ? TEXT("sheet") : TEXT("cg"), S.DistanceMeters,
+					RangeLabel, Take, FinalVolume, bPlayed ? 1 : 0, Voice.LowPassHz, Voice.Pitch);
 			}
 		}
 		PendingThunder.RemoveAtSwap(i);

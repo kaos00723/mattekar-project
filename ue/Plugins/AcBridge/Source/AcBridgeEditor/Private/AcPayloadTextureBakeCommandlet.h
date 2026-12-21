@@ -13,7 +13,7 @@
  *   -run=AcBridgeEditor.AcPayloadTextureBake -DirectoryList=<file of directories, one per line>
  *
  * base-color.png, emissive.png, faces.png and faces-glow.png become BC7 sRGB, normal.png and regions-skin-cloth-metal.png BC7
- * linear, roughness.png, metallic.png and mail.png BC4 (their red channel, which the material samples). Each
+ * linear, roughness.png, metallic.png, mail.png and ao.png BC4 (their red channel, which the material samples). Each
  * <map>.png present writes <map>.dds; other files are untouched. tools/creature_pilot records the
  * hashes (workflow bake-textures).
  */

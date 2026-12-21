@@ -222,6 +222,17 @@ void UAcCharacterSheetWidget::NativeDestruct()
 void UAcCharacterSheetWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
+	if (bCharacterSheetOpen && ActiveTab == EAcCharacterSheetTab::Information)
+	{
+		// #8978: a Society change reaches the qualities with no model change; check it twice a second.
+		InformationSocietyCheckSeconds -= InDeltaTime;
+		if (InformationSocietyCheckSeconds <= 0.0f)
+		{
+			InformationSocietyCheckSeconds = 0.5f;
+			RefreshInformationIfSocietyChanged();
+		}
+		return;
+	}
 	if (!bCharacterSheetOpen || ActiveTab != EAcCharacterSheetTab::Cantrips || Domain == nullptr)
 	{
 		return;

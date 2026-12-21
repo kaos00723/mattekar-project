@@ -479,6 +479,23 @@ bool FAcBankedRoomTest::RunTest(const FString&)
 		Mixed.MeasureConnectedRoom(Cells[0], FindCell, Tile) && Tile.bIronBank);
 	TestTrue(TEXT("A mixed room retains a continuous charcoal ceiling"),
 		Mixed.MeasureConnectedRoom(Cells[4], FindCell, Tile) && !Tile.bIronBank);
+	// At a surface entrance the preferred bank cannot own a dungeon light.
+	const TArray<FVector2D> FullRoof = Cells[4].Patches[0].Outline;
+	Cells[4].Patches[0].Outline = {{-1., -5.}, {1., -5.}, {1., 5.}, {-1., 5.}};
+	bool bAboveEntry = false;
+	FTransform EntryMount = FTransform::Identity;
+	TArray<uint16> EntryMembers;
+	TestTrue(TEXT("The wide bank normally wins over a narrow roof"),
+		FindPocket(Cells[0], FindCell, EntryMount, bAboveEntry, EntryMembers, &Mixed) && !bAboveEntry);
+	EntryMembers.Reset();
+	Cells[0].bSeenOutsideKnown = true;
+	Cells[0].bSeenOutside = true;
+	TestTrue(TEXT("An enclosed roof lights the entrance and still checks its fixtures"),
+		FindPocket(Cells[4], FindCell, EntryMount, bAboveEntry, EntryMembers, &Mixed) &&
+		bAboveEntry && EntryMembers.Contains(0) && EntryMount.GetScale3D().X > 2.5);
+	Cells[0].bSeenOutside = false;
+	Cells[0].bSeenOutsideKnown = false;
+	Cells[4].Patches[0].Outline = FullRoof;
 	Cells[0].ShapeKey = 0x01E70002;
 	Cells[0].Patches.Pop();
 	Cells[3].Surfaces[1] = 0x0800024Bu;
@@ -632,6 +649,19 @@ bool FAcConnectedRoomTest::RunTest(const FString&)
 	Roof.Outline = {{-5., 5.}, {-5., -5.}, {5., -5.}, {5., 5.}};
 	if (!TestTrue(TEXT("Measure beside the foreign opening"), FChamberSurvey().MeasureConnectedRoom(Lid, FindCell, Tile))) { return false; }
 	TestTrue(TEXT("Keep the external opening fixed"), Tile.LowerLids.IsEmpty());
+	// The bank across the threshold has a separate lining and a
+	// shorter return. The walk and its ceiling still fit together.
+	Cells[2].ShapeKey = 0x01EE0000;
+	Cells[2].AcPos = FVector(10., 0., 0.);
+	Cells[2].AcRot = FQuat::Identity;
+	Cells[2].Surfaces = {OchreWall};
+	Link(Cells[2], 0, FVector(-5., -2., 0.), FVector(-5., 2., 3.));
+	TestTrue(TEXT("Bank arch stops at a shared mouth"),
+		FChamberSurvey().MeasureConnectedRoom(Lid, FindCell, Tile) && Tile.LowerLids.IsEmpty());
+	Cells[2].AcPos.X += 1.;
+	TestFalse(TEXT("A displaced arch cannot supply a return"),
+		FChamberSurvey().MeasureConnectedRoom(Body, FindCell, Tile));
+	Cells[2].Portals.Reset();
 	Body.Portals.SetNum(1);
 	FChamberSurvey Closed;
 	FTile Lower;
@@ -1078,6 +1108,325 @@ bool FAcRampLandingTest::RunTest(const FString&)
 					Vertex.Color == Lip->Color;
 			}));
 		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcShaftLightingTest, "Mattekar.WorldStream.EarthTunnel.ShaftLighting",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcShaftLightingTest::RunTest(const FString&)
+{
+	using namespace AcDarkChamber;
+	FAcEnvCell Parts[2];
+	for (int32 Index = 0; Index < 2; ++Index)
+	{
+		FAcEnvCell& Part = Parts[Index];
+		// Visit the lid first, including in sorted cell order.
+		Part.ShapeKey = 0x058C0001 - Index;
+		Part.AcPos = FVector::ZeroVector;
+		Part.AcRot = FQuat::Identity;
+		Part.Surfaces = {0x0800017Cu};
+		FAcEnvCellPortal& Portal = Part.Portals.AddDefaulted_GetRef();
+		Portal.OtherCell = 1 - Index;
+		Portal.bHasBounds = true;
+		Portal.Min = FVector(-3.5, -3.5, 3.);
+		Portal.Max = FVector(3.5, 3.5, 3.);
+	}
+	FAcEnvCellPortal& Door = Parts[1].Portals.AddDefaulted_GetRef();
+	Door.OtherCell = 2;
+	Door.bHasBounds = true;
+	Door.Min = FVector(-4.5, -5. / 3., 0.);
+	Door.Max = FVector(-4.5, 5. / 3., 3.);
+	FAcEnvCellPatch& SideWall = Parts[1].Patches.AddDefaulted_GetRef();
+	SideWall.Normal = -FVector::YAxisVector;
+	SideWall.Distance = -4.5f;
+	SideWall.Outline = {{-2., 0.}, {2., 0.}, {2., 3.}, {-2., 3.}};
+	FAcEnvCellPatch& Wall = Parts[1].Patches.AddDefaulted_GetRef();
+	Wall.Normal = -FVector::XAxisVector;
+	Wall.Distance = -4.5f;
+	Wall.Outline = {{-2., 0.}, {2., 0.}, {2., 3.}, {-2., 3.}};
+	for (const double Side : {-1., 1.})
+	{
+		FAcEnvCellPatch& Pitch = Parts[0].Patches.AddDefaulted_GetRef();
+		Pitch.Normal = FVector(.8 * Side, 0., -.6);
+		Pitch.Distance = -5.1f;
+		Pitch.Outline = {{-1., 1.}, {1., 1.}, {1., 3.}, {-1., 3.}};
+	}
+	FTile Tile;
+	Tile.Gallery = EGallery::BankedRoom;
+	Tile.bPinnedPortals = true;
+	const auto Find = [&](uint16 Id) -> const FAcEnvCell* { return Id < 2 ? &Parts[Id] : nullptr; };
+	for (int32 Index = 0; Index < 2; ++Index)
+	{
+		bool bCeiling = false;
+		FTransform Mount = FTransform::Identity;
+		TArray<uint16> Reach;
+		if (!TestTrue(TEXT("Each surface has a vein"), FitBankedPocket(Parts[Index], Tile, Find, Mount, bCeiling, Reach)))
+		{
+			return false;
+		}
+		TestTrue(TEXT("Opposite sides of the well"), Index == 0 ? bCeiling && Mount.GetLocation().X < -200. :
+			!bCeiling && Mount.GetLocation().X > 400.);
+		TestTrue(TEXT("Both yield to retail lights across the opening"), Reach.Num() == 1 && Reach[0] == 1 - Index);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcShaftLandingTest, "Mattekar.WorldStream.EarthTunnel.ShaftLanding",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcShaftLandingTest::RunTest(const FString&)
+{
+	using namespace AcDarkChamber;
+	// The open ring sits six metres above a second floor. Its sloped
+	// ceiling ends at a short vertical collar under the upper walk.
+	FAcEnvCell Parts[5];
+	const uint32 Shapes[] = {0x05860000, 0x05850000, 0x05850001, 0x05850002, 0x058C0000};
+	for (int32 Index = 0; Index < 5; ++Index)
+	{
+		FAcEnvCell& Part = Parts[Index];
+		Part.ShapeKey = Shapes[Index];
+		Part.AcPos = FVector(0., 0., Index == 0 ? -6. : Index == 4 ? 6. : 0.);
+		Part.AcRot = FQuat::Identity;
+		Part.Surfaces = {0x0800017Cu};
+		if (Index > 0)
+		{
+			Part.Portals.AddDefaulted_GetRef().OtherCell = Index - 1;
+			Parts[Index - 1].Portals.AddDefaulted_GetRef().OtherCell = Index;
+		}
+		FAcEnvCellPatch& Face = Part.Patches.AddDefaulted_GetRef();
+		Face.Normal = -FVector::XAxisVector;
+		Face.Distance = -4.5f;
+		Face.Outline = {{-2., 0.}, {2., 0.}, {2., 3.}, {-2., 3.}};
+	}
+	FAcEnvCellPatch& Pitch = Parts[2].Patches[0];
+	Pitch.Normal = FVector(.8, 0., -.6);
+	Pitch.Distance = -5.1f;
+	Pitch.Outline = {{-1., 1.}, {1., 1.}, {1., 3.}, {-1., 3.}};
+	Parts[3].Patches[0].Outline = {{-2., 5.5}, {2., 5.5}, {2., 6.}, {-2., 6.}};
+	FTile Tile;
+	Tile.Gallery = EGallery::BankedRoom;
+	Tile.bPinnedPortals = true;
+	const auto Find = [&](uint16 Id) -> const FAcEnvCell* { return Id < 5 ? &Parts[Id] : nullptr; };
+	for (int32 Index = 0; Index < 5; ++Index)
+	{
+		FTransform Mount = FTransform::Identity;
+		bool bCeiling = false;
+		TArray<uint16> Reach;
+		const bool bOwns = FitBankedPocket(Parts[Index], Tile, Find, Mount, bCeiling, Reach);
+		TestEqual(TEXT("Each walk and the pitch own light, the collar does not"), bOwns, Index != 3);
+		if (!bOwns) { continue; }
+		TestEqual(TEXT("Only the pitch lights from above"), bCeiling, Index == 2);
+		TestTrue(TEXT("Retail light checks stop at the next walk"), Index == 0 || Index == 4 ? Reach.IsEmpty() :
+			Reach.Num() == 2 && Reach.Contains(3) && Reach.Contains(3 - Index));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcShaftDoorTest, "Mattekar.WorldStream.EarthTunnel.ShaftDoor",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcShaftDoorTest::RunTest(const FString&)
+{
+	using namespace AcDarkChamber;
+	FAcEnvCell Cells[2];
+	for (int32 Index = 0; Index < 2; ++Index)
+	{
+		Cells[Index].ShapeKey = 0x058C0000 + Index * 2;
+		FAcEnvCellPortal& Portal = Cells[Index].Portals.AddDefaulted_GetRef();
+		Portal.OtherCell = 1 - Index;
+		Portal.bHasBounds = true;
+		Portal.Min = FVector(-5. / 3., 4.5, 0.);
+		Portal.Max = FVector(5. / 3., 4.5, 3.);
+	}
+	FAcEnvCellPatch& Wall = Cells[0].Patches.AddDefaulted_GetRef();
+	Wall.Normal = -FVector::YAxisVector;
+	Wall.Distance = -4.5f;
+	Wall.Outline = {{5. / 3., 0.}, {4.5, 0.}, {4.5, 3.}, {5. / 3., 3.}};
+	FAcEnvCellPatch& Jamb = Cells[1].Patches.AddDefaulted_GetRef();
+	Jamb.Normal = -FVector::XAxisVector;
+	Jamb.Distance = -5.f / 3.f;
+	Jamb.Outline = {{-5., 0.}, {-4.5, 0.}, {-4.5, 3.}, {-5., 3.}};
+	FTile Tile;
+	Tile.Gallery = EGallery::BankedRoom;
+	Tile.bPinnedPortals = true;
+	Tile.Exits.Add(FVector(0., -500., 0.));
+	const TArray<FTransform> Charts{FTransform(FRotator(0., 180., 0.), FVector(0., -500., 0.))};
+	const TArray<FProcMeshSection> Room = Build(Cells[0], Tile);
+	const TArray<FProcMeshSection> Passage = Build(Cells[1], Tile, Charts);
+	if (!TestTrue(TEXT("Both sides built"), Room.Num() && Room.Num() == Passage.Num())) { return false; }
+	for (const FProcMeshSection& Level : Passage)
+	{
+		bool bFoot = false;
+		bool bFlare = false;
+		bool bArch = false;
+		for (const FProcMeshVertex& V : Level.ProcVertexBuffer)
+		{
+			const FVector& P = V.Position;
+			if (P.Z < 180. && !TestTrue(TEXT("Walking width clear"), P.X >= 166.65)) { return false; }
+			bFoot |= P.Equals(FVector(500. / 3., -450., 0.), .01);
+			if (!Room.Last().ProcVertexBuffer.ContainsByPredicate([&](const FProcMeshVertex& Other)
+				{ return P.Equals(Other.Position, .01) && V.Normal.Equals(Other.Normal, .01); })) { continue; }
+			bFlare |= P.Z > 90. && P.Z < 170. && P.X > 170. && P.Y < -455.;
+			bArch |= P.Z > 250. && P.Z < 290. && P.X < 150.;
+		}
+		TestTrue(TEXT("Threshold pinned"), bFoot);
+		TestTrue(TEXT("Jamb shares a rounded edge with the wall"), bFlare);
+		TestTrue(TEXT("Arch reaches the room across detail levels"), bArch);
+	}
+
+	// The well's wall turns away at the jamb instead of continuing
+	// across the doorway plane. Keep the normal continuous at that turn.
+	Wall.Normal = FVector(-.6, -.8, 0.);
+	Wall.Distance = -4.6f;
+	const double Start = .8 * (5. / 3.) - .6 * 4.5;
+	Wall.Outline = {{Start, 0.}, {Start + 1.6, 0.}, {Start + 1.6, 3.}, {Start, 3.}};
+	Tile.Gallery = EGallery::OchreBankedRoom;
+	for (const uint32 Shape : {0x061C0000u, 0x061D0000u})
+	{
+		Cells[0].ShapeKey = Shape;
+		Cells[1].ShapeKey = Shape + 1;
+		const TArray<FProcMeshSection> Facets = Build(Cells[0], Tile);
+		const TArray<FProcMeshSection> Return = Build(Cells[1], Tile, Charts);
+		if (!TestTrue(TEXT("Both well pieces built"), !Facets.IsEmpty() && !Return.IsEmpty())) { return false; }
+		TestTrue(TEXT("Angled bank and passage share a flared jamb"), Return[0].ProcVertexBuffer.ContainsByPredicate(
+			[&](const FProcMeshVertex& V)
+			{
+				if (V.Position.Z < 90. || V.Position.Z > 170. || V.Position.X <= 170.) { return false; }
+				return Facets.Last().ProcVertexBuffer.ContainsByPredicate([&](const FProcMeshVertex& Other)
+				{
+					return V.Position.Equals(Other.Position, .01) && V.Normal.Equals(Other.Normal, .001) &&
+						V.UV0.Equals(Other.UV0, .001);
+				});
+			}));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcShaftCrownTest, "Mattekar.WorldStream.EarthTunnel.ShaftCrown",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcShaftCrownTest::RunTest(const FString&)
+{
+	using namespace AcDarkChamber;
+	FAcEnvCell Cells[2];
+	for (int32 Index = 0; Index < 2; ++Index)
+	{
+		FAcEnvCell& Cell = Cells[Index];
+		Cell.ShapeKey = 0x058C0000 + Index;
+		Cell.AcRot = FQuat::Identity;
+		Cell.AcPos = FVector::ZeroVector;
+		Cell.Surfaces = {0x0800017Cu};
+		FAcEnvCellPortal& Portal = Cell.Portals.AddDefaulted_GetRef();
+		Portal.OtherCell = 1 - Index;
+		Portal.bHasBounds = true;
+		Portal.Min = FVector(-3.5, -3.5, 3.002);
+		Portal.Max = FVector(3.5, 3.5, 3.002);
+	}
+	FAcEnvCellPatch& Shelf = Cells[0].Patches.AddDefaulted_GetRef();
+	Shelf.Normal = -FVector::UpVector;
+	Shelf.Distance = -3.002f;
+	Shelf.Outline = {{3.5, -3.5}, {4.5, -3.5}, {4.5, 3.5}, {3.5, 3.5}};
+	FAcEnvCellPatch& Wall = Cells[1].Patches.AddDefaulted_GetRef();
+	Wall.Normal = -FVector::XAxisVector;
+	Wall.Distance = -3.5;
+	Wall.Outline = {{-3.5, 3.002}, {3.5, 3.002}, {3.5, 3.85}, {-3.5, 3.85}};
+	FAcEnvCellPatch& Pitch = Cells[1].Patches.AddDefaulted_GetRef();
+	Pitch.Normal = FVector(-.8, 0., -.6);
+	Pitch.Distance = -5.11f;
+	Pitch.Outline = {{-3.5, .98}, {3.5, .98}, {2., 2.98}, {-2., 2.98}};
+	const auto Find = [&](uint16 Id) -> const FAcEnvCell* { return Id < 2 ? &Cells[Id] : nullptr; };
+	FChamberSurvey Survey;
+	FTile Base, Top;
+	if (!TestTrue(TEXT("Connected shaft"), Survey.MeasureConnectedRoom(Cells[0], Find, Base) &&
+		Survey.MeasureConnectedRoom(Cells[1], Find, Top))) { return false; }
+	const TArray<FProcMeshSection> Lower = Build(Cells[0], Base);
+	const TArray<FProcMeshSection> Upper = Build(Cells[1], Top);
+	if (!TestTrue(TEXT("Both meshes"), Lower.Num() && Lower.Num() == Upper.Num())) { return false; }
+	for (const FProcMeshSection& Level : Upper)
+	{
+		// UV1 retains the original elevation after the stone has moved.
+		const FProcMeshVertex* Lip = Level.ProcVertexBuffer.FindByPredicate([](const FProcMeshVertex& V)
+		{
+			return FMath::Abs(V.UV1.X - 3.002) < .0001 && V.Position.X < 349. && V.Normal.Z < -.5;
+		});
+		if (!TestNotNull(TEXT("Fractional soffit rolls into the wall"), Lip)) { return false; }
+		const FProcMeshVertex* Match = Lower.Last().ProcVertexBuffer.FindByPredicate(
+			[&](const FProcMeshVertex& V) { return V.Position.Equals(Lip->Position, .01); });
+		if (!TestNotNull(TEXT("Closed rim across detail levels"), Match)) { return false; }
+		TestTrue(TEXT("Shared rim normal"), Match->Normal.Equals(Lip->Normal, .001));
+		TestTrue(TEXT("Continuous rim projection"), Match->UV0.Equals(Lip->UV0, .001) && Match->Color.R == Lip->Color.R);
+		TestTrue(TEXT("Pitch turns gradually and retains texture area"), Level.ProcVertexBuffer.ContainsByPredicate(
+			[&](const FProcMeshVertex& V)
+			{
+				return FMath::Abs(V.UV1.X - 3.85) < .0001 && V.Normal.Z < -.2 && V.Normal.Z > -.5 &&
+					FMath::Abs(V.Position.Y - Lip->Position.Y) < 10. &&
+					V.Color.R == 0 && FVector2D::Distance(V.UV0, Lip->UV0) > .4;
+			}));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcShaftCollarTest, "Mattekar.WorldStream.EarthTunnel.ShaftCollar",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcShaftCollarTest::RunTest(const FString&)
+{
+	using namespace AcDarkChamber;
+	FAcEnvCell Slope, Collar;
+	Slope.ShapeKey = 0x05850001;
+	Collar.ShapeKey = 0x05850002;
+	for (FAcEnvCell* Cell : {&Slope, &Collar})
+	{
+		FAcEnvCellPortal& Rim = Cell->Portals.AddDefaulted_GetRef();
+		Rim.bHasBounds = true;
+		Rim.Min = FVector(-2.5, -2.5, 5.5);
+		Rim.Max = FVector(2.5, 2.5004, 5.5);
+	}
+	FAcEnvCellPortal& Base = Slope.Portals.AddDefaulted_GetRef();
+	Base.bHasBounds = true;
+	Base.Min = FVector(-3.74, -3.74, 3.);
+	Base.Max = FVector(3.74, 3.74, 3.);
+	for (double End : {-2.5004, 2.5})
+	{
+		FAcEnvCellPatch& Pitch = Slope.Patches.AddDefaulted_GetRef();
+		Pitch.Normal = FVector(-.8, 0., -.6);
+		Pitch.Distance = -5.3f;
+		Pitch.Outline = {{0., .8375}, {End, .8375}, {End, 2.9}, {0., 2.9}};
+	}
+	FAcEnvCellPatch& Wall = Collar.Patches.AddDefaulted_GetRef();
+	Wall.Normal = -FVector::XAxisVector;
+	Wall.Distance = -2.5f;
+	Wall.Outline = {{-2.5004, 5.5}, {2.5, 5.5}, {2.5, 6.}, {-2.5004, 6.}};
+	FTile Tile;
+	Tile.Gallery = EGallery::BankedRoom;
+	Tile.bPinnedPortals = true;
+	Tile.Ledges.Add({FVector(250., 0., 600.), -FVector::XAxisVector, 250., false});
+	const TArray<FProcMeshSection> Lower = Build(Slope, Tile);
+	const TArray<FProcMeshSection> Upper = Build(Collar, Tile);
+	if (!TestTrue(TEXT("Both surfaces built"), Lower.Num() && Lower.Num() == Upper.Num())) { return false; }
+	for (const FProcMeshSection& Level : Upper)
+	{
+		int32 Samples = 0;
+		for (const FProcMeshVertex& V : Level.ProcVertexBuffer)
+		{
+			if (FMath::Abs(V.UV1.X - 5.5) > .0001) { continue; }
+			++Samples;
+			const bool bShared = Lower.Last().ProcVertexBuffer.ContainsByPredicate([&](const FProcMeshVertex& Other)
+			{
+				return Other.Position.Equals(V.Position, .01) && Other.Normal.Equals(V.Normal, .001) &&
+					Other.UV0.Equals(V.UV0, .001) && Other.Color.R == V.Color.R;
+			});
+			if (!TestTrue(TEXT("The rolled lip meets both slope halves across detail levels"), bShared)) { return false; }
+		}
+		TestTrue(TEXT("Sampled the whole edge"), Samples > 10);
+		TestTrue(TEXT("Upper rim stays close to walking height"), Level.ProcVertexBuffer.ContainsByPredicate(
+			[](const FProcMeshVertex& V)
+			{
+				return FMath::Abs(V.Position.Y) < .1 && V.Position.Z >= 595.5 && V.Position.Z <= 600. &&
+					V.Position.X >= 242. && V.Position.X < 250.;
+			}));
 	}
 	return true;
 }

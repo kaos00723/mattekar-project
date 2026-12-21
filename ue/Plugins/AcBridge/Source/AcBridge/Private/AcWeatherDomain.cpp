@@ -24,7 +24,7 @@
 
 #include "Components/AudioComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
-#include "Components/PointLightComponent.h"
+#include "Components/DirectionalLightComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/SceneComponent.h"
 #include "Engine/ExponentialHeightFog.h"
@@ -36,6 +36,7 @@
 #include "Misc/OutputDevice.h"
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
+#include "ProceduralMeshComponent.h"
 #include "Sound/SoundWaveProcedural.h"
 
 namespace
@@ -125,7 +126,12 @@ namespace
 		TEXT("ac.weather.ForcePrecipitation"),
 		TEXT("ac.weather.ForceIntensity"),
 		TEXT("ac.weather.ForceLightning"),
+		TEXT("ac.weather.ForceLightningType"),
+		TEXT("ac.weather.LightningBoltBrightness"),
+		TEXT("ac.weather.LightningCloudGlow"),
 		TEXT("ac.weather.LightningSceneIntensity"),
+		TEXT("ac.weather.ThunderVolume"),
+		TEXT("ac.weather.DebugThunder"),
 		TEXT("ac.weather.PrecipNightEmissive"),
 		TEXT("ac.weather.ForceState"),
 		TEXT("ac.weather.ForceWindHeading"),
@@ -375,6 +381,13 @@ void UAcWeatherDomain::Deinitialize()
 	bRoofCaptureAwaitingRealization = false;
 	bRoofMaskValid = false;
 	LightningLight = nullptr;
+	LightningBoltMesh = nullptr;
+	LightningBoltMID = nullptr;
+	bLightningBoltVisible = false;
+	bManualLightningRequested = false;
+	bLightningCapturePending = false;
+	LightningCloudCoreIntensity = 0.0f;
+	LightningCloudWideIntensity = 0.0f;
 	ThunderTriggers.Reset();
 	ThunderTriggerSeq = 0;
 	bLightningActive = false;
@@ -447,7 +460,11 @@ void UAcWeatherDomain::OnBridgeLost()
 	ResetRainImpacts();
 	bHavePrecipitationAnchor = false;
 	if (LightningLight) { LightningLight->SetIntensity(0.0f); }
+	ClearLightningBolt();
 	LightningRemaining = 0.0f;
+	LightningDuration = 0.0f;
+	bManualLightningRequested = false;
+	bLightningCapturePending = false;
 	bLightningActive = false; // PR-F
 	LastForcedLightningSeconds = -1000.0f;
 	ThunderTriggers.Reset(); // PR-F: drop pending thunder on teardown (Audio stops its rig separately)
@@ -500,6 +517,9 @@ void UAcWeatherDomain::OnWorldPresentationHibernated()
 	bRainDepthValid = false;
 	PrecipitationMaterial = nullptr;
 	LightningLight = nullptr;
+	LightningBoltMesh = nullptr;
+	LightningBoltMID = nullptr;
+	bLightningBoltVisible = false;
 	CloudMID = nullptr;
 	bConfigured = false;
 }
@@ -555,7 +575,11 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		bPlayerRegionSnowClimate = false;
 		SettledTerrainClimate = EAcTerrainClimate::None;
 		if (LightningLight) { LightningLight->SetIntensity(0.0f); }
+		ClearLightningBolt();
 		LightningRemaining = 0.0f;
+		LightningDuration = 0.0f;
+		bManualLightningRequested = false;
+		bLightningCapturePending = false;
 		bLightningActive = false; // PR-F: audio owner cancels in-flight thunder while weather is invalid
 		ThunderTriggers.Reset(); // PR-F: no thunder while weather data is invalid
 		EasedLightingOverlay = FAcWeatherLightingOverlay();
@@ -1112,14 +1136,55 @@ void UAcWeatherDomain::SetupEffects()
 	{
 		UE_LOG(LogAcWeather, Warning, TEXT("AC weather: missing shared rain-impact Niagara system"));
 	}
-	LightningLight = NewObject<UPointLightComponent>(EffectsActor, TEXT("AcLightningFlash"));
+	// Transient directional scene flash aimed from each strike's azimuth/elevation (#8958):
+	// lights terrain, water, trees, buildings, and distant ridges from the bolt's side with
+	// physical lux, zero shadow-map cost, and no SkyAtmosphere/cloud interference.
+	LightningLight = NewObject<UDirectionalLightComponent>(EffectsActor, TEXT("AcLightningFlash"));
 	LightningLight->SetupAttachment(EffectsActor->GetRootComponent());
 	LightningLight->SetMobility(EComponentMobility::Movable);
+	LightningLight->SetAbsolute(true, true, true);
 	LightningLight->SetCastShadows(false);
-	LightningLight->SetAttenuationRadius(120000.0f);
-	LightningLight->SetLightColor(FLinearColor(0.68f, 0.78f, 1.0f));
+	LightningLight->SetAtmosphereSunLight(false);
+	LightningLight->bEnableLightShaftOcclusion = false;
+	LightningLight->bEnableLightShaftBloom = false;
+	LightningLight->bCastVolumetricShadow = false;
+	LightningLight->SetLightColor(FLinearColor(0.72f, 0.84f, 1.0f));
 	LightningLight->SetIntensity(0.0f);
 	LightningLight->RegisterComponent();
+
+	// Procedural branching storm lightning bolt ribbon mesh (#8958).
+	// Absolute world transform keeps the mesh stationary when EffectsActor moves for LightningLight.
+	LightningBoltMesh = NewObject<UProceduralMeshComponent>(EffectsActor, TEXT("AcLightningBolt"));
+	LightningBoltMesh->SetupAttachment(EffectsActor->GetRootComponent());
+	LightningBoltMesh->SetMobility(EComponentMobility::Movable);
+	LightningBoltMesh->SetAbsolute(true, true, true);
+	LightningBoltMesh->SetCastShadow(false);
+	LightningBoltMesh->SetCanEverAffectNavigation(false);
+	LightningBoltMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	LightningBoltMesh->bReceivesDecals = false;
+	LightningBoltMesh->bAffectDistanceFieldLighting = false;
+	LightningBoltMesh->bAffectDynamicIndirectLighting = false;
+	LightningBoltMesh->bVisibleInRayTracing = false;
+	LightningBoltMesh->SetVisibility(false);
+	if (UMaterialInterface* BoltMaterial = LoadObject<UMaterialInterface>(nullptr,
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcLightningBolt.M_AcLightningBolt")))
+	{
+		LightningBoltMID = UMaterialInstanceDynamic::Create(BoltMaterial, EffectsActor);
+		LightningBoltMesh->SetMaterial(0, LightningBoltMID);
+	}
+	else
+	{
+		UE_LOG(LogAcWeather, Warning, TEXT("AC weather: missing M_AcLightningBolt material"));
+	}
+	LightningBoltMesh->RegisterComponent();
+	if (RoofDepthCapture)
+	{
+		RoofDepthCapture->HiddenComponents.AddUnique(LightningBoltMesh);
+	}
+	if (RainDepthCapture)
+	{
+		RainDepthCapture->HiddenComponents.AddUnique(LightningBoltMesh);
+	}
 
 	// PR-F: the rain-audio rig (USoundWaveProcedural + UAudioComponent + shelter LPF) and thunder
 	// rendering moved to UAcAudioDomain's Weather bus. Weather now only SCHEDULES thunder (the trigger

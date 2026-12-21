@@ -34,6 +34,20 @@ namespace AcRetailCharacter
 	FString ResistanceRank(uint64 Strength, uint64 Endurance);
 	FString RegenerationRank(uint64 Strength, uint64 Endurance);
 	FString MasteryName(uint32 Property, int32 Mastery);
+	/** Retail's society rank for a standing (ints 287-289): "Initiate" .. "Master", empty outside 1-1500. */
+	FString SocietyRankName(int32 Standing);
+	/** Int 281: the societies a character belongs to, one bit each. */
+	inline constexpr uint32 SocietyMembershipProperty = 281;
+	struct FAcSociety
+	{
+		/** Its bit in int 281. */
+		int32 Bit = 0;
+		/** The int holding the character's standing with it (287-289). */
+		uint32 StandingProperty = 0;
+		const TCHAR* Name = TEXT("");
+	};
+	/** The society retail names for a membership (int 281): the first bit set of Celestial Hand, Eldrytch Web, Radiant Blood. */
+	bool FindSociety(int32 Membership, FAcSociety& OutSociety);
 	FAcCharacterInformation ReadInformation(const AcCore::FPlayerDescriptionQualities& Qualities,
 		int32 Weight, int32 Capacity);
 	TArray<FString> BuildInformation(const AcCore::FPlayerDescriptionQualities& Qualities,

@@ -6,6 +6,59 @@
 #include "AcWorldStreamerTypes.h"
 #include "Containers/Set.h"
 
+bool AcExcavatedPassageMesh::FindMouthFrames(uint32 ChamberId, const FAcEnvCell& Chamber,
+	const FAcEnvCellPortal& Portal, const FAcEnvCell& Passage, FTransform& OutChamber, FTransform& OutPassage)
+{
+	if (!Portal.bHasBounds)
+	{
+		return false;
+	}
+	// +Y points out of the chamber. Its two stacked polygons share the same
+	// floor datum, whereas the adjoining tunnel may have a single opening.
+	const FVector ToRender(100., -100., 100.);
+	const FVector Center = ((Portal.Min + Portal.Max) * .5 * ToRender).GridSnap(.05);
+	const FVector Floor(Center.X, Center.Y, 0.);
+	const FVector Span = Portal.Max - Portal.Min;
+	const bool bAlongX = FMath::Abs(Span.X) < .001;
+	if (Span.Z < .01 || (bAlongX == (FMath::Abs(Span.Y) < .001)))
+	{
+		return false;
+	}
+	const double Turn = bAlongX ? 90. * FMath::Sign(Center.X) : (Center.Y < 0. ? 180. : 0.);
+	const FQuat Rotation = FRotator(0., Turn, 0.).Quaternion();
+	const FTransform RoomChart(Rotation, Rotation.RotateVector(-Floor));
+	const FVector Delta = Chamber.AcRot.UnrotateVector(Passage.AcPos - Chamber.AcPos) * ToRender;
+	const FVector Axis = Chamber.AcRot.UnrotateVector(Passage.AcRot.RotateVector(FVector::XAxisVector));
+	const double Yaw = FMath::RoundToInt(FMath::Atan2(-Axis.Y, Axis.X) / UE_HALF_PI) * 90.;
+	const FTransform Relative(FRotator(0., Yaw, 0.), Delta.GridSnap(.05));
+	if (!AcChamberFit::FitsConnectorFrame(Chamber, Relative, Passage))
+	{
+		return false;
+	}
+	const FTransform HallChart = Relative * RoomChart;
+	const double HalfWidth = FMath::Max(Span.X, Span.Y) * 50.;
+	for (const FAcEnvCellPortal& Back : Passage.Portals)
+	{
+		if (!Back.bHasBounds || Back.OtherCell != (ChamberId & 0xffff))
+		{
+			continue;
+		}
+		const FVector A = HallChart.TransformPosition(Back.Min * ToRender);
+		const FVector B = HallChart.TransformPosition(Back.Max * ToRender);
+		// In these quarter-turn frames two opposite corners bound the entire
+		// opening. Require the return link to cover this slice in the same plane.
+		if (FMath::Max(FMath::Abs(A.Y), FMath::Abs(B.Y)) <= 2. &&
+			FMath::Min(A.X, B.X) <= 2. - HalfWidth && FMath::Max(A.X, B.X) >= HalfWidth - 2. &&
+			A.Z <= Portal.Min.Z * 100. + 2. && B.Z >= Portal.Max.Z * 100. - 2.)
+		{
+			OutChamber = RoomChart;
+			OutPassage = HallChart;
+			return true;
+		}
+	}
+	return false;
+}
+
 TMap<uint32, AcChamberFit::FGradeFit> AcChamberFit::FindGradeFits(const AcDungeonGeneration::FBlockSnapshot& Block,
 	const TMap<uint32, EPart>& Accepted, const TSet<uint32>& JoinedSockets)
 {

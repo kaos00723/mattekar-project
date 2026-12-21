@@ -1330,6 +1330,9 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 		// #8578: a sheltered oasis batch holds only oasis trees, so its first placement names it (BuildSceneryBatchGroups).
 		const bool bOasisBatch = !Batch.Placements.IsEmpty() && IsWinterClimateProtected(LandblockWord) &&
 			AcSeasonVegetation::IsOasisDeciduous(*this, LandblockWord, PresentationModelId, Batch.Placements[0].AcPos);
+		const uint64 StableGroupKey = (1ull << 63) |
+			(Batch.bLeafySplitBatch ? (1ull << 62) : 0ull) | (bOasisBatch ? (1ull << 61) : 0ull) |
+			(static_cast<uint64>(LandblockWord) << 32) | Batch.ModelId;
 		UInstancedStaticMeshComponent* Hism = Batch.Component.Get();
 		if (Hism == nullptr)
 		{
@@ -1341,7 +1344,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 				continue;
 			}
 			Hism = AcWorldStreamerPrivate::CreateSceneryInstancedComponent(
-				*Actor, *Root, *MeshAsset, Batch.ModelId, Batch.Placements.Num());
+				*Actor, *Root, *MeshAsset, Batch.ModelId, Batch.Placements.Num(), StableGroupKey);
 			ApplyVolcanicPillarMaterial(Hism, LandblockWord, PresentationModelId);
 			AcVolcanicGeyser::Configure(*Hism, LandblockWord, PresentationModelId,
 				Assets->GetRequestedWorldArtTerrainRendition());
@@ -1368,6 +1371,8 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 			// placements must occlude the third-person camera just as they do in acclient.
 			// The camera trace rejects translucent faces, so transparent scenery sections do
 			// not create the dungeon-style phantom collision this channel previously exposed.
+			// A native tree stops the camera at its trunk, not its cut-out leaves (#8963): the component
+			// takes its foliage core in CreateSceneryInstancedComponent.
 			AcUtil::EnableCameraCollision(Hism);
 			// Single-sided AC scenery must occlude local lights from both sides (see EnvCell note).
 			Hism->bCastShadowAsTwoSided = true;
@@ -1398,23 +1403,8 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 			CustomData.Add(Placement.PlacementId != 0 ? 1.0f : 0.0f);
 			if (Hism->NumCustomDataFloats > AcSandstoneVariation::InstanceDataIndex)
 			{
-				if (AcSandstoneVariation::IsSupported(PresentationModelId))
-				{
-					CustomData.Add(static_cast<float>(AcSandstoneVariation::PlacementSeed(PresentationModelId,
-						AcSandstoneVariation::NativeAbsoluteCentimetres(LandblockWord, Placement.AcPos))));
-				}
-				else
-				{
-					CustomData.Add(AcSeasonVegetation::IsDustedConifer(PresentationModelId)
-						? SampleWinterLoad(LandblockWord, Placement.AcPos)
-						: AcSeasonVegetation::OasisWinterCover(*this, LandblockWord, PresentationModelId, Placement.AcPos,
-							SampleWinterCover(LandblockWord, Placement.AcPos)));
-					if (bFern)
-					{
-						CustomData.Add(AcAutumnGround::RustStand(LandblockWord, Placement.AcPos,
-							Autumn.Exposure(Placement.AcPos.X, Placement.AcPos.Y), SampleAutumnWoodland(LandblockWord, Placement.AcPos)));
-					}
-				}
+				AcWorldStreamerPrivate::AppendScenerySurfaceData(*this, LandblockWord,
+					PresentationModelId, Placement.AcPos, Autumn, CustomData);
 			}
 		}
 		TArray<FTransform> VisualTransforms = Transforms;
@@ -1433,9 +1423,6 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 			CancelPendingScenery(LandblockWord);
 			return false;
 		}
-		const uint64 StableGroupKey = (1ull << 63) |
-			(Batch.bLeafySplitBatch ? (1ull << 62) : 0ull) | (bOasisBatch ? (1ull << 61) : 0ull) |
-			(static_cast<uint64>(LandblockWord) << 32) | Batch.ModelId;
 		for (int32 Offset = 0; Offset < BatchCount; ++Offset)
 		{
 			const FAcScenePlacement& Placement =

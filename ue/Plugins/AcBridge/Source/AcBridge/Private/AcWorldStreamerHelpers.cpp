@@ -18,16 +18,78 @@
 #include "AcWinterSpindrift.h"
 #include "AcWorldStreamer.h"
 #include "Util/AcSeasonVegetation.h"
+#include "Util/AcAutumnGround.h"
+#include "Util/AcMeshCollision.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 
+static bool IsIceFormation(uint32 ModelId)
+{
+	return (ModelId >= 0x020007E1 && ModelId <= 0x020007E4) || ModelId == 0x01001B2A || ModelId == 0x01001BB2;
+}
+
+// The ice feet are several metres across. The two sides of a placement can
+// lie on different terrain triangles, especially on a ridge or cell edge.
+// M_IceTrees reads the ground point and four outward slopes after snow 0/1.
+static void AppendIceGround(const UAcWorldStreamer& Streamer, const FVector& AbsoluteCm, TArray<float>& OutData)
+{
+	const double X = AbsoluteCm.X;
+	const double Y = AbsoluteCm.Y;
+	float Height = 0.0f;
+	if (!Streamer.GetTerrainHeightAtAcCm(X, -Y, Height))
+	{
+		OutData.AddZeroed(7);
+		return;
+	}
+	OutData.Add(static_cast<float>(X));
+	OutData.Add(static_cast<float>(Y));
+	OutData.Add(Height);
+	for (const FVector2D& Direction : {FVector2D(1, 0), FVector2D(-1, 0), FVector2D(0, 1), FVector2D(0, -1)})
+	{
+		constexpr float RadiusCm = 220.0f;
+		float Edge = 0.0f;
+		const bool bFound = Streamer.GetTerrainHeightAtAcCm(
+			X + Direction.X * RadiusCm, -Y - Direction.Y * RadiusCm, Edge);
+		OutData.Add(bFound ? (Edge - Height) / RadiusCm : 0.0f);
+	}
+}
+
+void AcWorldStreamerPrivate::AppendScenerySurfaceData(const UAcWorldStreamer& Streamer, uint32 LandblockWord,
+	uint32 ModelId, const FVector& Position, const AcAutumnGround::FGrassField& Autumn, TArray<float>& OutData)
+{
+	if (IsIceFormation(ModelId))
+	{
+		AppendIceGround(Streamer, AcSandstoneVariation::NativeAbsoluteCentimetres(LandblockWord, Position), OutData);
+	}
+	else if (AcSandstoneVariation::IsSupported(ModelId))
+	{
+		OutData.Add(static_cast<float>(AcSandstoneVariation::PlacementSeed(ModelId,
+			AcSandstoneVariation::NativeAbsoluteCentimetres(LandblockWord, Position))));
+	}
+	else
+	{
+		OutData.Add(AcSeasonVegetation::IsDustedConifer(ModelId)
+			? Streamer.SampleWinterLoad(LandblockWord, Position)
+			: AcSeasonVegetation::OasisWinterCover(Streamer, LandblockWord, ModelId, Position,
+				Streamer.SampleWinterCover(LandblockWord, Position)));
+		if (ModelId == AcSeasonVegetation::WorldFern)
+		{
+			OutData.Add(AcAutumnGround::RustStand(LandblockWord, Position, Autumn.Exposure(Position.X, Position.Y),
+				Streamer.SampleAutumnWoodland(LandblockWord, Position)));
+		}
+	}
+}
+
 UInstancedStaticMeshComponent* AcWorldStreamerPrivate::CreateSceneryInstancedComponent(
-	AActor& Actor, USceneComponent& Root, UStaticMesh& MeshAsset, uint32 ModelId, int32 PlacementCount)
+	AActor& Actor, USceneComponent& Root, UStaticMesh& MeshAsset, uint32 ModelId, int32 PlacementCount, uint64 StableKey)
 {
 	UInstancedStaticMeshComponent* Hism = AcInstancedLod::NewComponent(Actor);
+	// The crown turn, its leaf drifts (GatherCrownVariation) and every other per-instance variation follow
+	// the placement, not the spawn order.
+	AcInstancedLod::SeedVariation(*Hism, StableKey);
 	Hism->SetStaticMesh(&MeshAsset);
 	Hism->SetupAttachment(&Root);
 	Hism->SetMobility(EComponentMobility::Static);
@@ -53,9 +115,22 @@ UInstancedStaticMeshComponent* AcWorldStreamerPrivate::CreateSceneryInstancedCom
 	UAcWinterSpindrift::TagCrown(*Hism, PresentationModelId);
 	Hism->NumCustomDataFloats = AcSandstoneVariation::IsSupported(PresentationModelId) ||
 		AcSeasonVegetation::IsWinterResponsiveScenery(PresentationModelId) ? 3 : 2;
-	if (PresentationModelId == AcSeasonVegetation::WorldFern)
+	if (IsIceFormation(PresentationModelId))
 	{
-		Hism->NumCustomDataFloats = AcSeasonVegetation::SceneryFernStandCustomData + 1;
+		Hism->NumCustomDataFloats = 9;
+		// Screen-space rays through the masked snow edge draw a dark lip
+		// on the terrain below. Keep the formation's shadow map instead.
+		Hism->SetCastContactShadow(false);
+	}
+	else
+	{
+		// A native tree stops the camera at its trunk, not its cut-out leaves (#8963). An ice formation's
+		// cut-out snow edge is no canopy, so it keeps its render-triangle camera body.
+		AcUtil::UseNativeFoliageCameraCore(MeshAsset);
+		if (PresentationModelId == AcSeasonVegetation::WorldFern)
+		{
+			Hism->NumCustomDataFloats = AcSeasonVegetation::SceneryFernStandCustomData + 1;
+		}
 	}
 	Hism->PreAllocateInstancesMemory(PlacementCount);
 	AcInstancedLod::DeferTreeBuild(*Hism);

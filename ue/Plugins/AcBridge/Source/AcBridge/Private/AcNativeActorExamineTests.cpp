@@ -34,7 +34,7 @@ bool FAcNativeActorExamineTest::RunTest(const FString& Parameters)
 	Actor.Profile.BaseArmor = {0, 240, 240, 240, 0, 0, 240, 0, 370};
 
 	FAcUiAppraisalEvent Character;
-	AcProjectNativeActorExamine(Actor, Character);
+	AcProjectNativeActorExamine(Actor, 0, Character);
 	TestTrue(TEXT("The profession ID selects the character page"), Character.bCharacterTitle);
 	TestTrue(TEXT("The native event publishes its examine text"), (Character.Flags & AC_APPRAISAL_HAS_EXAMINE_TEXT) != 0);
 	TestEqual(TEXT("An available rank title prefixes the name"), FindActorExamineValue(Character, AC_UI_EXAMINE_TITLE),
@@ -55,6 +55,37 @@ bool FAcNativeActorExamineTest::RunTest(const FString& Parameters)
 	{
 		return Entry.Kind == AC_UI_EXAMINE_LINE && Entry.Label == TEXT("Dmg/CritDmg") && Entry.Value == TEXT("Resist: 3/11");
 	}));
+	TestTrue(TEXT("No society means no Society row"),
+		FindActorExamineValue(Character, AC_UI_EXAMINE_LINE, TEXT("Society:")).IsEmpty());
+
+	// #8978: retail's Society row, first of the misc rows, toned by the viewer's own membership.
+	Actor.Profile.Integers.Entries[281] = 2;
+	Actor.Profile.Integers.Entries[288] = 150;
+	const auto SocietyRow = [&Actor](int32 Viewer)
+	{
+		FAcUiAppraisalEvent Event;
+		AcProjectNativeActorExamine(Actor, Viewer, Event);
+		const FAcUiExamineTextEntry* Row = Event.Examine.FindByPredicate([](const FAcUiExamineTextEntry& Entry)
+		{
+			return Entry.Kind == AC_UI_EXAMINE_LINE && Entry.Label == TEXT("Society:");
+		});
+		const bool bFirstLine = Row && Row == Event.Examine.FindByPredicate([](const FAcUiExamineTextEntry& Entry)
+		{
+			return Entry.Kind == AC_UI_EXAMINE_LINE;
+		});
+		return TTuple<FString, uint8, bool>(Row ? Row->Value : FString(), Row ? Row->Tone : 0xFF, bFirstLine);
+	};
+	const TTuple<FString, uint8, bool> Unaffiliated = SocietyRow(0);
+	TestEqual(TEXT("The Society row names the society and rank"), Unaffiliated.Get<0>(), FString(TEXT("Eldrytch Web ~ Adept")));
+	TestEqual(TEXT("An unaffiliated viewer sees it plain"), Unaffiliated.Get<1>(), static_cast<uint8>(AC_UI_EXAMINE_TONE_PLAIN));
+	TestTrue(TEXT("It is the first misc row"), Unaffiliated.Get<2>());
+	TestEqual(TEXT("A fellow member sees it as their own"), SocietyRow(2).Get<1>(),
+		static_cast<uint8>(AC_UI_EXAMINE_TONE_OWN_SOCIETY));
+	TestEqual(TEXT("A rival sees it as a rival"), SocietyRow(4).Get<1>(), static_cast<uint8>(AC_UI_EXAMINE_TONE_RIVAL_SOCIETY));
+	Actor.Profile.Integers.Entries[288] = 0;
+	TestEqual(TEXT("Outside retail's bands the society stands alone"), SocietyRow(0).Get<0>(), FString(TEXT("Eldrytch Web")));
+	Actor.Profile.Integers.Entries.erase(281);
+	Actor.Profile.Integers.Entries.erase(288);
 
 	Actor.Profile.Integers.Entries.erase(261);
 	Actor.Profile.Strings.Entries[5].Text = "Herald";
@@ -62,7 +93,7 @@ bool FAcNativeActorExamineTest::RunTest(const FString& Parameters)
 	Actor.Profile.WireMask = 0;
 	Actor.AllegianceRankTitle.Reset();
 	FAcUiAppraisalEvent Npc;
-	AcProjectNativeActorExamine(Actor, Npc);
+	AcProjectNativeActorExamine(Actor, 0, Npc);
 	TestTrue(TEXT("An NPC's profession also selects the character page"), Npc.bCharacterTitle);
 	TestEqual(TEXT("The NPC uses its own profession"), FindActorExamineValue(Npc, AC_UI_EXAMINE_PROFESSION),
 		FString(TEXT("Herald")));
@@ -75,7 +106,7 @@ bool FAcNativeActorExamineTest::RunTest(const FString& Parameters)
 	Actor.Profile.Integers.Entries[2] = 13;
 	Actor.Profile.WireSuccess = 0;
 	FAcUiAppraisalEvent FailedCreature;
-	AcProjectNativeActorExamine(Actor, FailedCreature);
+	AcProjectNativeActorExamine(Actor, 0, FailedCreature);
 	TestFalse(TEXT("A Golem uses the creature page"), FailedCreature.bCharacterTitle);
 	TestEqual(TEXT("Failure still names the observed species"), FindActorExamineValue(FailedCreature, AC_UI_EXAMINE_SPECIES),
 		FString(TEXT("Golem")));

@@ -118,6 +118,23 @@ bool FAcCreatureDroolTest::RunTest(const FString& Parameters)
 			"{\"bone\":\"Bone_004\",\"position\":[5,10,20]}]}"),
 		Bones,Fx,Error) && Fx.DroolStyle == EAcCreatureDroolStyle::Saliva && Fx.Drool.Num() == 2 &&
 		Fx.Drool[0].Style == EAcCreatureDroolStyle::Blood && Fx.Drool[1].Style == EAcCreatureDroolStyle::Saliva);
+	TestTrue(TEXT("fx-7 reads magma_flow and magma bindings style"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-7\",\"magma_flow\":1.45,\"bindings\":{"
+			"\"style\":\"magma\",\"colour\":\"#FF4500\",\"strength\":0.95,\"width_cm\":12.0,\"strands\":4,"
+			"\"dust_colour\":\"#3A3532\",\"dust_rate\":0.0,\"pebble_colour\":\"#0E0A09\",\"pebble_count\":0,"
+			"\"links\":[{\"bone_a\":\"Bone_003\",\"position_a\":[0,0,100],\"bone_b\":\"Bone_004\",\"position_b\":[0,0,130]}],"
+			"\"dust_points\":[]}}"),
+		Bones,Fx,Error) && FMath::IsNearlyEqual(Fx.MagmaFlow,1.45f) && Fx.Bindings.IsSet() &&
+		Fx.Bindings->Style == EAcCreatureBindingStyle::Magma);
+	TestFalse(TEXT("out-of-range magma_flow is refused"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-7\",\"magma_flow\":3.0}"),Bones,Fx,Error));
+	TestFalse(TEXT("unknown bindings style is refused"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-7\",\"bindings\":{"
+			"\"style\":\"plasma\",\"colour\":\"#FF4500\",\"strength\":0.95,\"width_cm\":12.0,\"strands\":3,"
+			"\"dust_colour\":\"#3A3532\",\"dust_rate\":0.0,\"pebble_colour\":\"#0E0A09\",\"pebble_count\":0,"
+			"\"links\":[{\"bone_a\":\"Bone_003\",\"position_a\":[0,0,100],\"bone_b\":\"Bone_004\",\"position_b\":[0,0,130]}],"
+			"\"dust_points\":[]}}"),
+		Bones,Fx,Error));
 	TestFalse(TEXT("fx-5 carries no per-point drool style"),AcReadCreaturePilotFx(
 		TEXT("{\"format\":\"mattekar-authored-creature-fx-5\",\"drool\":[{\"bone\":\"Bone_003\",\"position\":[0,0,0],\"style\":\"blood\"}]}"),
 		Bones,Fx,Error));
@@ -231,6 +248,32 @@ bool FAcCreatureDroolTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("corpse starts with no vortex ribbons"),Ribbons.Num(),0);
 	TestEqual(TEXT("corpse starts with no vortex motes"),Motes.Num(),0);
 	TestEqual(TEXT("corpse starts with no hovering shards"),Chips.Num(),0);
+
+	// Magma-style bindings keep fixed strand count across continuous sagging cycles and shed globs that splatter/cool on the ground.
+	FAcCreatureBindingsSim MagmaBindSim;
+	MagmaBindSim.Reset(Links,DustSrc,0,4,1.0,77,true);
+	TArray<FAcCreatureBindingsSim::FMagmaStrand> MagmaStrands;
+	TArray<FAcCreatureBindingsSim::FMagmaGlobInstance> MagmaGlobs;
+	bool bAlwaysFourStrands = true;
+	bool bSawGroundedSpatter = false;
+	for (int32 Frame = 0; Frame < 300; ++Frame)
+	{
+		DustSrc[0].Position.X = 18.0 * FMath::Sin(Frame * 0.14);
+		Links[0].PointB = FVector(15.0 * FMath::Sin(Frame * 0.12),0.0,125.0 + 10.0 * FMath::Cos(Frame * 0.12));
+		MagmaBindSim.Step(Links,DustSrc,FVector::ZeroVector,0.0f,0,4,1.0,1.0 / 60.0,true,true,0.0);
+		MagmaBindSim.GetMagmaStrands(12.0f,1.0,MagmaStrands);
+		bAlwaysFourStrands &= (MagmaStrands.Num() == 4);
+		MagmaBindSim.GetMagmaGlobs(MagmaGlobs);
+		for (const FAcCreatureBindingsSim::FMagmaGlobInstance& Glob : MagmaGlobs)
+		{
+			if (Glob.Grounded > 0.5f && Glob.ScaleCm.X > Glob.ScaleCm.Z * 2.0)
+			{
+				bSawGroundedSpatter = true;
+			}
+		}
+	}
+	TestTrue(TEXT("magma bindings keep a fixed 4-strand topology across sag/shed cycles"),bAlwaysFourStrands);
+	TestTrue(TEXT("magma bindings shed globs that flatten into cooling ground splatter puddles"),bSawGroundedSpatter);
 
 	// mesh.json: a 21st value per vertex row is the fur sway weight, carried in the vertex colour.
 	auto MeshJson = [](const TCHAR* Extra, const TCHAR* LastExtra)

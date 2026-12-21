@@ -54,4 +54,4 @@ float3 pale=lerp(float3(.72,.69,.305),float3(.99,.97,.55),.25+.46*wide+.29*burl)
 float tone=1.11+.19*(ribbon-.5)+.16*(strip-.5)+.12*(grain-.5)+.095*(pores-.5)-.073*rift-.14*lenticel-.17*scar;
 BarkHeight=.75*wide+.46*ribbon+.12*grain+.056*pores-.12*rift-.12*lenticel-.28*scar;
 return lerp(pale,float3(.29,.37,.09),moss*.41)*tone;
-""")
+""", ambient=.4)

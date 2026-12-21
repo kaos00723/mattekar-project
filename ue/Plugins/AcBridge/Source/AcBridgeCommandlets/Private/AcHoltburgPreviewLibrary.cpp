@@ -375,6 +375,7 @@ static UStaticMesh* CreatePreviewMesh(
 		!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Docks/")) &&
 		!bAuthoredPropAsset &&
 		AssetPath != TEXT("/Game/Mattekar/Rendition/WorldArt/MineralGeysers/SM_AmberGeyser") &&
+		AssetPath != TEXT("/Game/Mattekar/Rendition/WorldArt/MineralGeysers/SM_GreenGeyser") &&
 		!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/TimberBridge/")) &&
 		!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/IronGrating/")) &&
 		!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/Quartz/")) &&

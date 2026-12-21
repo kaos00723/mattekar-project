@@ -193,6 +193,8 @@ private:
 		bool bResolved = false;
 		/** Set only for a room whose ceiling crystals follow its streamed vault. */
 		TOptional<bool> bHadExcavatedVault;
+		/** Only elbows can use a second roof on the west mouth, which streams separately. */
+		TOptional<bool> bHadWestElbow;
 		/** When the copy first resolved with its current cells; a grace later its lit slots stay lit
 		 *  (AcPrefabLightServerLightGraceSeconds). */
 		double LayoutSince = -1.0;
@@ -234,6 +236,7 @@ private:
 	/** Whether Light stands over one of the room's cells: inside its shell's footprint, above its floor and within reach of it. */
 	bool IsUnderLight(const FRoomState& State, const class UPointLightComponent& Light) const;
 	void ScanServerLights(const FAcCoherentPresentationFrameV1& Presentation, double NowSeconds);
+	bool HasWestElbow(const FRoomState& State) const;
 	void Resolve(FRoomState& State, double NowSeconds);
 	/** The room's building copy is gloomy (taken over, abandoned) by the shipped moods. */
 	bool IsGloomy(const FRoomState& State) const;

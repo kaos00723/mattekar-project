@@ -377,25 +377,25 @@ namespace AcSkyCharacter
 			if (In.bStormCapable)
 			{
 				FCloudVisualProfile Storm;
-				Storm.Coverage = 0.60f;
+				Storm.Coverage = 0.55f;
 				Storm.CloudType = 0.26f;
-				Storm.Density = 0.0088f;
+				Storm.Density = 0.0068f;
 				Storm.Erosion = 0.96f;
-				Storm.LowerTopFrac = 0.86f;
-				Storm.AnvilStrength = 0.82f;
+				Storm.LowerTopFrac = 0.80f;
+				Storm.AnvilStrength = 0.62f;
 				Storm.CirrusAmount = 0.0f;
-				Storm.LayerBottomKm = 2.3f;
-				Storm.LayerHeightKm = 7.4f;
-				Storm.BaseAlbedo = { 0.40f, 0.44f, 0.50f };
-				Storm.TopAlbedo = { 0.76f, 0.78f, 0.81f };
-				Storm.UndersideAO = 0.56f;
+				Storm.LayerBottomKm = 2.2f;
+				Storm.LayerHeightKm = 6.6f;
+				Storm.BaseAlbedo = { 0.46f, 0.50f, 0.56f };
+				Storm.TopAlbedo = { 0.80f, 0.82f, 0.85f };
+				Storm.UndersideAO = 0.64f;
 				Storm.PhaseG = 0.66f;
 				Storm.PhaseG2 = -0.24f;
 				Storm.PhaseBlend = 0.54f;
-				Storm.MultiScatterContribution = 0.58f;
-				Storm.MultiScatterOcclusion = 0.38f;
+				Storm.MultiScatterContribution = 0.66f;
+				Storm.MultiScatterOcclusion = 0.31f;
 				Storm.MultiScatterEccentricity = 0.48f;
-				Storm.GroundAlbedo = { 0.16f, 0.18f, 0.21f };
+				Storm.GroundAlbedo = { 0.22f, 0.24f, 0.27f };
 
 				const float StormWeight = Clamp01((In.RainIntensity - 0.40f) / 0.60f);
 				Result = LerpCloudProfile(Result, Storm, StormWeight);

@@ -3,6 +3,7 @@
 import hashlib
 import os
 import re
+import secrets
 import shutil
 import stat
 import tempfile
@@ -17,6 +18,11 @@ from tools.rendition.cookless_export_cache_v1 import (
 SOURCE_CACHE_DIRECTORY = "dat-sources"
 SOURCE_CACHE_KEY_FILE = "slot-key.txt"
 SOURCE_CACHE_NAME_LENGTH = 32
+# A slot that cannot be read and cannot be moved aside (a file still held open) is skipped for the
+# next of these alternates, so Setup rebuilds the cache instead of failing (#8985).
+SOURCE_CACHE_ALTERNATE_SLOTS = 2
+# A set-aside slot keeps a name no longer than a slot's, so InstallPathLimit's bound still holds.
+_SET_ASIDE_PREFIX = "unusable-"
 EXPORT_CACHE_NAME = "export-cache-v1.json"
 LOCAL_SOURCES_NAME = "sources.json"
 # A dev checkout's custom-DAT slots beside its legacy Local (tools/dev_custom_world.py): the editor
@@ -103,14 +109,16 @@ def register_slot(local_root: Path, source: dict, *, make_default: bool,
     strict_json.publish(index, state, label="Local DAT sources")
 
 
-def _reject_redirect(path: Path) -> None:
+def _reject_redirect(path: Path) -> bool:
+    """Whether ``path`` exists; a redirect is a ValueError and an unreadable path an OSError."""
     # lstat, not Path.is_junction (3.12+; #8692): any reparse point is a redirect.
     try:
         status = os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
-        return
+        return False
     if stat.S_ISLNK(status.st_mode) or getattr(status, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise ValueError(f"DAT source cache contains a redirected path: {path}")
+    return True
 
 
 def _copy_regular_children(directory, names):
@@ -150,33 +158,66 @@ def _cache_slot_name(key: str) -> str:
     return hashlib.sha256(key.encode("ascii")).hexdigest()[:SOURCE_CACHE_NAME_LENGTH]
 
 
+def _cache_slot_names(key: str):
+    yield _cache_slot_name(key)
+    for index in range(1, SOURCE_CACHE_ALTERNATE_SLOTS + 1):
+        yield hashlib.sha256(f"{key}\n{index}".encode("ascii")).hexdigest()[:SOURCE_CACHE_NAME_LENGTH]
+
+
 def _check_cache_slot(target: Path, key: str) -> None:
+    """An unreadable slot is an OSError; a redirect or another source's slot a ValueError."""
     marker = target / SOURCE_CACHE_KEY_FILE
     _reject_redirect(target)
     _reject_redirect(marker)
     expected = f"{key}\n".encode("ascii")
-    try:
-        with marker.open("rb") as stream:
-            recorded = stream.read(len(expected) + 1)
-    except OSError as error:
-        raise ValueError(f"cannot read the full DAT source key for cache slot {target}: {error}") from error
+    with marker.open("rb") as stream:
+        recorded = stream.read(len(expected) + 1)
     if recorded != expected:
         raise ValueError(f"DAT source cache slot {target} belongs to a different source")
 
 
+def set_aside(target: Path) -> bool:
+    """Move a cache entry this account cannot use out of the way (#8985) and delete what can be
+    deleted. False when it cannot be moved, such as while another process holds a file in it."""
+    aside = target.parent / f"{_SET_ASIDE_PREFIX}{secrets.token_hex(11)}"
+    try:
+        target.rename(aside)
+    except OSError:
+        return False
+    shutil.rmtree(aside, ignore_errors=True)
+    return True
+
+
 def prepare_cache(cache: Path, key: str, *, adopt_legacy: bool, create: bool = True) -> Path:
-    """Open or create a compact cache slot bound to the full logical source key."""
+    """Open or create a compact cache slot bound to the full logical source key. A slot that
+    cannot be read is a cache miss: it is moved aside and rebuilt, or, when it cannot be moved
+    (a file still held open), the next alternate slot is used (#8985)."""
     key = require_slot_key(key)
     slots = cache / SOURCE_CACHE_DIRECTORY
-    target = slots / _cache_slot_name(key)
     _reject_redirect(slots)
-    _reject_redirect(target)
-    if target.exists():
-        _check_cache_slot(target, key)
-        return target
-    if not create:
-        return target
+    # Retry what an earlier run could not delete; whatever is still held stays for the next run.
+    for leftover in slots.glob(f"{_SET_ASIDE_PREFIX}*"):
+        shutil.rmtree(leftover, ignore_errors=True)
+    for name in _cache_slot_names(key):
+        target = slots / name
+        try:
+            if _reject_redirect(target):
+                _check_cache_slot(target, key)
+                return target
+        except OSError as error:
+            print(f"[cookless] DAT source cache slot {target} cannot be read ({error}); rebuilding it",
+                  flush=True)
+            if not set_aside(target):
+                continue
+        if not create:
+            return target
+        if (created := _create_slot(cache, slots, target, key, adopt_legacy=adopt_legacy)) is not None:
+            return created
+    raise OSError(f"no DAT source cache slot under {slots} can be read or replaced")
 
+
+def _create_slot(cache: Path, slots: Path, target: Path, key: str, *, adopt_legacy: bool) -> Path | None:
+    """The new slot, or None when another run created it first and it cannot be read."""
     slots.mkdir(parents=True, exist_ok=True)
     entries = _load_export_cache(cache / EXPORT_CACHE_NAME) if adopt_legacy and not any(slots.iterdir()) else {}
     with tempfile.TemporaryDirectory(prefix="slot-", dir=cache) as temporary:
@@ -197,5 +238,10 @@ def prepare_cache(cache: Path, key: str, *, adopt_legacy: bool, create: bool = T
         except OSError:
             if not target.is_dir():
                 raise
-            _check_cache_slot(target, key)
+            try:
+                _check_cache_slot(target, key)
+            except OSError as error:
+                print(f"[cookless] DAT source cache slot {target} cannot be read ({error}); "
+                      "trying the next slot", flush=True)
+                return None
     return target

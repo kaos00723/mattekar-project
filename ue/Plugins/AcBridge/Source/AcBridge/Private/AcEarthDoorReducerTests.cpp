@@ -339,9 +339,17 @@ bool FAcEarthTaperTest::RunTest(const FString& Parameters)
 	LightTaper();
 	TestTrue(TEXT("A foreign throat leaves one pocket on the taper, respecting lamps in all its returns"),
 		Rooms.Num() == 1 && Rooms[0].Room.bRetailLightsFirst && Rooms[0].LightReach.Num() == 4 &&
-		Rooms[0].LightReach.Contains(0x103) && Rooms[0].Room.Slots.Num() == 2 &&
+		Rooms[0].LightReach.Contains(0x103) && Rooms[0].Room.Slots.Num() == 4 &&
 		Rooms[0].Room.Slots[0].Mount.GetUnitAxis(EAxis::Y).X < -.97 &&
 		Rooms[0].Room.Slots[1].Mount.GetUnitAxis(EAxis::Y).X > .97);
+	// A double gate can block both taper seats; the broad mouth's banks are
+	// tried only after them.
+	TestTrue(TEXT("The broad mouth's banks follow both taper seats"),
+		Rooms.Num() == 1 && Rooms[0].Room.Slots.Num() == 4 &&
+		Rooms[0].Room.Slots[1].Priority < Rooms[0].Room.Slots[2].Priority &&
+		Rooms[0].Room.Slots[2].Priority < Rooms[0].Room.Slots[3].Priority &&
+		Rooms[0].Room.Slots[2].Mount.GetLocation().X > 0. && Rooms[0].Room.Slots[2].Mount.GetUnitAxis(EAxis::Y).X < -.97 &&
+		Rooms[0].Room.Slots[3].Mount.GetLocation().X < 0. && Rooms[0].Room.Slots[3].Mount.GetUnitAxis(EAxis::Y).X > .97);
 	Parts[1].Patches[0].Slot = 4;
 	TestFalse(TEXT("a foreign finish on a bank leaves the group alone"), Measure());
 	LightTaper();

@@ -201,10 +201,35 @@ static bool ReadDustPoint(const TSharedPtr<FJsonValue>& Value, TConstArrayView<F
 static bool ReadBindings(const FJsonObject& Object, TConstArrayView<FName> BoneNames,
 	FAcCreaturePilotBindings& OutBindings, FString& OutError)
 {
-	if (Object.Values.Num() != 10)
+	int32 ExpectedFields = 10;
+	OutBindings.Style = EAcCreatureBindingStyle::Stone;
+	if (Object.HasField(TEXT("style")))
+	{
+		FString StyleName;
+		if (!Object.TryGetStringField(TEXT("style"),StyleName))
+		{
+			OutError = TEXT("fx.json bindings style must be stone or magma");
+			return false;
+		}
+		if (StyleName == TEXT("stone"))
+		{
+			OutBindings.Style = EAcCreatureBindingStyle::Stone;
+		}
+		else if (StyleName == TEXT("magma"))
+		{
+			OutBindings.Style = EAcCreatureBindingStyle::Magma;
+		}
+		else
+		{
+			OutError = TEXT("fx.json bindings style must be stone or magma");
+			return false;
+		}
+		ExpectedFields += 1;
+	}
+	if (Object.Values.Num() != ExpectedFields)
 	{
 		OutError = TEXT("fx.json bindings needs colour, strength, width_cm, strands, dust_colour, dust_rate, "
-			"pebble_colour, pebble_count, links and dust_points");
+			"pebble_colour, pebble_count, links and dust_points (plus optional style)");
 		return false;
 	}
 	double Strength = 0.0;
@@ -336,7 +361,7 @@ bool AcReadCreaturePilotFx(const FString& Json, TConstArrayView<FName> BoneNames
 			!(bFx6 && (Field.Key == TEXT("surface_specular") || Field.Key == TEXT("emissive_tint_cloth") ||
 				Field.Key == TEXT("glow_wave_speed") || Field.Key == TEXT("wet_coat") ||
 				Field.Key == TEXT("drool_style"))) &&
-			!(bFx7 && Field.Key == TEXT("bindings")))
+			!(bFx7 && (Field.Key == TEXT("bindings") || Field.Key == TEXT("magma_flow"))))
 		{ OutError = FString::Printf(TEXT("fx.json has an unknown field %s"),*Field.Key); return false; }
 	}
 	FAcCreaturePilotFx Parsed;
@@ -361,6 +386,13 @@ bool AcReadCreaturePilotFx(const FString& Json, TConstArrayView<FName> BoneNames
 		if (!ReadBoundedNumber(*Root,TEXT("glow_wave_speed"),0.0,FAcCreaturePilotFx::MaxGlowWaveSpeed,WaveSpeed))
 		{ OutError = TEXT("fx.json glow_wave_speed is 0 to 2"); return false; }
 		Parsed.GlowWaveSpeed = static_cast<float>(WaveSpeed);
+	}
+	if (Root->HasField(TEXT("magma_flow")))
+	{
+		double MagmaFlow = 0.0;
+		if (!ReadBoundedNumber(*Root,TEXT("magma_flow"),0.0,FAcCreaturePilotFx::MaxMagmaFlow,MagmaFlow))
+		{ OutError = TEXT("fx.json magma_flow is 0 to 2"); return false; }
+		Parsed.MagmaFlow = static_cast<float>(MagmaFlow);
 	}
 	if (Root->HasField(TEXT("drool_style")))
 	{

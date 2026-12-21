@@ -305,12 +305,15 @@ static float AcLocalLightRangeM(float FalloffM)
 }
 // The one retail FLT_MAX sentinel must illuminate the realized world, but a 4096 m movable
 // point-light shadow cube is pathological and has no meaningful fixed-function analogue, so it
-// never shadows. A light marker lights and shadows as ac.LightMarkers says. An exterior lamp dark
-// by day (#3010) leaves the scene entirely, so a street of unlit lamps costs no shadow maps.
-static void AcApplyLightShadowing(ULightComponent* Light, bool bUnboundedLocal, bool bMarker, bool bScheduleLit)
+// never shadows. A light marker lights and shadows as ac.LightMarkers says. A creature's retail
+// setup light sits inside its own opaque skeletal mesh (e.g. a Magma Golem's core), so casting
+// shadows makes its own torso/pelvis block half its light into a one-sided wedge. An exterior
+// lamp dark by day (#3010) leaves the scene entirely, so a street of unlit lamps costs no shadow maps.
+static void AcApplyLightShadowing(ULightComponent* Light, bool bUnboundedLocal, bool bMarker,
+	bool bScheduleLit, bool bCreatureLight = false)
 {
 	const int32 Markers = CVarLightMarkers.GetValueOnGameThread();
-	const bool bShadow = !bUnboundedLocal && (!bMarker || Markers >= 2);
+	const bool bShadow = !bUnboundedLocal && !bCreatureLight && (!bMarker || Markers >= 2);
 	Light->SetCastShadows(bShadow);
 	Light->SetCastVolumetricShadow(bShadow);
 	// No engine setter: the render state reads bAffectsWorld when it is (re)created.
@@ -614,8 +617,9 @@ void UAcSetupLightService::AttachSetupLights(AActor* Actor, uint32 SetupId, bool
 		}
 		Light->SetLightColor(L.Color);
 		Light->SetIntensity(L.Intensity * IntensityScale * LightLit);
-		// Ordinary authored point/spot/directional lights stay fully shadowed.
-		AcApplyLightShadowing(Light, bUnboundedLocal, bMarker, LightLit > 0.0f);
+		// Ordinary authored point/spot/directional lights stay fully shadowed; creature-carried
+		// lights sit inside the creature's own opaque body so they radiate 360 deg without self-shadowing.
+		AcApplyLightShadowing(Light, bUnboundedLocal, bMarker, LightLit > 0.0f, bCreatureLight);
 		AcApplyRoomShadowResolutionScale(*Light, AcRoomShadowResolutionScale(bLocal, bOutdoor));
 		Light->SetVisibility(bActive);
 		if (bActive) { Light->ComponentTags.AddUnique(AcFixtureLight::ServerLitTag); }

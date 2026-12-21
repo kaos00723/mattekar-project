@@ -1107,6 +1107,26 @@ def _editor_reconcile(dat, *, use_cache=True, max_workers=DEFAULT_EXPORT_WORKERS
     return 0
 
 
+def _scope_runtime_base(stage: Path, shared_cache: Path | None) -> Path:
+    """Write the scoped runtime Base metadata; it is rebuilt every run. A cached copy this account
+    may not write (left by an elevated or other-account run, #8985) is moved aside, or else the
+    version's own Saved folder is used."""
+    authored = authored_base_root(stage)
+    fallback = stage / "Mattekar" / "Saved" / "CooklessScopedBase"
+    scoped_base = shared_cache / "scoped-base" if shared_cache is not None else fallback
+    try:
+        classic_runtime_policy.scope_runtime_base(authored, scoped_base)
+        return scoped_base
+    except PermissionError as exc:
+        if scoped_base == fallback:
+            raise
+        print(f"[cookless] {scoped_base} cannot be written ({exc}); writing a fresh copy", flush=True)
+    if not dat_source.set_aside(scoped_base):
+        scoped_base = fallback
+    classic_runtime_policy.scope_runtime_base(authored, scoped_base)
+    return scoped_base
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dat", required=True, help="folder holding the client DAT files")
@@ -1321,11 +1341,9 @@ def main(argv=None):
 
         # Publish the permanent Classic runtime policy beside the shipped Base identity. Preserve
         # the shipped catalog and authority policy so authored Restored/Remastered providers remain.
-        scoped_base = (shared_cache / "scoped-base" if shared_cache is not None
-                       else stage / "Mattekar" / "Saved" / "CooklessScopedBase")
         print("[cookless] === publish permanent Classic runtime policy ===", flush=True)
         try:
-            classic_runtime_policy.scope_runtime_base(authored_base_root(stage), scoped_base)
+            scoped_base = _scope_runtime_base(stage, shared_cache)
         except FileNotFoundError as exc:
             raise production.ProductionPackError(str(exc)) from exc
 

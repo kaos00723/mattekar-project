@@ -22,7 +22,7 @@ def bind(material, node, label, source, output=''):
         raise RuntimeError('Cannot connect ' + label)
 
 
-def finish(material, texture, relief_map, asset, description, shader, bark):
+def finish(material, texture, relief_map, asset, description, shader, bark, ambient=None):
     editing = unreal.MaterialEditingLibrary
     prop = unreal.MaterialProperty
     with batch(material) as graph:
@@ -112,6 +112,12 @@ float inv=rsqrt(max(max(dot(A,A),dot(B,B)),1e-16));
 float3 Fold=(A*(Blade.r-.5)+B*(Blade.g-.5))*sign(D)*inv*2.05;
 return normalize(N+(UV.x<1.5 ? Fold : GRAIN));
 """.replace("GRAIN", grain))
+        if ambient is not None:
+            # A dense crown shades its own leaves and limbs. Scale the sky and
+            # indirect fill so the canopy does not glow against the dusk.
+            occlusion = editing.create_material_expression(material, unreal.MaterialExpressionConstant)
+            quiet(occlusion, 'r', ambient)
+            assert editing.connect_material_property(occlusion, '', prop.MP_AMBIENT_OCCLUSION)
         # Recompose after replacing dry inputs, so SurfaceTierEnabled's
         # Off branch reads the same values as the High tier on a dry day.
         if bark is not None and not unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(material, True):
@@ -131,8 +137,12 @@ def import_masks(tools, root, path):
     return texture
 
 
-def build(root, assets, name, slot, description, shader):
-    """Build one master for trees sharing a pair of needle and relief atlases."""
+def build(root, assets, name, slot, description, shader, ambient=None):
+    """Build one master for trees sharing a pair of needle and relief atlases.
+
+    ambient, when set, is the material ambient occlusion: the share of sky and
+    indirect fill the whole tree keeps.
+    """
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world():
         raise RuntimeError('Stop PIE before importing')
     source = Path(unreal.Paths.project_dir())/'SourceArt'/root.removeprefix('/Game/')
@@ -154,7 +164,7 @@ def build(root, assets, name, slot, description, shader):
         bark = import_masks(tools, root, path)
     material = unreal.load_asset(root+'/'+name) if unreal.EditorAssetLibrary.does_asset_exist(root+'/'+name) else (
         tools.create_asset(name, root, unreal.Material, unreal.MaterialFactoryNew()))
-    finish(material, texture, detail, assets[0], description, shader, bark)
+    finish(material, texture, detail, assets[0], description, shader, bark, ambient)
     assert unreal.EditorAssetLibrary.save_loaded_asset(material, only_if_is_dirty=False)
     for asset, record in records.items():
         if record['surface'] != surface:

@@ -789,6 +789,23 @@ bool FAcGradeFlightTest::RunTest(const FString&)
 	TestTrue(TEXT("Foot of the slope meets the rotated west arm"),
 		Fit[0x102].Ends[0].bLower && Fit[0x102].Ends[0].Rim.Equals(FVector(-500., 0., 0.)));
 
+	// On a diagonal turn the bend mask controls both the wall finish and the floor track.
+	FProcMeshSection Bend;
+	for (const double X : {-500., -450., -300.})
+	{
+		FProcMeshVertex& Bank = Bend.ProcVertexBuffer.AddDefaulted_GetRef();
+		Bank.Position = FVector(X, 230., 310.);
+		Bank.Color = FColor(255, 0, 0, 255);
+	}
+	FProcMeshVertex& Floor = Bend.ProcVertexBuffer.AddDefaulted_GetRef();
+	Floor.Position = FVector(-500., 0., 0.);
+	Floor.Color = FColor(255, 255, 0, 0);
+	AcExcavatedPassageMesh::BlendGradeEnds(Bend, Fit[0x102].Ends, false, 0);
+	const TArray<FProcMeshVertex>& Vertices = Bend.ProcVertexBuffer;
+	TestTrue(TEXT("The bank matches the grade and fades back into the turn"),
+		Vertices[0].Color.R == 0 && Vertices[1].Color.R > 0 && Vertices[1].Color.R < 255 && Vertices[2].Color.R == 255);
+	TestTrue(TEXT("The curved wear track continues to the rim"), Floor.Color.R == 255);
+
 	// A four-way landing presents its +X mouth to the same descent.
 	Parts[0x102] = EPart::LandingEntry;
 	FAcEnvCell& Entry = Block.Cells[2].Value;

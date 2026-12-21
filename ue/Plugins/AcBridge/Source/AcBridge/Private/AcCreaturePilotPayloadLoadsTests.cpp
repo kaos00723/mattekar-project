@@ -723,4 +723,33 @@ bool FAcCreaturePilotFxSurfaceSpecularPbrTest::RunTest(const FString& Parameters
 		bReadWithPbr && Read.Maps.bPbr && FMath::IsNearlyEqual(Read.SurfaceSpecular,0.5f));
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCreaturePilotAoMapTest,
+	"AcBridge.CreaturePilot.AoMap", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #8962: ao.png, the baked occlusion, reads as the PBR master's AoMap; a base-colour-only payload ignores it.
+bool FAcCreaturePilotAoMapTest::RunTest(const FString& Parameters)
+{
+	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(),TEXT("CreatureAoMap"),FGuid::NewGuid().ToString());
+	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root,false,true); };
+	if (!TestTrue(TEXT("fixture written"),WriteTinyCreaturePayload(Root))) { return false; }
+	FImage LinearMap(4,4,ERawImageFormat::BGRA8,EGammaSpace::Linear);
+	if (!TestTrue(TEXT("ao.png written"),FImageUtils::SaveImageByExtension(*FPaths::Combine(Root,TEXT("ao.png")),LinearMap))) { return false; }
+	const auto HasAoMap = [](const FAcCreaturePilotMaterialMaps& Maps)
+	{
+		return Maps.Maps.ContainsByPredicate([](const FAcCreaturePilotMaterialMaps::FMap& Map) { return Map.Parameter == TEXT("AoMap"); });
+	};
+	FAcCreaturePilotMaterialMaps Maps;
+	FString Error;
+	TestTrue(FString::Printf(TEXT("base colour with ao.png reads: %s"),*Error),AcReadCreaturePilotMaterialMaps(Root,Maps,Error));
+	TestFalse(TEXT("without the PBR maps ao.png is not read"),Maps.bPbr || HasAoMap(Maps));
+	for (const TCHAR* Name : {TEXT("normal.png"),TEXT("roughness.png"),TEXT("metallic.png")})
+	{
+		if (!TestTrue(FString::Printf(TEXT("%s written"),Name),
+			FImageUtils::SaveImageByExtension(*FPaths::Combine(Root,Name),LinearMap))) { return false; }
+	}
+	TestTrue(FString::Printf(TEXT("PBR maps with ao.png read: %s"),*Error),AcReadCreaturePilotMaterialMaps(Root,Maps,Error));
+	TestTrue(TEXT("ao.png reads as AoMap"),Maps.bPbr && HasAoMap(Maps));
+	return true;
+}
 #endif

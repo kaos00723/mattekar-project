@@ -17,7 +17,7 @@ MANIFEST = 'textures.json'
 FORMAT = 'mattekar-payload-textures-2'
 # Every map the material reads, in the order the commandlet bakes them.
 MAPS = ('base-color.png', 'emissive.png', 'normal.png', 'regions-skin-cloth-metal.png', 'roughness.png', 'metallic.png',
-        'mail.png', 'wet.png', 'faces.png', 'faces-glow.png')
+        'mail.png', 'wet.png', 'faces.png', 'faces-glow.png', 'ao.png')
 DDS_MAGIC = b'DDS '
 
 

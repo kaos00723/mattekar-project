@@ -26,6 +26,8 @@ def world_art_pins(material_name):
     push, so none bends about the root (RawPush 1).
     """
     name = material_name.lower()
+    if name == "m_silkweb":
+        return {"SpringHz": 1.85, "MotionStrength": .8, "RawPush": 1.0}
     tree = any(part in name for part in ("fir", "sapling", "broadleaf", "windtree"))
     return {"SpringHz": 0.45 if tree else 1.0, "MotionStrength": 0.7 if tree else 1.0, "RawPush": 1.0}
 

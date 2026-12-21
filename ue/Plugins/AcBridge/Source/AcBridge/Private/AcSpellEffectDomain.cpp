@@ -113,6 +113,8 @@ static constexpr uint32 AcSpellLaunchScriptType = 4;
 static constexpr uint32 AcSpellExplodeScriptType = 5;
 // How long a script's speed is kept for an object the census has not shown as a projectile (seconds).
 static constexpr double AcSpellScriptSpeedSeconds = 10.0;
+// ACE corpse weenie class id: corpses inherit their creature's defaultScript, so idle auras retire on death.
+static constexpr uint32 AcCorpseWeenieClassId = 21;
 
 void UAcSpellEffectDomain::Initialize(UAcBridgeSubsystem& Owner)
 {
@@ -1092,8 +1094,24 @@ void UAcSpellEffectDomain::RetireCreatureEffect(FCreatureEffect& Effect)
 }
 
 void UAcSpellEffectDomain::PresentCreatureEffects(uint32 ObjectId, const FAcNativeParticleOwner& Owner,
-	TSet<uint64>& OutSeen)
+	const FAcFrameContextV2& Ctx, TSet<uint64>& OutSeen)
 {
+	// A dead or dying creature's corpse still carries its setup's defaultScript emitters on ACE (class_id 21),
+	// so its claimed retail emitters stay hidden while the standing Niagara creature aura retires on death.
+	const TSharedPtr<const FAcCoherentPresentationFrameV1, ESPMode::ThreadSafe> Frame =
+		Ctx.PresentationProvider.GetPresentationFrame();
+	if (Frame)
+	{
+		if (Frame->DyingCreatures.Contains(ObjectId))
+		{
+			return;
+		}
+		if (const FAcAnimatedObjectPresentationFrameV1* Animated = Frame->FindObject(ObjectId);
+			Animated && Animated->Object.weenie_class_id == AcCorpseWeenieClassId)
+		{
+			return;
+		}
+	}
 	const FAcCreatureEffectTable& Table = FAcCreatureEffectTable::Shipped();
 	TSet<int32, DefaultKeyFuncs<int32>, TInlineSetAllocator<4>> Looks;
 	for (const TPair<uint32, FAcNativeParticleEmitter>& EmitterPair : Owner.Emitters)
@@ -1252,7 +1270,7 @@ void UAcSpellEffectDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		}
 		if (bCreatures)
 		{
-			PresentCreatureEffects(OwnerPair.Key, OwnerPair.Value, SeenCreatureEffects);
+			PresentCreatureEffects(OwnerPair.Key, OwnerPair.Value, Ctx, SeenCreatureEffects);
 			PresentCreatureBreaths(OwnerPair.Key, OwnerPair.Value, Ctx, SeenCreatureBreaths);
 		}
 		if (!bSpells)

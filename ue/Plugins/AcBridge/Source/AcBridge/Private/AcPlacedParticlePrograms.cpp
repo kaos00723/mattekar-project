@@ -2,9 +2,11 @@
 
 #include "AcAssetLibrary.h"
 #include "AcBridgeReader.h"
+#include "AcCreatureEffectTable.h"
 #include "AcFrameContext.h"
 #include "AcGlowCardLightComponent.h"
 #include "AcObjectMirror.h"
+#include "AcSpellEffectDomain.h"
 #include "AcStaticParticles.h"
 #include "AcWorldPortalComponent.h"
 #include "AcWorldTeardownHelpers.h"
@@ -15,6 +17,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #endif
+
+static constexpr uint32 AcPlacedCorpseWeenieClassId = 21;
 
 static bool IsPlacedParticleProgramOwner(const AcObject& Object)
 {
@@ -191,8 +195,12 @@ void UAcEffectsDomain::UpdatePlacedParticlePrograms(const FAcFrameContextV2& Con
 		{
 			continue;
 		}
+		const bool bDeadOrDyingReplaced = (Object.weenie_class_id == AcPlacedCorpseWeenieClassId ||
+			Presentation.DyingCreatures.Contains(Object.object_id)) &&
+			SpellEffects && SpellEffects->AreCreatureEffectsOn() &&
+			FAcCreatureEffectTable::Shipped().ClaimsSetup(Object.setup_id);
 		Program->SetPlacedState(Object.cell_id, bVisible, bDrawPrimitives,
-			bDrawPrimitives && HasActorParticleReplacement(*Actor));
+			bDrawPrimitives && (HasActorParticleReplacement(*Actor) || bDeadOrDyingReplaced));
 		if (UAcWorldPortalComponent* Portal = Actor->FindComponentByClass<UAcWorldPortalComponent>())
 		{
 			UMaterialInterface* Material = nullptr;

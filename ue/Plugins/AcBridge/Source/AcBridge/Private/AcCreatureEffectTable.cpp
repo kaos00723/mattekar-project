@@ -16,6 +16,7 @@ bool FAcCreatureEffectTable::LoadFromString(const FString& Json, FString& OutErr
 {
 	Looks.Reset();
 	Claims.Reset();
+	ClaimedSetups.Reset();
 	TSharedPtr<FJsonObject> Root;
 	FString Schema;
 	const TArray<TSharedPtr<FJsonValue>>* LookValues = nullptr;
@@ -30,6 +31,7 @@ bool FAcCreatureEffectTable::LoadFromString(const FString& Json, FString& OutErr
 	{
 		Looks.Reset();
 		Claims.Reset();
+		ClaimedSetups.Reset();
 		OutError = Error;
 		return false;
 	};
@@ -86,6 +88,7 @@ bool FAcCreatureEffectTable::LoadFromString(const FString& Json, FString& OutErr
 						*Setup.Key, *Text));
 				}
 				Claims.Add(Key, Looks.Num());
+				ClaimedSetups.Add(SetupId);
 			}
 		}
 		Looks.Add(MoveTemp(Look));

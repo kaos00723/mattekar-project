@@ -275,5 +275,9 @@ TArray<FProcMeshSection> AcExcavatedPassageMesh::BuildChamberRoots(TConstArrayVi
 			AddRootStrand(Levels[Level], Strand, Roof, Frame, bCrossesCap ? 0 : Level);
 		}
 	}
+	for (int32 Level = 1; Level < Levels.Num(); ++Level)
+	{
+		if (Levels[Level].ProcIndexBuffer.IsEmpty()) { Levels[Level] = Levels[Level - 1]; }
+	}
 	return Levels;
 }

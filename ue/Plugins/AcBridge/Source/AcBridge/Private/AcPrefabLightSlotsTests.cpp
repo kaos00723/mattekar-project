@@ -462,6 +462,101 @@ bool FAcPrefabLightSlotCoversChandelierTest::RunTest(const FString&)
 		TEXT(" \"setup\": \"0x02000081\", \"location\": [0, 0, 0], \"covers_chandelier_cm\": -1}]}]}]}"), Error));
 	return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPassageClearanceTest, "Mattekar.Lighting.PrefabLightSlots.PassageClearance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcPassageClearanceTest::RunTest(const FString&)
+{
+	FAcLightRoom Room;
+	Room.Name = TEXT("gray-straight");
+	Room.Minimum = 1;
+	Room.bRetailLightsFirst = true;
+	FAcLightSlot& Slot = Room.Slots.AddDefaulted_GetRef();
+	Slot.Kind = EAcLightSlotKind::QuartzPocket;
+	Slot.Clearance = FBox(FVector(-40., 0., -30.), FVector(40., 50., 24.));
+	const TArray<FBox> Roots{
+		FBox(FVector(-340., -160., 100.), FVector(-180., 160., 340.)),
+		FBox(FVector(180., -160., 100.), FVector(340., 160., 340.))};
+	Room.FitPassageQuartz(8);
+	const FVector Preferred = Slot.Mount.GetLocation();
+	TestTrue(TEXT("Roots obstruct the middle of the hall"),
+		AcPrefabLightSlots::Resolve(Room, {}, Roots).States[0] == EAcLightSlotState::Blocked);
+	Room.FitPassageQuartz(8, Roots);
+	const FVector Shifted = Slot.Mount.GetLocation();
+	TestTrue(TEXT("The same bank has a free seat away from both thresholds"),
+		Shifted.X == Preferred.X && Shifted.Z == Preferred.Z && FMath::Abs(Shifted.Y) < 350. &&
+		AcPrefabLightSlots::Resolve(Room, {}, Roots).States[0] == EAcLightSlotState::Lit);
+	const TArray<FVector> Lamp{Slot.LightLocation()};
+	TestTrue(TEXT("A late lamp still wins the shifted seat"),
+		AcPrefabLightSlots::Resolve(Room, Lamp, Roots).States[0] == EAcLightSlotState::Suppressed);
+	Room.Name = TEXT("warm-elbow");
+	Slot.bCeilingQuartz = true;
+	const FTransform Original(FRotator(0., -34., 90.), FVector(-95., 95., 416.));
+	Slot.Mount = Original;
+	Room.FitPassageQuartz(1);
+	const FTransform Crown = Slot.Mount;
+	const FVector Point = Crown.GetLocation();
+	const TArray<FBox> Pendant{FBox::BuildAABB(Point, FVector(8., 8., 36.))};
+	Slot.Mount = Original;
+	Room.FitPassageQuartz(1, Pendant);
+	TestTrue(TEXT("The seam moves along the turn and shines down from the high roof"),
+		Slot.Mount.GetLocation().Z > 390. && Slot.LightLocation().Z < Slot.Mount.GetLocation().Z &&
+		!Slot.PrefabClearance().Intersect(Pendant[0]) && AcPrefabLightSlots::Resolve(Room, {}, Pendant).LightCount == 1);
+	Room.FitPassageQuartz(1);
+	TestTrue(TEXT("Removing the obstruction restores the same crown"), Slot.Mount.Equals(Crown));
+	const TArray<FBox> Column{FBox(FVector(-240., -70., 300.), FVector(70., 178., 480.))};
+	Room.FitPassageQuartz(1, Column);
+	TestTrue(TEXT("A central column leaves a short seam before the far lintel"),
+		Slot.PrefabClearance().Min.Y > 178. && Slot.PrefabClearance().Max.Y < 302. &&
+		AcPrefabLightSlots::Resolve(Room, {}, Column).States[0] == EAcLightSlotState::Lit);
+	TestTrue(TEXT("The approach still yields to a torch"),
+		AcPrefabLightSlots::Resolve(Room, Lamp, Column).States[0] == EAcLightSlotState::Suppressed);
+	TArray<FBox> Cover{FBox(FVector(-371., -70., 300.), FVector(70., 300., 480.))};
+	Room.FitPassageQuartz(1, Cover);
+	TestTrue(TEXT("A web over the bend leaves a downward pocket on the outgoing panel"),
+		Slot.PrefabClearance().Min.Y > 302. && Slot.PrefabClearance().Max.Y < 450. &&
+		Slot.LightLocation().Z < Slot.Mount.GetLocation().Z && AcPrefabLightSlots::Resolve(Room, {}, Cover).LightCount == 1);
+	Cover.Add(Slot.PrefabClearance());
+	Room.FitPassageQuartz(1, Cover);
+	TestTrue(TEXT("A bend cannot borrow the connecting junction's ceiling"),
+		AcPrefabLightSlots::Resolve(Room, {}, Cover).States[0] == EAcLightSlotState::Blocked);
+	Room.FitPassageQuartz(1, Cover, true);
+	TestTrue(TEXT("An elbow with its own clear west arm moves the pocket onto that roof"),
+		Slot.PrefabClearance().Max.X < -371. && Slot.PrefabClearance().Min.X > -500. &&
+		AcPrefabLightSlots::Resolve(Room, {}, Cover).LightCount == 1);
+	Cover.Add(Slot.PrefabClearance());
+	Room.FitPassageQuartz(1, Cover, true);
+	TestTrue(TEXT("A fully obstructed vault stays dark"),
+		AcPrefabLightSlots::Resolve(Room, {}, Cover).States[0] == EAcLightSlotState::Blocked);
+	for (const TCHAR* Junction : {TEXT("gray-four-way"), TEXT("warm-three-way"), TEXT("gray-compact-three-way")})
+	{
+		Room.Name = Junction;
+		Room.FitPassageQuartz(11);
+		const FTransform First = Slot.Mount;
+		TestTrue(TEXT("The junction pocket emits down from the raised roof"),
+			First.GetLocation().Z > 375. && Slot.LightLocation().Z < First.GetLocation().Z);
+		Room.FitPassageQuartz(16);
+		TestFalse(TEXT("Consecutive junctions vary the roof seam"), Slot.Mount.GetLocation().Equals(First.GetLocation()));
+		const TArray<FBox> Obstruction{FBox::BuildAABB(First.GetLocation(), FVector(12., 12., 30.))};
+		Room.FitPassageQuartz(11, Obstruction);
+		TestTrue(TEXT("A pendant leaves a clear alternative on the other shoulder"),
+			!Slot.PrefabClearance().Intersect(Obstruction[0]) && AcPrefabLightSlots::Resolve(Room, {}, Obstruction).LightCount == 1);
+		Room.FitPassageQuartz(11);
+		TestTrue(TEXT("Revisiting restores the same station and strike"), Slot.Mount.Equals(First));
+	}
+	Room.Name = TEXT("gray-four-way");
+	Slot.Mount = Original;
+	const TArray<FBox> Pillar{FBox(FVector(-155., -155., 0.), FVector(155., 155., 460.))};
+	Room.FitPassageQuartz(11, Pillar);
+	TestTrue(TEXT("A centre pillar leaves a lit approach on the crossing"),
+		Slot.Mount.GetLocation().Z > 375. && Slot.MoodyQuartzSpill > .8f &&
+		AcPrefabLightSlots::Resolve(Room, {}, Pillar).LightCount == 1);
+	const TArray<FBox> Vault{FBox(FVector(-270., -270., 0.), FVector(270., 270., 460.))};
+	Room.FitPassageQuartz(11, Vault);
+	TestTrue(TEXT("No seam through an obstructed arm"), AcPrefabLightSlots::Resolve(Room, {}, Vault).LightCount == 0);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPassageQuartzTest, "Mattekar.Lighting.PrefabLightSlots.PassageQuartz",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

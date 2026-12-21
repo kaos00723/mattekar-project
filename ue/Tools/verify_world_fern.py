@@ -26,7 +26,13 @@ def verify_mesh(asset, sections, source, editor):
     mesh = unreal.load_asset(f'{ROOT}/{asset}/StaticMeshes/{asset}')
     assert mesh.get_num_lods() == 4 and not mesh.get_editor_property('nanite_settings').enabled
     assert mesh.get_editor_property('lod_for_collision') == 3
-    assert editor.get_simple_collision_count(mesh) == editor.get_convex_collision_count(mesh) == 0
+    # The foliage save hook derives a camera core from solid sections. Fronds
+    # have no core, but the boulder must still stop the camera.
+    body = mesh.get_editor_property('body_setup')
+    assert body.get_editor_property('collision_trace_flag') == unreal.CollisionTraceFlag.CTF_USE_SIMPLE_AS_COMPLEX
+    assert editor.get_simple_collision_count(mesh) == 0
+    hulls = editor.get_convex_collision_count(mesh)
+    assert hulls > 0 if asset == 'temperate-fern-stones' else hulls == 0
     for property_name in ('positive_bounds_extension', 'negative_bounds_extension'):
         value = mesh.get_editor_property(property_name)
         assert min(value.x, value.y, value.z) >= 140

@@ -3,6 +3,7 @@
 #include "AcTownDecorationAssets.h"
 #include "AcBridgeLog.h"
 #include "AcDungeonAmbientChannels.h"
+#include "AcFittedSigns.h"
 #include "AcWorldStreamer.h"
 #include "Components/MeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -13,7 +14,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Util/AcMeshCollision.h"
 
-// The rig's default notices and every remastered shop override, in any town, share the oak frame.
+// The oak rig's default notices and shop overrides share one frame.
 // Each face keeps its own painting (docs/remastered-signs.md).
 static constexpr uint32 ShopSignFaces[] = {
 	0x0500136F, // Generic pinned notices (the rig's unmodified face)
@@ -60,7 +61,11 @@ void UAcHoltburgPresentationComponent::AttachShopSign(UMeshComponent& SourceMesh
 {
 	AActor* Actor = SourceMesh.GetOwner();
 	if (!Actor) { return; }
-	const bool bSupported = SetupId == 0x02000290 && SourceMesh.GetNumMaterials() > 0 && IsShopSignFace(FaceTexture);
+	const FSoftObjectPath* Model = AcFittedSigns::ShopModel(FaceTexture);
+	const uint32 DefaultFace = AcFittedSigns::DefaultFace(SetupId);
+	const bool bFitted = Model && Model == AcFittedSigns::ShopModel(DefaultFace);
+	const bool bSupported = SourceMesh.GetNumMaterials() > 0 &&
+		(bFitted || (SetupId == 0x02000290 && IsShopSignFace(FaceTexture)));
 	if (auto* Existing = Actor->FindComponentByClass<UAcHoltburgPresentationComponent>())
 	{
 		if (!Existing->ShopSignTexture) { return; }
@@ -81,9 +86,16 @@ void UAcHoltburgPresentationComponent::AttachShopSign(UMeshComponent& SourceMesh
 	{
 		Paths.Add(AcTownDecorationAssets::ObjectPath(NoticeBoardPaint));
 	}
-	for (const TCHAR* Name : {TEXT("SM_Sign_wood"), TEXT("SM_Sign_paint"), TEXT("SM_Sign_iron")})
+	if (Model)
 	{
-		Paths.Add(AcTownDecorationAssets::ObjectPath(FString(ShopSignMeshRoot) + Name));
+		Paths.Add(*Model);
+	}
+	else
+	{
+		for (const TCHAR* Name : {TEXT("SM_Sign_wood"), TEXT("SM_Sign_paint"), TEXT("SM_Sign_iron")})
+		{
+			Paths.Add(AcTownDecorationAssets::ObjectPath(FString(ShopSignMeshRoot) + Name));
+		}
 	}
 	Component->FixtureLoad.Request(Paths);
 	Actor->AddInstanceComponent(Component);
@@ -95,6 +107,24 @@ void UAcHoltburgPresentationComponent::FinishGrocerSign()
 	if (!bGrocerSignPending || !FixtureLoad.IsComplete()) { return; }
 	bGrocerSignPending = false;
 	if (!IsValid(Source)) { return; }
+	// Sample the local winter cap before the addition copies the primitive data.
+	UAcWorldStreamer* Weather = GetWeatherStreamer();
+	if (UStaticMeshComponent* SourceStatic = Cast<UStaticMeshComponent>(Source);
+		Weather && SourceStatic && !AcDungeonAmbientChannels::IsInDungeonCell(*SourceStatic))
+	{
+		Weather->BindWinterCapAffinity(*SourceStatic);
+	}
+	if (const FSoftObjectPath* Model = AcFittedSigns::ShopModel(ShopSignTexture))
+	{
+		UTexture* Emblem = AcTownDecorationAssets::Resolve<UTexture>(ShopSignPainting(ShopSignTexture));
+		if (Emblem && AcFittedSigns::Mount(*Source, GrocerSignSocket,
+			*Model, *Emblem))
+		{
+			bAdditionsVisible = false;
+			LastPrimitiveData.Reset();
+		}
+		return;
+	}
 	auto* Hidden = AcTownDecorationAssets::Resolve<UMaterialInterface>(ShopSignHidden);
 	TArray<UStaticMesh*> Meshes;
 	for (const TCHAR* Role : {TEXT("wood"), TEXT("paint"), TEXT("iron")})
@@ -129,14 +159,6 @@ void UAcHoltburgPresentationComponent::FinishGrocerSign()
 	// it does not consider component-owned, and the wrapper copies the painting with the parameters.
 	UMaterialInstanceDynamic* Paint = UMaterialInstanceDynamic::Create(PaintMaster, GetOwner());
 	Paint->SetTextureParameterValue(ShopSignPaintingParameter, Painting);
-	// The sign is a mirrored object, not a streamed placement: sample its winter cap affinity here. The
-	// parts below copy the source's primitive data, so a wintry board gets its thin top cap (#7914).
-	UAcWorldStreamer* Weather = GetWeatherStreamer();
-	if (UStaticMeshComponent* SourceStatic = Cast<UStaticMeshComponent>(Source);
-		Weather && SourceStatic && !AcDungeonAmbientChannels::IsInDungeonCell(*SourceStatic))
-	{
-		Weather->BindWinterCapAffinity(*SourceStatic);
-	}
 	// The sign's parts join the mirrored object, whose weather pass wraps them in its coverage (#2770).
 	for (int32 Index = 0; Index < Meshes.Num(); ++Index)
 	{

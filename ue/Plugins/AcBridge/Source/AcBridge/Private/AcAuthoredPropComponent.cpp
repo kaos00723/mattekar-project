@@ -820,6 +820,17 @@ bool UAcAuthoredPropComponent::LoadParts()
 		ChestSlots.Emplace(Slot.Key, Material);
 	}
 	const auto Names = AcAuthoredPropCatalog::PropParts(Role, RoomShell.Get(), *Source);
+	// Keep the entire native loop if even one panel cannot follow its own bone.
+	if (AcAuthoredProp::IsAnimatedSilk(Role))
+	{
+		for (const FString& Name : Names)
+		{
+			if (PartSocket(*Source, Name).IsNone())
+			{
+				return false;
+			}
+		}
+	}
 	// The brazier's fire is part of its bundle: without the fire kit it stays wholly native.
 	if (Role == AcAuthoredProp::ERole::StoneBrazier &&
 		(!AcTownDecorationAssets::Resolve<UMaterialInterface>(TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/StoneBrazier/M_NativeHidden")) ||
