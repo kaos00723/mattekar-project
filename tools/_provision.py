@@ -231,7 +231,7 @@ def copytree_filtered(src, dst, exclude_dir_names=(), exclude_files=(), exclude_
 
     exclude_dir_names: directory BASENAMES pruned at ANY depth (robocopy /XD <name>).
     exclude_files:     fnmatch globs on file basenames (robocopy /XF, e.g. '*.pdb').
-    exclude_paths:     absolute directory paths pruned exactly (robocopy /XD <full path>).
+    exclude_paths:     absolute directory or file paths left out exactly (robocopy /XD, /XF <full path>).
     Follows directory junctions/symlinks like robocopy /E (with a realpath cycle guard),
     handles > MAX_PATH via \\?\, and copies on a small thread pool (robocopy /MT). A genuine
     copy failure raises (parity: robocopy returns >= 8 on a real failure).
@@ -254,6 +254,8 @@ def copytree_filtered(src, dst, exclude_dir_names=(), exclude_files=(), exclude_
         os.makedirs(_long(target), exist_ok=True)
         for f in files:
             if any(fnmatch.fnmatch(f, pat) for pat in exclude_files):
+                continue
+            if paths and os.path.normcase(os.path.abspath(os.path.join(root, f))) in paths:
                 continue
             jobs.append((os.path.join(root, f), os.path.join(target, f)))
 

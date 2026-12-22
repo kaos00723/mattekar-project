@@ -27,6 +27,7 @@
 	{0x01001776, TEXT("FloatingTower/SM_tower_interior_detail")},
 	{0x01001776, TEXT("FloatingTower/SM_floating_foundation")},
 	{0x01001776, TEXT("FloatingTower/SM_interior_core")},
+	{0x01001776, TEXT("FloatingTower/SM_interior_scroll")},
 	{0x01001777, TEXT("LeaningTower/SM_tower_exterior")},
 	{0x01001777, TEXT("LeaningTower/SM_tower_spires")},
 	{0x01001777, TEXT("LeaningTower/SM_tower_terrace")},

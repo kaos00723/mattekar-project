@@ -24,6 +24,7 @@
 #include "AcObjectMirror.h"
 #include "AcVegetationWindDomain.h"
 #include "AcVegetationWind.h"
+#include "AcWallArtAmbient.h"
 #include "AcWinterFestiveDomain.h"
 #include "AcDungeonAmbientChannels.h"
 #include "AcEnvCellEnclosure.h"
@@ -657,7 +658,8 @@ void UAcWorldStreamer::ApplySurfaceWeatherMaterials(
 		if (VegetationWind) { VegetationWind->AddWorldArt(*Static, SnowBindingClass == 2); }
 		// Authored trees and bushes take the prop share of the traced ambient, not the fill sized
 		// for retail's textures: the flat night fill lit every leaf alike and flattened the canopy.
-		if (AcVegetationWind::IsWindFamily(MeshPath) &&
+		// A town banner on its pole moves in the same wind but keeps its own share (AcWallArtAmbient).
+		if (AcVegetationWind::IsWindFamily(MeshPath) && !AcWallArtAmbient::IsOutdoorBanner(*Static) &&
 			GetLightingChannelMaskForStruct(Static->LightingChannels) == AcDungeonAmbientChannels::Native)
 		{
 			AcDungeonAmbientChannels::SelectProp(*Static);

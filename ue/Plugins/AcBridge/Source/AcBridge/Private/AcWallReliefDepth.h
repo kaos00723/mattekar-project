@@ -35,8 +35,9 @@ public:
 	/** List a drawn mesh's opaque surfaces for reading. An instanced component lists each of its instances
 	 *  where it stands. */
 	void Add(const UStaticMeshComponent& Mesh);
-	/** One copy of the mesh, as if it stood at ToWorld. */
-	void Add(const UStaticMeshComponent& Mesh, const FTransform& ToWorld);
+	/** One copy of the mesh, as if it stood at ToWorld. bWithCutouts reads its masked surfaces too, whole: a cloth
+	 *  cut from a painted sheet is still what the wall must not cover. */
+	void Add(const UStaticMeshComponent& Mesh, const FTransform& ToWorld, bool bWithCutouts = false);
 	/** Read what is listed until FPlatformTime::Seconds() passes UntilSeconds; true once all of it is read. A
 	 *  mesh with CPU-readable triangles (every one built at run time) is rasterized; another saved mesh is ray
 	 *  cast, more coarsely, through its cooked triangle geometry. */
@@ -52,7 +53,7 @@ private:
 		TWeakObjectPtr<UStaticMesh> Mesh;
 		FTransform ToWorld;
 		/** Which material slots are solid. */
-		TBitArray<> Opaque;
+		TBitArray<> Solid;
 		/** The section and triangle, or the cooked geometry and row of rays, to go on from. */
 		int32 Part = 0;
 		int32 Next = 0;

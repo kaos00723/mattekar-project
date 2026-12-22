@@ -66,7 +66,7 @@ def import_skin_maps(root, source):
 
 
 def material(root, shader, *, devices=None, master=None, motion=None, finish=None, specular=False, cutout=False,
-             foliage=False, worn=False):
+             metal=False, foliage=False, worn=False):
     master = master or 'M_' + root.rsplit('/', 1)[1]
     if master == 'M_TornHangings':
         devices = import_devices(root, shader.parent)
@@ -109,6 +109,8 @@ def material(root, shader, *, devices=None, master=None, motion=None, finish=Non
             bindings['Devices'] = paint
         if devices or specular:
             outputs.append(('Specular', 1))
+        if metal:
+            outputs.append(('Metallic', 1))
         if devices or skins:
             # Placement heading varies wear without swimming on world-origin shifts.
             across = node(unreal.MaterialExpressionConstant3Vector)
@@ -146,6 +148,9 @@ def material(root, shader, *, devices=None, master=None, motion=None, finish=Non
         if cutout and not editing.connect_material_property(
                 surface['Opacity'], '', unreal.MaterialProperty.MP_OPACITY_MASK):
             raise RuntimeError('Cannot connect rigid cutout')
+        if metal and not editing.connect_material_property(
+                surface['Metallic'], '', unreal.MaterialProperty.MP_METALLIC):
+            raise RuntimeError('Cannot connect rigid metal')
         if foliage and not editing.connect_material_property(
                 surface['Subsurface'], '', unreal.MaterialProperty.MP_SUBSURFACE_COLOR):
             raise RuntimeError('Cannot connect rigid transmission')

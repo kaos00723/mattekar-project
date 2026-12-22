@@ -60,7 +60,7 @@ AcCragstoneStructures::EFamily AcCragstoneStructures::FamilyFor(uint32 Identity)
 	if (AcSanctuarySteppedFortress::IsSupported(Identity)) { return EFamily::SteppedFortress; }
 	if (AcSanctuaryDropWatchtower::IsSupported(Identity)) { return EFamily::DropWatchtower; }
 	if (AcSanctuaryEarthen::IsRoom(Identity)) { return EFamily::Earthen; }
-	if (Identity == 0x01001776) { return EFamily::FloatingTower; }
+	if (Identity == FloatingTowerExterior) { return EFamily::FloatingTower; }
 	if (Identity == 0x01001777 || (Identity >= 0x04240000 && Identity <= 0x04240006)) { return EFamily::LeaningTower; }
 	if (Identity == 0x0100177B || Identity == 0x0100177C || Identity == 0x0100177E ||
 		Identity == 0x0100177F || Identity == 0x01001780 || Identity == 0x01000F67 ||
@@ -193,7 +193,19 @@ static bool ResolveParts(uint32 Identity, uint32 FullCellId, TArray<UStaticMesh*
 	return true;
 }
 
-TArray<UStaticMeshComponent*> AcCragstoneStructures::Attach(UMeshComponent& Source, uint32 Identity, const TArray<uint32>* CellSurfaces, uint32 FullCellId)
+/** Whether a room's furniture stands where a wall ornament would. Everything from the floor to the
+ *  ornament's top and back to the wall counts; a candle stand at either edge leaves it room. */
+static bool IsPlaceTaken(const FBox& Ornament, TConstArrayView<FVector> Furniture)
+{
+	constexpr double EdgeClearance = 20.0;
+	constexpr double WallGap = 15.0; // The chamber's rear wall is toward -Y.
+	const FBox Place(FVector(Ornament.Min.X + EdgeClearance, Ornament.Min.Y - WallGap, -10.0),
+		FVector(Ornament.Max.X - EdgeClearance, Ornament.Max.Y, Ornament.Max.Z));
+	return Furniture.ContainsByPredicate([&Place](const FVector& Origin) { return Place.IsInsideOrOn(Origin); });
+}
+
+TArray<UStaticMeshComponent*> AcCragstoneStructures::Attach(UMeshComponent& Source, uint32 Identity,
+	const TArray<uint32>* CellSurfaces, uint32 FullCellId, TConstArrayView<FVector> Furniture)
 {
 	if (FamilyFor(Identity) == EFamily::CourtyardPaving) { return AcSanctuaryCourtyardPaving::Attach(Source, Identity); }
 	if (FamilyFor(Identity) == EFamily::InlandFortress) { return AcSanctuaryInlandFortress::Attach(Source, Identity, CellSurfaces); }
@@ -254,6 +266,10 @@ TArray<UStaticMeshComponent*> AcCragstoneStructures::Attach(UMeshComponent& Sour
 	}
 	TArray<UStaticMesh*> Meshes;
 	if (!ResolveParts(Identity, FullCellId, Meshes)) { return Result; }
+	if (Identity == FloatingTowerExterior && IsPlaceTaken(Meshes.Last()->GetBoundingBox(), Furniture))
+	{
+		Meshes.Pop(); // The scroll is the tower's last part.
+	}
 	// These shelter cells, the low shrine reveal and stair transition reuse the projected native
 	// stone finish. Other room styles retain their own presentation owners.
 	const bool bNativeStone = ((Family == EFamily::Hilltop || Family == EFamily::Tower || Family == EFamily::LeaningTower) && Meshes.IsEmpty()) ||

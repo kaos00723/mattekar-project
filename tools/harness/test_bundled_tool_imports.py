@@ -232,6 +232,7 @@ class BundledToolImportTests(unittest.TestCase):
             paks.mkdir(parents=True)
             local.mkdir(parents=True)
             (staged / "Mattekar.exe").write_text("base", encoding="ascii")
+            (staged / make_product_bundle.UFS_MANIFEST).write_text("", encoding="ascii")
             (paks / "Mattekar-Windows.ucas").write_text("base", encoding="ascii")
             (paks / "pakchunk1-Windows.ucas").write_text("classic", encoding="ascii")
             (local / "active.json").write_text("{}", encoding="ascii")

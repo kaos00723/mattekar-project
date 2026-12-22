@@ -348,7 +348,7 @@ TSharedRef<FAcWallReliefDepth> UAcWallMountClearanceComponent::FindFace() const
 	FTransform Native = Mesh.GetComponentTransform();
 	Native.SetLocation(NativeLocation);
 	const TSharedRef<FAcWallReliefDepth> New = MakeGrid();
-	New->Add(Mesh, Native);
+	New->Add(Mesh, Native, /*bWithCutouts=*/true);
 	Known = New;
 	return New;
 }

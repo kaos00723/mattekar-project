@@ -36,6 +36,7 @@ class ProductBundleBaseTests(unittest.TestCase):
 
             (staged / "Mattekar.exe").parent.mkdir(parents=True)
             (staged / "Mattekar.exe").write_bytes(b"bootstrap")
+            (staged / make_product_bundle.UFS_MANIFEST).write_text("", encoding="ascii")
             staged_paks = staged / "Mattekar" / "Content" / "Paks"
             staged_paks.mkdir(parents=True)
             for name in make_product_bundle.production.BASE_CONTAINER_FILES:
@@ -75,6 +76,31 @@ class ProductBundleBaseTests(unittest.TestCase):
             self.assertEqual({path.name for path in published.parent.iterdir()}, {"Base"})
             self.assertFalse((content_root / "Paks" / stale_container_restore.name).exists())
             make_product_bundle._bundle_inventory(str(out))
+
+    def test_a_file_in_the_pak_does_not_ship_loose_too(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            staged, out = Path(temporary, "staged"), Path(temporary, "bundle")
+            packed = "Mattekar/Content/Mattekar/ItemPayloads/sword/base-color.dds"
+            loose = "Mattekar/Content/Mattekar/Rendition/BiomeTundra/outcrops.actu"
+            pak = "Mattekar/Content/Paks/Mattekar-Windows.pak"
+            for relative in (packed, loose, pak):
+                (staged / relative).parent.mkdir(parents=True)
+                (staged / relative).write_bytes(b"staged")
+            (staged / make_product_bundle.UFS_MANIFEST).write_text(
+                "".join(f"{name}\t2026-12-22T00:00:00.000Z\n"
+                        for name in (packed, "Mattekar/Content/only-packed.json", pak)), encoding="utf-8")
+
+            make_product_bundle._copy_base_game(str(staged), str(out))
+            game = out / "game"
+            self.assertFalse((game / packed).exists())
+            self.assertTrue((game / loose).is_file())
+            self.assertTrue((game / pak).is_file())
+            make_product_bundle._require_single_copies(str(game))
+
+            (game / packed).parent.mkdir(parents=True, exist_ok=True)
+            (game / packed).write_bytes(b"staged")
+            with self.assertRaises(SystemExit):
+                make_product_bundle._require_single_copies(str(game))
 
 
 if __name__ == "__main__":

@@ -10,16 +10,16 @@ static TAutoConsoleVariable<bool> CVarWallArtAmbient(TEXT("ac.WallArtAmbient"), 
 	TEXT("0 lights it as a loose prop. Read when a model is placed, so leave the area and come back to see a change."));
 
 static TAutoConsoleVariable<float> CVarOutdoorBannerAmbientScale(TEXT("ac.OutdoorBannerAmbientScale"), 0.6f,
-	TEXT("Share of the traced ambient the crest banners (bull, stag, society, Mhoire) take outdoors: the whole\n")
+	TEXT("Share of the traced ambient the crest banners (bull, stag, society, Mhoire, Sanamar) take outdoors: the whole\n")
 	TEXT("model, cloth with its rod, rings and post.\n")
 	TEXT("0.6 default; 1 = as native geometry; -1 lights them as loose props. Indoors they are always lit as props."));
 
-/** The OutdoorSkyShare parameter of M_TornHangings (import_torn_hangings.py). 0 leaves the ambient alone. */
+/** The OutdoorSkyShare parameter of M_TornHangings and M_RailFlags (outdoor_sky_share.py). 0 leaves the ambient alone. */
 static constexpr int32 OutdoorSkyShareData = 14;
 static const FName OutdoorBannerTag(TEXT("MattekarOutdoorBanner"));
 
 /** The banners painted with a crest, on a wall or a post, each one model with its rod, rings and post.
- *  Hides, signs and town flags are not among them. */
+ *  Hides, signs and the other flags are not among them. */
 static bool IsCrestBanner(uint32 ModelId)
 {
 	switch (ModelId)
@@ -29,6 +29,7 @@ static bool IsCrestBanner(uint32 ModelId)
 	case 0x020017B4: case 0x020017B5: case 0x020017B6: // societies, on a wall
 	case 0x020017E9: case 0x020017EA: case 0x020017EB: // societies, on a post
 	case 0x020017F0: // Mhoire
+	case 0x02001298: // the Sanamar town banner on its pole
 		return true;
 	default:
 		return false;

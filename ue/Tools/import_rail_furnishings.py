@@ -10,6 +10,7 @@ import precision_field
 from autumn_birch_material import custom
 from biome_motion_material import world_art_pins
 from material_graph_edit import mesh_position, quiet, require_no_play_session
+from outdoor_sky_share import share_sky
 from terrain_splat_season import WORLD_MPC
 
 
@@ -60,6 +61,11 @@ return Strength*(Fly*23+Drop*12)*float3(Billow,.32*Ripple+.16*Spring);
     wind.set_editor_property('include_file_paths', ['/Plugin/AcBridge/Private/AcWindField.ush'])
     if not editing.connect_material_property(wind, '', unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET):
         raise RuntimeError('Cannot connect the flag wind')
+
+
+def flag_motion_and_sky(material):
+    flag_motion(material)
+    share_sky(material)
 
 
 def finish_mesh(mesh):
@@ -159,11 +165,14 @@ def build():
     atlas.set_editor_property('never_stream', True)
     if not unreal.EditorAssetLibrary.save_loaded_asset(atlas, only_if_is_dirty=False):
         raise RuntimeError('Cannot save the rail device atlas')
-    fixed = art.material(root, shader, devices=atlas, finish=lambda node, bindings:
-                         (source / 'picture.hlsl').read_text(encoding='ascii'))
+    # Field 4 of the sheet is the gold leaf of the tapestries' rods and the Sanamar pole.
+    gilt = '\nconst float GiltField = 4;\n' + (source / 'gilt.hlsl').read_text(encoding='ascii')
+    finish = (source / 'picture.hlsl').read_text(encoding='ascii') + gilt
+    fixed = art.material(root, shader, devices=atlas, metal=True,
+                         finish=lambda node, bindings: finish)
     stitches = import_map(root, source, 'T_SanamarStitch', unreal.TextureCompressionSettings.TC_MASKS)
-    flags = art.material(root, shader, devices=atlas, master='M_RailFlags', motion=flag_motion,
-                         finish=lambda node, bindings: post_finish(node, bindings, stitches))
+    flags = art.material(root, shader, devices=atlas, master='M_RailFlags', motion=flag_motion_and_sky, metal=True,
+                         finish=lambda node, bindings: post_finish(node, bindings, stitches) + gilt)
     solid = art.material(root, source / 'relic.hlsl', master='M_RailRelics')
     for asset in dict.fromkeys(art.trees.RAIL_FURNISHINGS.values()):
         if asset.startswith('wind-'):

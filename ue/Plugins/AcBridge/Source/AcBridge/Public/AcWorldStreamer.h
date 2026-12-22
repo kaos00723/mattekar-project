@@ -556,6 +556,7 @@ private:
 	friend class FAcStaticSnowBindingDeltaTest;
 	friend class FAcStaticSnowRestingFloorDeltaTest;
 	friend class FAcSmithExteriorTest;
+	friend class FAcFloatingTowerRoomRetryTest;
 	friend class FAcAuthoredSurfaceTierTest;
 	friend class FAcAuthoredSurfaceTierAsyncTest;
 	friend class FAcMirroredStaticWeatherTest;
@@ -564,6 +565,7 @@ private:
 	friend class FAcActorSnowShelterTest;
 	friend class FAcTranslucentActorWeatherTest;
 	friend class FAcTerrainTierRefreshTest;
+	friend class FAcSceneryAmbientReceiverTest;
 	bool PublishWaterLifecycle(EAcWaterLandblockLifecycleV1 Kind, uint32 Landblock, uint64 StreamGeneration);
 	static bool BuildWaterOwnershipBinding(const FAcWaterArtifactGroup& Artifacts, uint32 BoundLandblock,
 		uint64 CandidateGeneration, uint64 StreamGeneration, uint64 OwnerEpoch,
@@ -905,7 +907,13 @@ private:
 	/** Resolve a bound slot material past any transient dissolve override, so nothing that caches
 	 *  or wraps what a mesh is wearing bakes a fade material into a lasting binding. */
 	UMaterialInterface* ResolveStableSurfaceSource(UMaterialInterface* Bound) const;
-	void FinishCragstoneStructure(UMeshComponent& Source, uint32 Identity, const TArray<uint32>* CellSurfaces = nullptr, uint32 FullCellId = 0);
+	void FinishCragstoneStructure(UMeshComponent& Source, uint32 Identity, const TArray<uint32>* CellSurfaces = nullptr,
+		uint32 FullCellId = 0, TConstArrayView<FVector> Furniture = {});
+	/** Where the statics of a landblock's rooms of one shape stand, in the source's own frame. False
+	 *  when the landblock's rooms could not be read this tick. */
+	bool FindRoomFurniture(const UMeshComponent& Source, uint32 Landblock, uint32 ShapeKey, TArray<FVector>& OutFurniture);
+	/** Finish the floating towers whose rooms could not be read when they streamed in. */
+	void TickWaitingTowers();
 	void BindSurfaceCoverage(UMaterialInstanceDynamic& MID, uint32 Word);
 	void RefreshSurfaceShaderTier(uint8 Tier, uint64 Generation);
 	void RefreshResidentSurfaceShaderMaterials();

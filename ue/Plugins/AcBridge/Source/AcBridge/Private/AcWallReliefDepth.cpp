@@ -19,10 +19,11 @@ static constexpr int32 WorkPerClockCheck = 1024;
 static TArray<float> GSpareDepths;
 
 /** Solid: not a flame, a leaf card, or a surface a kit hides behind its own stone. */
-static bool IsOpaqueSlot(const UStaticMeshComponent& Mesh, int32 Slot)
+static bool IsSolidSlot(const UStaticMeshComponent& Mesh, int32 Slot, bool bWithCutouts)
 {
 	const UMaterialInterface* Material = Mesh.GetMaterial(Slot);
-	return !Material || Material->GetBlendMode() == BLEND_Opaque;
+	const EBlendMode Blend = Material ? Material->GetBlendMode() : BLEND_Opaque;
+	return Blend == BLEND_Opaque || (bWithCutouts && Blend == BLEND_Masked);
 }
 
 FAcWallReliefDepth::FAcWallReliefDepth(const FTransform& InFrame, const FVector2D& InMin, const FVector2D& InMax,
@@ -83,7 +84,7 @@ void FAcWallReliefDepth::Add(const UStaticMeshComponent& Mesh)
 	}
 }
 
-void FAcWallReliefDepth::Add(const UStaticMeshComponent& Mesh, const FTransform& ToWorld)
+void FAcWallReliefDepth::Add(const UStaticMeshComponent& Mesh, const FTransform& ToWorld, bool bWithCutouts)
 {
 	if (!Mesh.GetStaticMesh())
 	{
@@ -94,7 +95,7 @@ void FAcWallReliefDepth::Add(const UStaticMeshComponent& Mesh, const FTransform&
 	Piece.ToWorld = ToWorld;
 	for (int32 Slot = 0; Slot < Mesh.GetNumMaterials(); ++Slot)
 	{
-		Piece.Opaque.Add(IsOpaqueSlot(Mesh, Slot));
+		Piece.Solid.Add(IsSolidSlot(Mesh, Slot, bWithCutouts));
 	}
 }
 
@@ -134,7 +135,7 @@ bool FAcWallReliefDepth::ReadTriangles(FPiece& Piece, const UStaticMesh& Mesh, d
 	for (; Piece.Part < Lod.Sections.Num(); ++Piece.Part, Piece.Next = 0)
 	{
 		const FStaticMeshSection& Section = Lod.Sections[Piece.Part];
-		if (Piece.Opaque.IsValidIndex(Section.MaterialIndex) && !Piece.Opaque[Section.MaterialIndex])
+		if (Piece.Solid.IsValidIndex(Section.MaterialIndex) && !Piece.Solid[Section.MaterialIndex])
 		{
 			continue;
 		}
@@ -219,7 +220,7 @@ bool FAcWallReliefDepth::ReadCookedGeometry(FPiece& Piece, UStaticMesh& Mesh, do
 {
 	AcUtil::PrepareCameraBodySetup(&Mesh);
 	UBodySetup* Body = Mesh.GetBodySetup();
-	if (!Body || Piece.Opaque.Contains(false))
+	if (!Body || Piece.Solid.Contains(false))
 	{
 		return true;
 	}

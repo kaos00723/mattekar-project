@@ -23,7 +23,7 @@ def saved(family='FloatingTower'):
             raise RuntimeError('Saved topology differs: '+name)
         if any(mesh.get_num_sections(i) != 1 for i in range(4)):
             raise RuntimeError('Unexpected saved sections: '+name)
-        if any(abs(a-b) > .0001 for a,b in zip(editor.get_lod_screen_sizes(mesh), (1,.65,.25,.09))):
+        if any(abs(a-b) > .0001 for a,b in zip(editor.get_lod_screen_sizes(mesh), part.get('screens', (1,.65,.25,.09)))):
             raise RuntimeError('Automatic LOD thresholds differ: '+name)
         if mesh.get_material(0) != unreal.load_asset(part['material']):
             raise RuntimeError('Wrong saved finish: '+name)
@@ -96,7 +96,9 @@ def live(classic=False,family='FloatingTower',native_identity=0x01001776):
         raise RuntimeError('No permanent tower is resident')
     for owner in owners:
         children = [piece for piece in pieces if piece.get_attach_parent() == owner]
-        if len(children) != 6 or any(not piece.get_world_transform().is_near_equal(owner.get_world_transform()) for piece in children):
+        # A furnished floating tower leaves its rear scroll out.
+        complete = (6,7) if family == 'FloatingTower' else (6,)
+        if len(children) not in complete or any(not piece.get_world_transform().is_near_equal(owner.get_world_transform()) for piece in children):
             raise RuntimeError('Incomplete or misaligned saved bundle')
     print('FLOATING_TOWER_LIVE_PASS','Classic' if classic else 'Remastered',len(owners),'native towers;',len(pieces),'saved pieces; no audition')
 

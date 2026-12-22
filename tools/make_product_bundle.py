@@ -54,6 +54,8 @@ BUNDLE_INVENTORY_FILE = "bundle_inventory.json"
 SOURCE_RECORD = "SOURCE.txt"
 BUNDLE_INVENTORY_SCHEMA = "mattekar.player-bundle-inventory.v2"
 
+# UAT's list of the files it put in the pak, at the root of the stage and of the shipped game.
+UFS_MANIFEST = "Manifest_UFSFiles_Win64.txt"
 BASE_GAME_EXCLUDE_FILES = (
     "pakchunk1-Windows.*", "Manifest_DebugFiles_Win64.txt", "*.pdb", "install.lock",
     ".Mattekar-Windows.*.restore",
@@ -247,8 +249,34 @@ def _prepare_output(out: str) -> str:
     return out
 
 
+def _packed_and_loose(game: str) -> list[str]:
+    """The files under `game` (a stage or a bundle's copy) that its pak also holds, as the stage's
+    manifest of packed files names them. UAT stages a RuntimeDependencies entry with a source file twice: into
+    the pak as declared (UFS), and loose, because UBT also lists the copy it makes as a build product."""
+    manifest = os.path.join(game, UFS_MANIFEST)
+    if not os.path.isfile(manifest):
+        p.die(f"the staged game has no {UFS_MANIFEST}, so its loose files cannot be checked against its "
+              "pak; stage it again (BuildCookRun ... -stage -pak)")
+    with open(manifest, encoding="utf-8-sig") as stream:
+        packed = [line.partition("\t")[0].strip() for line in stream]
+    # The list ends with the pak itself.
+    return [relative for relative in packed if relative and not relative.lower().endswith(".pak")
+            and os.path.isfile(os.path.join(game, relative))]
+
+
+def _require_single_copies(game: str) -> None:
+    """Refuse a bundle that ships a file both packed and loose (#9251)."""
+    if twice := _packed_and_loose(game):
+        p.die(f"{len(twice):,} files ship twice, in the pak and loose, e.g. {', '.join(twice[:3])}")
+
+
 def _copy_base_game(staged: str, out: str) -> None:
     exclude_paths = [os.path.join(staged, relative) for relative in BASE_GAME_EXCLUDE_PATHS]
+    # The game opens these through Unreal's file layer, which looks in the pak first: ship that copy alone.
+    twice = [os.path.join(staged, relative) for relative in _packed_and_loose(staged)]
+    exclude_paths.extend(twice)
+    p.log(f"product: left out {len(twice):,} loose files the pak already holds "
+          f"({sum(map(os.path.getsize, twice)) / 1024 ** 3:.2f} GiB)")
     staged_rendition = os.path.join(staged, "Mattekar", "Content", "Mattekar", "Rendition")
     if os.path.isdir(staged_rendition):
         world_directories = {tier.DIRECTORY_NAME for tier in production.BASE_TIERS} | {"WorldSets"}
@@ -894,6 +922,7 @@ def build(out: str | None = None, python_version: str = DEFAULT_PYTHON_VERSION,
     shutil.copy2(os.path.join(repo, "bridge", "Release", FRONT_DOOR_PROJECT[1]),
                  os.path.join(out, "wizard", FRONT_DOOR_PROJECT[1]))
     _attribute_splash(repo, out, _write_notices(repo, out))
+    _require_single_copies(os.path.join(out, "game"))
     # Before the inventory and before anything hashes the bundle: signing rewrites the files.
     _sign_binaries(out, unsigned)
     _write_inventory(out, rehearsal, private_source_revision=mattekar_commit)

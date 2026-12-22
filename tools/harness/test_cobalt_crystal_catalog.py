@@ -13,13 +13,13 @@ from tools.world_art import cobalt_crystal_catalog as crystals
 class CobaltCrystalCatalogTests(unittest.TestCase):
     def fixture(self,root):
         names=[name+('-lod'+str(level) if level else '')+'.glb'
-               for name in crystals.CORES.values() for level in range(4)]
+               for name in crystals.CORES.values() for level in range(3)]
         files={name:hashlib.sha256(name.encode('ascii')).hexdigest()
                for name in (*names,'mineral-interior-source.png','mineral-refinement.hlsl')}
         assets={}
         for identity,name in crystals.CORES.items():
             lods=[]
-            for level,count in enumerate((16,8,4,2)):
+            for level,count in enumerate((16,8,4)):
                 filename=name+('-lod'+str(level) if level else '')+'.glb'
                 lods.append(dict(file=filename,sha256=files[filename],triangles=count))
             assets[name]=dict(core_setup=identity,bounds_m=[[-1,-1,-1],[1,1,1]],lods=lods)
@@ -28,7 +28,7 @@ class CobaltCrystalCatalogTests(unittest.TestCase):
             collision_policy='RetainRetailPlacementAndCollision',units='meters',
             coordinate_system='BlenderZUpRightHanded',rotation_correction_degrees=0,
             routes=dict(crystals.ROUTES),attributes=dict(crystals.ATTRIBUTES),
-            screen_sizes=[1,.40,.16,.06],assets=assets,files=files,
+            screen_sizes=[1,.40,.16],assets=assets,files=files,
             material=dict(shader='mineral-refinement.hlsl',interior_map='mineral-interior-source.png',
                 glow_strength=1500,tip_refinement=.35,fracture_accent=.65))
         for name,digest in record['files'].items():

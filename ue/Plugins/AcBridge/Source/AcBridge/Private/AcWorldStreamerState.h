@@ -31,6 +31,14 @@ struct FAcWorldStreamerState
 	/** Landblock word -> whether its road control channel supports paving; recorded at terrain spawn. */
 	TMap<uint32, bool> TerrainRoadPresence;
 	TMap<uint32, bool> SharedBuildingChecks;
+	/** A floating tower left undressed until its landblock's rooms can be read (#9132). */
+	struct FWaitingTower
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Source;
+		uint32 Landblock = 0;
+		int32 Ticks = 0;
+	};
+	TArray<FWaitingTower> WaitingTowers;
 	TMap<uint8, TSharedPtr<struct FAcTownDecorationLoad>> TownDecorationLoads;
 	double NextTownDecorationReleaseCheckSeconds = 0.0;
 	/** This tick's AcHoldPacing scale (1 outside a hold): the spawn budget and retirement slices use it. */

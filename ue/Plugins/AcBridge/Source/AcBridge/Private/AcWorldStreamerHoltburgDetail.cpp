@@ -227,6 +227,20 @@ void UAcWorldStreamer::FinishHoltburgBuilding(UStaticMeshComponent& Source, uint
 		AcGharundimBazaar::Attach(Source, ModelId);
 		return;
 	}
+	if (ModelId == AcCragstoneStructures::FloatingTowerExterior)
+	{
+		// Dressed once, so it waits for the rooms that decide its scroll rather than guess.
+		TArray<FVector> Furniture;
+		if (FindRoomFurniture(Source, Landblock, AcCragstoneStructures::FloatingTowerChamber, Furniture))
+		{
+			FinishCragstoneStructure(Source, ModelId, nullptr, 0, Furniture);
+		}
+		else
+		{
+			State().WaitingTowers.Add({&Source, Landblock});
+		}
+		return;
+	}
 	if (AcCragstoneStructures::IsExterior(ModelId))
 	{
 		FinishCragstoneStructure(Source, ModelId);
@@ -426,9 +440,36 @@ static bool IsHoltburgDetailTargetLive(const UStaticMeshComponent* Source, const
 void UAcWorldStreamer::TickHoltburgDetail()
 {
 	AcSandEntrance::TickFit(*this);
+	TickWaitingTowers();
 	if (HoltburgDetail)
 	{
 		HoltburgDetail->Tick(*this);
+	}
+}
+
+void UAcWorldStreamer::TickWaitingTowers()
+{
+	constexpr int32 RetryTicks = 30;
+	constexpr int32 LastTick = 600; // The rooms are unreadable for good: the tower keeps its scroll.
+	TArray<FAcWorldStreamerState::FWaitingTower>& Waiting = State().WaitingTowers;
+	for (int32 Index = Waiting.Num() - 1; Index >= 0; --Index)
+	{
+		FAcWorldStreamerState::FWaitingTower& Tower = Waiting[Index];
+		UStaticMeshComponent* Source = Tower.Source.Get();
+		const AActor* Owner = Source ? Source->GetOwner() : nullptr;
+		if (!Source || !Source->IsRegistered() || !IsValid(Owner) || Owner->IsActorBeingDestroyed())
+		{
+			Waiting.RemoveAtSwap(Index);
+			continue;
+		}
+		if (++Tower.Ticks % RetryTicks != 0) { continue; }
+		TArray<FVector> Furniture;
+		if (FindRoomFurniture(*Source, Tower.Landblock, AcCragstoneStructures::FloatingTowerChamber, Furniture) ||
+			Tower.Ticks >= LastTick)
+		{
+			Waiting.RemoveAtSwap(Index);
+			FinishCragstoneStructure(*Source, AcCragstoneStructures::FloatingTowerExterior, nullptr, 0, Furniture);
+		}
 	}
 }
 
@@ -494,6 +535,7 @@ void UAcHoltburgDetailStreamer::Tick(UAcWorldStreamer& Streamer)
 
 void UAcWorldStreamer::ResetHoltburgDetail(bool bKeepCache)
 {
+	State().WaitingTowers.Reset();
 	if (HoltburgDetail)
 	{
 		HoltburgDetail->CancelPending();
@@ -521,11 +563,31 @@ void UAcHoltburgDetailStreamer::ResetCache()
 	HoltburgDetailMeshes.Reset();
 }
 
-void UAcWorldStreamer::FinishCragstoneStructure(UMeshComponent& Source, uint32 Identity, const TArray<uint32>* CellSurfaces,
-	uint32 FullCellId)
+bool UAcWorldStreamer::FindRoomFurniture(const UMeshComponent& Source, uint32 Landblock, uint32 ShapeKey,
+	TArray<FVector>& OutFurniture)
+{
+	OutFurniture.Reset();
+	EnsureEnvCellBlockLoaded(Landblock);
+	if (State().EnvCellsBin.IsBacked() && !State().LoadedEnvCellBlocks.Contains(Landblock)) { return false; }
+	const FVector WorldOrigin(Source.GetWorld()->OriginLocation);
+	for (const TPair<uint32, FAcEnvCell>& Pair : State().EnvCellsByCell)
+	{
+		if ((Pair.Key >> 16) != Landblock || Pair.Value.ShapeKey != ShapeKey) { continue; }
+		for (const FAcScenePlacement& Static : Pair.Value.Statics)
+		{
+			const FVector Absolute((Landblock >> 8) * 19200.0 + Static.AcPos.X * 100,
+				-((Landblock & 255) * 19200.0 + Static.AcPos.Y * 100), Static.AcPos.Z * 100);
+			OutFurniture.Add(Source.GetComponentTransform().InverseTransformPosition(Absolute - WorldOrigin));
+		}
+	}
+	return true;
+}
+
+void UAcWorldStreamer::FinishCragstoneStructure(UMeshComponent& Source, uint32 Identity,
+	const TArray<uint32>* CellSurfaces, uint32 FullCellId, TConstArrayView<FVector> Furniture)
 {
 	UMaterialInterface* NativeWeather = Source.GetMaterial(0);
-	const TArray<UStaticMeshComponent*> Visuals = AcCragstoneStructures::Attach(Source, Identity, CellSurfaces, FullCellId);
+	const TArray<UStaticMeshComponent*> Visuals = AcCragstoneStructures::Attach(Source, Identity, CellSurfaces, FullCellId, Furniture);
 	if (AcCragstoneStructures::HasWeather(Identity))
 	{
 		for (UStaticMeshComponent* Visual : Visuals)

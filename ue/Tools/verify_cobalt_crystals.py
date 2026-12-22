@@ -47,8 +47,8 @@ def verify():
     for path,name in forms:
         asset=record['assets'][name]
         mesh=unreal.load_asset(path);meshes.append(mesh)
-        assert mesh.get_num_lods()==4 and not mesh.get_editor_property('nanite_settings').enabled
-        assert mesh.get_editor_property('lod_for_collision')==3 and not mesh.get_editor_property('has_navigation_data')
+        assert mesh.get_num_lods()==3 and not mesh.get_editor_property('nanite_settings').enabled
+        assert mesh.get_editor_property('lod_for_collision')==2 and not mesh.get_editor_property('has_navigation_data')
         assert editor.get_simple_collision_count(mesh)==0 and editor.get_convex_collision_count(mesh)==0
         assert all(abs(a-b)<1e-6 for a,b in zip(editor.get_lod_screen_sizes(mesh),record['screen_sizes']))
         levels=[]

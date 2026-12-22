@@ -53,22 +53,22 @@ def validate_source(source=SOURCE):
             or record.get('rotation_correction_degrees')!=0 or record.get('routes')!=ROUTES
             or set(record.get('assets',{}))!=set(CORES.values()) or record.get('attributes')!=ATTRIBUTES):
         raise ValueError('Invalid crystal identity, native frame or collision contract')
-    expected={name+('-lod'+str(level) if level else '')+'.glb' for name in CORES.values() for level in range(4)}
+    expected={name+('-lod'+str(level) if level else '')+'.glb' for name in CORES.values() for level in range(3)}
     expected.update(('mineral-interior-source.png','mineral-refinement.hlsl'))
     if set(record.get('files',{}))!=expected:raise ValueError('Incomplete crystal payload')
     for name,digest in record['files'].items():
         if content_digest(source/name)!=digest:raise ValueError('Crystal source hash mismatch: '+name)
     screens=record.get('screen_sizes',[])
-    if (len(screens)!=4 or any(not math.isfinite(v) or not 0<v<=1 for v in screens)
+    if (len(screens)!=3 or any(not math.isfinite(v) or not 0<v<=1 for v in screens)
             or any(a<=b for a,b in zip(screens,screens[1:]))):raise ValueError('Invalid crystal LOD screen sizes')
     for identity,name in CORES.items():
         asset=record['assets'][name];lods=asset['lods']
-        if asset['core_setup']!=identity or len(lods)!=4:raise ValueError('Invalid crystal form')
+        if asset['core_setup']!=identity or len(lods)!=3:raise ValueError('Invalid crystal form')
         bounds=asset['bounds_m']
         if (len(bounds)!=2 or any(len(row)!=3 or any(not math.isfinite(v) for v in row) for row in bounds)
                 or any(a>=b for a,b in zip(*bounds))):raise ValueError('Invalid crystal source bounds')
         previous=4101
-        for level,(lod,budget) in enumerate(zip(lods,(4100,1500,900,450))):
+        for level,(lod,budget) in enumerate(zip(lods,(4100,1500,900))):
             filename=name+('-lod'+str(level) if level else '')+'.glb';count=lod['triangles']
             if (lod['file']!=filename or lod['sha256']!=record['files'][filename] or type(count)!=int
                     or not 0<count<previous or count>budget):raise ValueError('Invalid crystal LOD budget')

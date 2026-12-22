@@ -1,5 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AcAssetLibrary.h"
 #include "AcDungeonAmbientChannels.h"
+#include "AcWorldStreamer.h"
 #include "AcWorldStreamerHelpers.h"
 
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
@@ -166,6 +168,21 @@ bool FAcSceneryAmbientReceiverTest::RunTest(const FString&)
 			StaticReceiverOf(*Boulder, Bull, EStaticPlace::Room) == AcDungeonAmbientChannels::EReceiver::Prop);
 		TestTrue(TEXT("a crest banner in a dungeon takes the prop ambient"),
 			StaticReceiverOf(*Boulder, Bull, EStaticPlace::DungeonCell) == AcDungeonAmbientChannels::EReceiver::Prop);
+		// Its cloth moves in the plants' wind, and they are lit as props.
+		if (UStaticMesh* Flag = LoadObject<UStaticMesh>(nullptr, TEXT(
+			"/Game/Mattekar/Rendition/WorldArt/RailFurnishings/wind-sanamar/StaticMeshes/wind-sanamar.wind-sanamar"));
+			TestNotNull(TEXT("the Sanamar banner"), Flag))
+		{
+			UAcWorldStreamer* Streamer = NewObject<UAcWorldStreamer>();
+			Streamer->Assets = NewObject<UAcAssetLibrary>(Streamer);
+			UStaticMeshComponent* Placed = NewObject<UStaticMeshComponent>(Actor);
+			Placed->SetStaticMesh(Flag);
+			AcWorldStreamerPrivate::SelectStaticAmbient(*Flag, 0x02001298, *Placed, *Placed, EStaticPlace::Outdoors);
+			Streamer->ApplySurfaceWeatherMaterials(Placed, 0x32D9);
+			TestTrue(TEXT("a banner that moves in the wind keeps the native ambient"),
+				AcDungeonAmbientChannels::ReceiverFor(GetLightingChannelMaskForStruct(Placed->LightingChannels)) ==
+				AcDungeonAmbientChannels::EReceiver::Native);
+		}
 		LumenIndirect.Set(TEXT("0"));
 		TestTrue(TEXT("a crest banner is a prop where Lumen shares out no ambient"),
 			StaticReceiverOf(*Boulder, Bull) == AcDungeonAmbientChannels::EReceiver::Prop);

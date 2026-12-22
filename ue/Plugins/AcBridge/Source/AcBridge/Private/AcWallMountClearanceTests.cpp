@@ -261,6 +261,19 @@ bool FAcClothClearanceTest::RunTest(const FString& Parameters)
 		ProudMesh->bAllowCPUAccess = false;
 		TestNearlyEqual(TEXT("Cooked geometry measures the same"), Clearance->MeasureReliefCm(), 5.0, 0.05);
 		ProudMesh->bAllowCPUAccess = true;
+		// A cloth cut from a painted sheet is measured like any other; a wall's own masked cards are not stone.
+		UMaterial* Masked = NewObject<UMaterial>();
+		Masked->BlendMode = BLEND_Masked;
+		Cloth->SetMaterial(0, Masked);
+		Clearance->Face.Reset();
+		Cloth->SetStaticMesh(CreateClearanceTestMesh({AcClearanceFace(-8, -40, 40, -100, 100)}, Facing));
+		TestNearlyEqual(TEXT("A cut-out cloth is hidden just as far"), Clearance->MeasureReliefCm(), 5.0, 0.05);
+		Proud->SetMaterial(0, Masked);
+		TestNearlyEqual(TEXT("Leaf cards on the wall hide nothing"), Clearance->MeasureReliefCm(), 0.0, 0.05);
+		Proud->SetMaterial(0, nullptr);
+		Cloth->SetMaterial(0, nullptr);
+		Cloth->SetStaticMesh(ClothMesh);
+		Clearance->Face.Reset();
 		UStaticMeshComponent* Beam = AddStone(BeamMesh);
 		TestNearlyEqual(TEXT("A beam across its top edge does not stop it"), Clearance->MeasureReliefCm(), 5.0, 0.05);
 		Beam->SetVisibility(false);

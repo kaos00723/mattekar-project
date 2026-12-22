@@ -29,8 +29,8 @@ def validate_source(source=SOURCE):
     data=json.loads((source/'vase.mesh.json').read_bytes())
     sizes=data.get('screen_sizes',[])
     if (data.get('source_id')!='02000293' or data.get('coordinate_system')!='UE-local-centimetres-clockwise'
-            or len(data.get('lods',[]))!=3 or sizes!=payload.get('screen_sizes')
-            or len(sizes)!=3 or sizes[0]!=1 or any(not math.isfinite(v) or not 0<v<=1 for v in sizes)
+            or len(data.get('lods',[]))!=2 or sizes!=payload.get('screen_sizes')
+            or len(sizes)!=2 or sizes[0]!=1 or any(not math.isfinite(v) or not 0<v<=1 for v in sizes)
             or any(a<=b for a,b in zip(sizes,sizes[1:]))):
         raise ValueError('Invalid urn geometry identity/LODs')
     previous=8001

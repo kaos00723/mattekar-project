@@ -479,6 +479,9 @@ def _tree_specs(source, asset, mesh_path, setup_did, recipe, revision, bundle_sl
         finish = 'shader' if asset.startswith('ice-star') else 'paint'
         if asset.startswith('wind-') and _content_sha256(source / surface['post']) != surface['post_sha256']:
             raise ValueError(asset + ' post finish does not match provenance')
+        if asset.startswith('rail-') or asset == 'wind-sanamar':
+            if not surface.get('rod') or _content_sha256(source / surface['rod']) != surface.get('rod_sha256'):
+                raise ValueError(asset + ' rod finish is not recorded or does not match provenance')
         if asset.startswith('eagle-') and any(
                 _content_sha256(source / surface[part]) != surface[part + '_sha256'] for part in ('shader', 'relief')):
             raise ValueError(asset + ' shader or relief does not match provenance')

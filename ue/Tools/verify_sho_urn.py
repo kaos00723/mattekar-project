@@ -16,11 +16,11 @@ def saved():
     payload,data=urn.validate_source()
     mesh=unreal.load_asset(urn.MESH_PATH)
     material=unreal.load_asset(urn.MATERIAL_PATH)
-    if not isinstance(mesh,unreal.StaticMesh) or mesh.get_num_lods()!=3:
+    if not isinstance(mesh,unreal.StaticMesh) or mesh.get_num_lods()!=2:
         raise RuntimeError('Missing saved urn LODs')
     editor=unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
-    counts=[mesh.get_num_triangles(i) for i in range(3)]
-    if counts!=payload['triangles'] or any(mesh.get_num_sections(i)!=1 for i in range(3)):
+    counts=[mesh.get_num_triangles(i) for i in range(2)]
+    if counts!=payload['triangles'] or any(mesh.get_num_sections(i)!=1 for i in range(2)):
         raise RuntimeError('Saved urn topology/sections changed')
     if any(abs(a-b)>.0001 for a,b in zip(editor.get_lod_screen_sizes(mesh),data['screen_sizes'],strict=True)):
         raise RuntimeError('Saved urn LOD thresholds changed')
@@ -45,7 +45,8 @@ def saved():
     packages,warnings=dependencies([urn.MESH_PATH])
     wanted={'ue/Content/'+path.split('.')[0][len('/Game/'):]+'.uasset'
             for path in [urn.MESH_PATH,urn.MATERIAL_PATH,*urn.TEXTURES.values()]}
-    if warnings or set(packages)!=wanted:
+    # The shared weather stage's own assets live under RuntimeContent.
+    if warnings or {path for path in packages if not path.startswith('ue/Content/Mattekar/RuntimeContent/')}!=wanted:
         raise RuntimeError('Unexpected urn dependency closure: '+str((packages,warnings)))
     print('SHO_URN_SAVED_PASS',counts,'packages',packages)
     print('SHO_URN_SHADER_STATS',unreal.MaterialEditingLibrary.get_statistics(material))

@@ -9596,6 +9596,15 @@
       ]
     },
     {
+      "source": "/Game/Mattekar/Rendition/WorldArt/TornHangings/M_AxePennon.M_AxePennon",
+      "variants": [
+        "/Game/Mattekar/Rendition/WorldArt/TornHangings/SurfaceTiers/MI_AxePennon_SurfaceOff.MI_AxePennon_SurfaceOff",
+        "/Game/Mattekar/Rendition/WorldArt/TornHangings/SurfaceTiers/MI_AxePennon_SurfaceLow.MI_AxePennon_SurfaceLow",
+        "/Game/Mattekar/Rendition/WorldArt/TornHangings/SurfaceTiers/MI_AxePennon_SurfaceHigh.MI_AxePennon_SurfaceHigh",
+        "/Game/Mattekar/Rendition/WorldArt/TornHangings/SurfaceTiers/MI_AxePennon_SurfaceUltra.MI_AxePennon_SurfaceUltra"
+      ]
+    },
+    {
       "source": "/Game/Mattekar/Rendition/WorldArt/TornHangings/M_TornHangings.M_TornHangings",
       "variants": [
         "/Game/Mattekar/Rendition/WorldArt/TornHangings/SurfaceTiers/MI_TornHangings_SurfaceOff.MI_TornHangings_SurfaceOff",

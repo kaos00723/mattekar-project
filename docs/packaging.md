@@ -636,7 +636,10 @@ the player installer validates and preserves those exact bytes. `install.lock` i
 forbidden in the payload. A non-empty `--out` must carry `.mattekar-product-bundle`
 (written on a first run into an empty directory); inputs are validated before a marked
 bundle is refreshed. Every assembly writes `bundle_inventory.json`; validation rejects
-PDBs, engine/UE-project trees, generated Local state, and fixed `pakchunk1` files. An
+PDBs, engine/UE-project trees, generated Local state, and fixed `pakchunk1` files. UAT stages the
+payloads `AcBridge.Build.cs` copies from `SourceArt` twice, in the pak and loose; the bundle takes
+only the pak's copy, which is the one the game reads, and refuses any file that would ship both
+ways (#9251). An
 incomplete assembly stays marked invalid and cannot be published.
 
 It also builds the ADR 0047 **front door** (`bridge/frontdoor.vcxproj` -> `Mattekar.exe`)

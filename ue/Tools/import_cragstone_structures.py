@@ -56,7 +56,8 @@ def save_mesh(family, name, data, material, projected_repeat_centimeters=0):
     screens = [1,.48,.20,.08] if family in ('Hilltop', 'Shelter', 'Courtyard', 'PortalPillars', 'PillarVariants', 'Tapered', 'RuinAssemblies', 'Guardian', 'GuardianPillars', 'FloatingDisc', 'FloatingBridges', 'FloatingPosts', 'LowShrine', 'LowShrineInterior', 'Spire', 'Fort', 'FracturedFort') else [1,.42,.15]
     if family in ('Tower', 'FloatingTower', 'LeaningTower', 'Coastal', 'SteppedFortress', 'CrownedShrine', 'Lighthouse', 'FloatingLighthouse', 'SummitTower', 'TornTower', 'AscendingTowers', 'InlandFortress', 'CourtyardPaving'):
         screens = [1,.65,.25,.09]
-    if not editor.set_lod_screen_sizes(mesh, screens):
+    # A part cut out of a larger one keeps that part's swap distances through its own sizes.
+    if not editor.set_lod_screen_sizes(mesh, data.get('screens', screens)):
         raise RuntimeError('Failed to set LOD screens for '+path)
     for level in range(mesh.get_num_lods()):
         settings = editor.get_lod_build_settings(mesh, level)

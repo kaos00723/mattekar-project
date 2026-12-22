@@ -52,9 +52,9 @@ def build():
     finally:
         if unreal.EditorAssetLibrary.does_asset_exist(scratch_path):
             unreal.EditorAssetLibrary.delete_asset(scratch_path)
-    if mesh.get_num_lods()!=3 or not editor.set_lod_screen_sizes(mesh,data['screen_sizes']):
+    if mesh.get_num_lods()!=2 or not editor.set_lod_screen_sizes(mesh,data['screen_sizes']):
         raise RuntimeError('Cannot configure urn LODs')
-    for level in range(3):
+    for level in range(2):
         settings=editor.get_lod_build_settings(mesh,level)
         settings.use_full_precision_u_vs=True
         settings.use_mikk_t_space=False
@@ -65,7 +65,7 @@ def build():
     editor.remove_collisions(mesh)
     mesh.set_editor_property('generate_mesh_distance_field',False)
     collision_lod.apply(mesh)
-    if [mesh.get_num_triangles(i) for i in range(3)]!=payload['triangles']:
+    if [mesh.get_num_triangles(i) for i in range(2)]!=payload['triangles']:
         raise RuntimeError('Urn import changed the accepted topology')
     if not unreal.EditorAssetLibrary.save_loaded_asset(mesh,only_if_is_dirty=False):
         raise RuntimeError('Cannot save the urn mesh')
