@@ -337,6 +337,19 @@ bool FMattekarSettingsOwnerEngineFlushTest::RunTest(const FString&)
 		{GGameUserSettingsIni, FMattekarSettingsApplyJournal::GameUserName()},
 		{UMattekarPlayerSettings::GetUserConfigFilename(), FMattekarSettingsApplyJournal::MattekarUserName()},
 	};
+	// A checkout whose editor never saved its settings has no pair (#9198). Commit one: the test isolation
+	// removes it when the test ends. A pair that exists is only read.
+	const auto IsSaved = [&Root](const TPair<FString, FString>& Entry)
+	{
+		return FPaths::FileExists(FPaths::Combine(Root, Entry.Value));
+	};
+	FString SaveError;
+	if ((!IsSaved(Pair[0]) || !IsSaved(Pair[1])) &&
+		!TestTrue(TEXT("a settings pair is saved for the test"), EngineSettings->SaveMattekarPair(SaveError)))
+	{
+		AddError(SaveError);
+		return false;
+	}
 	for (const TPair<FString, FString>& Entry : Pair)
 	{
 		FConfigFile* File = GConfig->Find(Entry.Key);

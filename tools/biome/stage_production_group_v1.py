@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
-import tempfile
+import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tools.biome import production_v1
+from tools.rendition import activation_v1 as activation
 
 
 CANONICAL_ARTIFACT_NAMES = {
@@ -84,20 +87,19 @@ def _verify_published_group(
 
 def _publish(source: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary_name = tempfile.mkstemp(
-        prefix=target.name + ".", suffix=".tmp", dir=target.parent)
+    # One exclusive create under a unique name, not tempfile.mkstemp (which retries a folder this
+    # account cannot write in thousands of times on Windows), and a replace retried while a
+    # scanner briefly holds the target (#9056).
+    temporary_name = target.with_name(f"{target.name}.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        with os.fdopen(handle, "wb") as stream:
+        with open(temporary_name, "xb") as stream:
             stream.write(source.read_bytes())
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary_name, target)
-    except BaseException:
-        try:
+        activation.replace_name(temporary_name, target)
+    finally:
+        with contextlib.suppress(OSError):
             os.unlink(temporary_name)
-        except FileNotFoundError:
-            pass
-        raise
 
 
 def stage_generated_group(generated: Path, output: Path) -> tuple[Path, ...]:
@@ -143,14 +145,18 @@ def build(
     if terrain_control is None:
         raise production_v1.ProductionError('biome production requires terrain control')
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(
-            prefix="biome-production-", dir=output.parent) as temporary:
-        generated = Path(temporary)
+    generated = output.parent / f"biome-production-{uuid.uuid4().hex[:8]}"
+    generated.mkdir()
+    try:
         production_v1.write_output(
             source, water, generated, scenery_footprints=scenery_footprints,
             terrain_control_path=terrain_control, provider_inputs=True,
             workers=production_v1.DEFAULT_DRESSING_WORKERS)
         return stage_generated_group(generated, output)
+    finally:
+        # The group is published (or the error is already raised); a scanner still holding a
+        # generated file must not fail the step.
+        shutil.rmtree(generated, ignore_errors=True)
 
 
 def _main() -> int:

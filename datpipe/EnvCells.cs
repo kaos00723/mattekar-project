@@ -568,7 +568,7 @@ internal static class EnvCells
         // otherwise import alongside the new per-shape files (this scheme IS the 8-hex one).
         foreach (var stale in Directory.GetFiles(outDir, "envcell_0x*.*")
                      .Where(f => Path.GetFileNameWithoutExtension(f).Length == "envcell_0x".Length + 16))
-            File.Delete(stale);
+            FileReplace.Delete(stale); // must go: a stale mesh left here would be imported
 
         // Pass 1: scan every cell, collecting per-cell records + per-shape variant surface lists.
         var manifest = new SortedDictionary<string, List<Cell>>();

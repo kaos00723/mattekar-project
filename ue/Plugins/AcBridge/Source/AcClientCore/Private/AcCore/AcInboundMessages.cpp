@@ -23,7 +23,7 @@ namespace AcCore
 		}
 		if constexpr (std::is_constructible_v<FInboundPayload, MessageType>)
 		{
-			if constexpr (std::is_same_v<MessageType, FQualityDelta>)
+			if constexpr (std::is_same_v<MessageType, FQualityDelta> || std::is_same_v<MessageType, FPrivateQualityUpdate>)
 			{
 				OutMessage.ObjectId = Value.ObjectId.value_or(OutMessage.ObjectId);
 			}
@@ -33,21 +33,33 @@ namespace AcCore
 	}
 
 	template<auto Decoder>
-	static bool DecodeMessage(const uint8_t* Bytes, size_t Size, FInboundMessage& OutMessage)
+	static bool DecodeMessage(const uint8_t* Bytes, size_t Size, FInboundMessage& OutMessage, const FUiPropertyTypes*)
 	{
 		return Decode(Decoder, Bytes, Size, OutMessage);
 	}
 
 	template<bool (*Decoder)(const uint8_t*, size_t)>
-	static bool DecodeEmpty(const uint8_t* Bytes, size_t Size, FInboundMessage&)
+	static bool DecodeEmpty(const uint8_t* Bytes, size_t Size, FInboundMessage&, const FUiPropertyTypes*)
 	{
 		return Decoder(Bytes, Size);
+	}
+
+	static bool DecodePlayerDescriptionMessage(const uint8_t* Bytes, size_t Size, FInboundMessage& OutMessage,
+		const FUiPropertyTypes* PropertyTypes)
+	{
+		FPlayerDescription Value;
+		if (!DecodePlayerDescription(Bytes, Size, Value, PropertyTypes))
+		{
+			return false;
+		}
+		OutMessage.Payload = std::move(Value);
+		return true;
 	}
 
 	struct FMessageDecoder
 	{
 		const char* Name = nullptr;
-		bool (*Decode)(const uint8_t*, size_t, FInboundMessage&) = nullptr;
+		bool (*Decode)(const uint8_t*, size_t, FInboundMessage&, const FUiPropertyTypes*) = nullptr;
 	};
 
 	static FMessageDecoder FindEvent(uint32_t Type)
@@ -55,7 +67,7 @@ namespace AcCore
 		switch (Type)
 		{
 		case PlayerDescriptionEventType:
-			return {"PlayerDescription", DecodeMessage<DecodePlayerDescription>};
+			return {"PlayerDescription", DecodePlayerDescriptionMessage};
 		case static_cast<uint32_t>(EQualityDeltaType::PublicInteger):
 			return {"UpdateInt", DecodeMessage<DecodeQualityDelta>};
 		case static_cast<uint32_t>(EQualityDeltaType::PublicLongInteger):
@@ -118,13 +130,21 @@ namespace AcCore
 		case static_cast<uint32_t>(EPrivateQualityType::LongInteger):
 		case static_cast<uint32_t>(EPrivateQualityType::Boolean):
 		case static_cast<uint32_t>(EPrivateQualityType::Skill):
-		case static_cast<uint32_t>(EPrivateQualityType::SkillRanks):
+		case static_cast<uint32_t>(EPrivateQualityType::SkillLevel):
 		case static_cast<uint32_t>(EPrivateQualityType::SkillClass):
 		case static_cast<uint32_t>(EPrivateQualityType::Attribute):
-		case static_cast<uint32_t>(EPrivateQualityType::AttributeRanks):
+		case static_cast<uint32_t>(EPrivateQualityType::AttributeLevel):
 		case static_cast<uint32_t>(EPrivateQualityType::Vital):
 		case static_cast<uint32_t>(EPrivateQualityType::VitalLevel):
 			return {"Private quality update", DecodeMessage<DecodePrivateQualityUpdate>};
+		case static_cast<uint32_t>(EPublicStatType::Skill):
+		case static_cast<uint32_t>(EPublicStatType::SkillLevel):
+		case static_cast<uint32_t>(EPublicStatType::SkillClass):
+		case static_cast<uint32_t>(EPublicStatType::Attribute):
+		case static_cast<uint32_t>(EPublicStatType::AttributeLevel):
+		case static_cast<uint32_t>(EPublicStatType::Vital):
+		case static_cast<uint32_t>(EPublicStatType::VitalLevel):
+			return {"Public stat update", DecodeMessage<DecodePrivateQualityUpdate>};
 		case FriendsUpdateEventType:
 			return {"FriendsUpdate", DecodeMessage<DecodeFriendsUpdate>};
 		case AllegianceUpdateEventType:
@@ -388,7 +408,8 @@ namespace AcCore
 		}
 	}
 
-	EInboundDecode DecodeInboundMessage(const uint8_t* Bytes, size_t Size, FInboundMessage& OutMessage)
+	EInboundDecode DecodeInboundMessage(const uint8_t* Bytes, size_t Size, FInboundMessage& OutMessage,
+		const FUiPropertyTypes* PropertyTypes)
 	{
 		OutMessage = {};
 		if (!ReadMessageType(Bytes, Size, OutMessage.Type.Opcode))
@@ -423,6 +444,6 @@ namespace AcCore
 		{
 			return EInboundDecode::Unknown;
 		}
-		return Decoder.Decode(Bytes, Size, OutMessage) ? EInboundDecode::Decoded : EInboundDecode::Malformed;
+		return Decoder.Decode(Bytes, Size, OutMessage, PropertyTypes) ? EInboundDecode::Decoded : EInboundDecode::Malformed;
 	}
 }

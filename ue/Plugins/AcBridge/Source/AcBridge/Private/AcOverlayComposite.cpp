@@ -148,7 +148,51 @@ void UAcOverlayComposite::UpdateOverlay()
 	UploadOverlay(FIntRect(0, 0, (int32)W, (int32)H));
 }
 
+void UAcOverlayComposite::ReadNativeDecalInput()
+{
+	if (Subsystem == nullptr || OverlayScratch == nullptr)
+	{
+		return;
+	}
+	if (UAcLobbyDomain* Lobby = Subsystem->GetDomain<UAcLobbyDomain>(); Lobby && Lobby->IsNativeBackend())
+	{
+		ReadNativeDecalKeys(*Lobby);
+	}
+}
+
 void UAcOverlayComposite::UpdateNativeOverlay(UAcLobbyDomain& Lobby)
+{
+	// Keys posted since the input tick wait for the next one; most were taken before it (ReadNativeDecalInput).
+	if (!ReadNativeDecalKeys(Lobby))
+	{
+		return;
+	}
+	if (Subsystem->IsWorldPresentationHibernated())
+	{
+		return;
+	}
+	// The sidecar draws at the viewport's size, so Decal's own placement maps one to one.
+	FVector2D ViewportSize(0.0, 0.0);
+	if (GEngine && GEngine->GameViewport)
+	{
+		GEngine->GameViewport->GetViewportSize(ViewportSize);
+	}
+	DecalOverlay->SetRequestedSize((uint32)FMath::Max(ViewportSize.X, 0.0), (uint32)FMath::Max(ViewportSize.Y, 0.0));
+	FIntRect Dirty;
+	switch (DecalOverlay->Read(*OverlayScratch, Dirty))
+	{
+	case EAcDecalOverlayRead::Updated:
+		UploadOverlay(Dirty);
+		break;
+	case EAcDecalOverlayRead::Withdrawn:
+		HideOverlay();
+		break;
+	default:
+		break;
+	}
+}
+
+bool UAcOverlayComposite::ReadNativeDecalKeys(UAcLobbyDomain& Lobby)
 {
 	const FString Endpoint = Lobby.GetNativeDecalEndpoint();
 	if (Endpoint.IsEmpty())
@@ -167,7 +211,7 @@ void UAcOverlayComposite::UpdateNativeOverlay(UAcLobbyDomain& Lobby)
 			bRaisedOverMattekar = false;
 			PlaceOverlayWidget();
 		}
-		return;
+		return false;
 	}
 	if (DecalOverlay == nullptr)
 	{
@@ -186,7 +230,7 @@ void UAcOverlayComposite::UpdateNativeOverlay(UAcLobbyDomain& Lobby)
 		PlaceOverlayWidget();
 		if (!DecalOverlay->Open(Endpoint))
 		{
-			return;
+			return false;
 		}
 	}
 	if (!bNativeSource)
@@ -242,29 +286,7 @@ void UAcOverlayComposite::UpdateNativeOverlay(UAcLobbyDomain& Lobby)
 			});
 		}
 	}
-	if (Subsystem->IsWorldPresentationHibernated())
-	{
-		return;
-	}
-	// The sidecar draws at the viewport's size, so Decal's own placement maps one to one.
-	FVector2D ViewportSize(0.0, 0.0);
-	if (GEngine && GEngine->GameViewport)
-	{
-		GEngine->GameViewport->GetViewportSize(ViewportSize);
-	}
-	DecalOverlay->SetRequestedSize((uint32)FMath::Max(ViewportSize.X, 0.0), (uint32)FMath::Max(ViewportSize.Y, 0.0));
-	FIntRect Dirty;
-	switch (DecalOverlay->Read(*OverlayScratch, Dirty))
-	{
-	case EAcDecalOverlayRead::Updated:
-		UploadOverlay(Dirty);
-		break;
-	case EAcDecalOverlayRead::Withdrawn:
-		HideOverlay();
-		break;
-	default:
-		break;
-	}
+	return true;
 }
 
 void UAcOverlayComposite::HideOverlay()

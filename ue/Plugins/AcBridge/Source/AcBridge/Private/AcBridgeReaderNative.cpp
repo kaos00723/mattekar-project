@@ -367,6 +367,11 @@ void FAcBridgeReader::ProjectNativeUiEvents(TArrayView<FAcNativeUiEvent> NativeE
 			Event.Kind = EAcUiEventKind::FrameRateToggle;
 			continue;
 		}
+		if (std::holds_alternative<FAcNativeDecalRestart>(NativeEvent.Payload))
+		{
+			Event.Kind = EAcUiEventKind::DecalRestart;
+			continue;
+		}
 		if (const FAcNativeComponentRestockRef* Restock = std::get_if<FAcNativeComponentRestockRef>(&NativeEvent.Payload))
 		{
 			Event.Kind = EAcUiEventKind::ComponentRestock;
@@ -398,7 +403,7 @@ void FAcBridgeReader::ProjectNativeUiEvents(TArrayView<FAcNativeUiEvent> NativeE
 			Combat.bChatHidden = Feedback->bChatHidden;
 			Combat.DamageType = Feedback->DamageType;
 			Combat.Amount = Feedback->Amount;
-			Combat.HealthFraction = Feedback->HealthFraction;
+			Combat.DamageFraction = Feedback->DamageFraction;
 			Combat.HitPart = Feedback->HitPart;
 			Combat.AttackConditions = Feedback->AttackConditions;
 			Combat.Vital = Feedback->Vital;

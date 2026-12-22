@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace AcCore::RynthLink
 {
@@ -451,7 +452,17 @@ namespace AcCore::RynthLink
 		case ActionType::UseWithTarget:
 		case ActionType::CastTargeted:
 			return Reader.U32(Out.Object) && Reader.U32(Out.Second) && Out.Object && Out.Second;
+		case ActionType::RaiseVital:
+		case ActionType::RaiseAttribute:
+		case ActionType::RaiseSkill:
+			// The game's XP amounts are signed. A raise of nothing shows no advance to wait for.
+			return Reader.U32(Out.Object) && Reader.U32(Out.Second) && Out.Object && Out.Second &&
+				Out.Second <= static_cast<uint32_t>(std::numeric_limits<int32_t>::max());
+		case ActionType::TrainSkill:
+			// Zero credits is a free train.
+			return Reader.U32(Out.Object) && Reader.U32(Out.Second) && Out.Object;
 		case ActionType::Use:
+		case ActionType::Drop:
 		case ActionType::Identify:
 		case ActionType::StopViewingContents:
 			return Reader.U32(Out.Object) && Out.Object;
@@ -470,6 +481,11 @@ namespace AcCore::RynthLink
 			return Reader.U32(Out.Object) && Reader.U32(Out.Second) && Reader.I32(Out.Placement) &&
 				Reader.I32(Out.Amount) && Out.Object && Out.Second && Out.Placement >= 0 && Out.Amount > 0;
 		case ActionType::CancelAttack:
+		case ActionType::RecallLifestone:
+		case ActionType::RecallHouse:
+		case ActionType::RecallMansion:
+		case ActionType::RecallMarketplace:
+		case ActionType::RecallAllegianceHometown:
 			return true;
 		case ActionType::AnswerConfirmation:
 			return Reader.U32(Out.Object) && Reader.U32(Out.Second) && Reader.U32(Out.Third) && Out.Third <= 1;

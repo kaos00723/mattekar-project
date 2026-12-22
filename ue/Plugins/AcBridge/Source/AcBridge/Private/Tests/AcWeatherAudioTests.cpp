@@ -55,6 +55,12 @@ bool FAcWeatherSoundBankTest::RunTest(const FString&)
 		TestTrue(TEXT("It has close thunder"), !Shipped->GetThunder(EAcThunderRange::Close).IsEmpty());
 		TestTrue(TEXT("near thunder"), !Shipped->GetThunder(EAcThunderRange::Near).IsEmpty());
 		TestTrue(TEXT("and far thunder"), !Shipped->GetThunder(EAcThunderRange::Far).IsEmpty());
+		for (EAcWindBed Bed : { EAcWindBed::Breeze, EAcWindBed::Storm, EAcWindBed::Desert })
+		{
+			const FAcRuntimeSoundData* Wind = Shipped->GetWind(Bed);
+			TestTrue(TEXT("Each shipped wind bed loads and is long enough not to sound loop-y"),
+				Wind != nullptr && Wind->FrameCount >= Wind->SampleRate * 15);
+		}
 	}
 	else
 	{
@@ -88,6 +94,7 @@ bool FAcWeatherSoundBankTest::RunTest(const FString&)
 		TEXT(R"({"sounds": [{"file": "crack.wav", "role": "thunder_near"}]})"),
 		TEXT(R"({"sounds": [{"file": "bed.wav", "role": "rain"}]})"),
 		TEXT(R"({"sounds": [{"file": "bed.wav", "role": "rain"}, {"file": "bed.wav", "role": "rain"}, {"file": "crack.wav", "role": "thunder_far"}]})"),
+		TEXT(R"({"sounds": [{"file": "bed.wav", "role": "rain"}, {"file": "bed.wav", "role": "wind_breeze"}, {"file": "bed.wav", "role": "wind_breeze"}, {"file": "crack.wav", "role": "thunder_far"}]})"),
 		TEXT(R"({"sounds": [{"file": "bed.wav", "role": "rain"}, {"file": "crack.wav", "role": "hail"}]})"),
 		TEXT(R"({"sounds": [{"file": "bed.wav", "role": "rain"}, {"file": "gone.wav", "role": "thunder_far"}]})"),
 		TEXT(R"({"sounds": [{"file": "bed.wav", "role": "rain"}, {"file": "../crack.wav", "role": "thunder_far"}]})"),
@@ -216,6 +223,76 @@ bool FAcWeatherThunderRulesTest::RunTest(const FString&)
 	TestFalse(TEXT("Original View still replays it"), IsReplacedRetailWeather(0x0A00038Bu, true));
 	TestFalse(TEXT("Other world sounds are untouched"), IsReplacedRetailWeather(0x0A000316u, false));
 	TestTrue(TEXT("No rain is silent"), RainVolume(0.0f) == 0.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWeatherWindAudioRulesTest,
+	"Mattekar.Audio.Weather.WindShapingAndShelter",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWeatherWindAudioRulesTest::RunTest(const FString&)
+{
+	using namespace AcWeatherAudio;
+
+	// Calm air stays silent.
+	const FAcWindVoiceMix Calm = ShapeWind(FAcWindMixInput{});
+	TestEqual(TEXT("Calm breeze silent"), Calm.BreezeVolume, 0.0f);
+	TestEqual(TEXT("Calm storm silent"), Calm.StormVolume, 0.0f);
+	TestEqual(TEXT("Calm desert silent"), Calm.DesertVolume, 0.0f);
+
+	// Breezy day swells with gust front speed and opens filter/pitch.
+	FAcWindMixInput Lull;
+	Lull.WindStrength = 0.45f;
+	Lull.GustAirSpeedCmPerSec = 90.0f;
+	FAcWindMixInput Peak = Lull;
+	Peak.GustAirSpeedCmPerSec = 420.0f;
+	const FAcWindVoiceMix LullMix = ShapeWind(Lull);
+	const FAcWindVoiceMix PeakMix = ShapeWind(Peak);
+	TestTrue(TEXT("Gust peak swells breeze louder than lull"), PeakMix.BreezeVolume > LullMix.BreezeVolume);
+	TestTrue(TEXT("Gust peak brightens low-pass filter"), PeakMix.LowPassHz > LullMix.LowPassHz);
+	TestTrue(TEXT("Gust peak nudges pitch slightly higher"), PeakMix.Pitch > LullMix.Pitch);
+
+	// Shelter muffles volume and low-pass.
+	FAcWindMixInput Sheltered = Peak;
+	Sheltered.Shelter = 1.0f;
+	const FAcWindVoiceMix ShelteredMix = ShapeWind(Sheltered);
+	TestTrue(TEXT("Shelter attenuates breeze volume"), ShelteredMix.BreezeVolume < PeakMix.BreezeVolume * 0.35f);
+	TestTrue(TEXT("Shelter muffles low-pass to roof cutoff"), ShelteredMix.LowPassHz <= RainLowPassHz(1.0f) + 1.0f);
+
+	// Blizzard brings in storm bed and respects Winter ambience bed ownership.
+	FAcWindMixInput Blizzard;
+	Blizzard.WindStrength = 0.95f;
+	Blizzard.GustAirSpeedCmPerSec = 450.0f;
+	Blizzard.SnowIntensity = 0.90f;
+	Blizzard.bSnowClimate = true;
+	Blizzard.bWinterBedActive = true;
+	const FAcWindVoiceMix BlizzardMix = ShapeWind(Blizzard);
+	TestEqual(TEXT("Light breeze ducks completely when Winter bed owns snow ambience"), BlizzardMix.BreezeVolume, 0.0f);
+	TestTrue(TEXT("Blizzard brings in strong storm gale bed"), BlizzardMix.StormVolume > 0.35f);
+
+	// Desert climate routes to desert bed and swells in dust storms.
+	FAcWindMixInput DesertCalm;
+	DesertCalm.WindStrength = 0.35f;
+	DesertCalm.GustAirSpeedCmPerSec = 150.0f;
+	DesertCalm.bDesertClimate = true;
+	FAcWindMixInput DustStorm = DesertCalm;
+	DustStorm.WindStrength = 0.85f;
+	DustStorm.GustAirSpeedCmPerSec = 430.0f;
+	DustStorm.DustActivity = 0.85f;
+	const FAcWindVoiceMix DesertCalmMix = ShapeWind(DesertCalm);
+	const FAcWindVoiceMix DustStormMix = ShapeWind(DustStorm);
+	TestEqual(TEXT("Desert climate suppresses temperate breeze bed"), DesertCalmMix.BreezeVolume, 0.0f);
+	TestTrue(TEXT("Desert dust storm swells desert wind bed strongly"), DustStormMix.DesertVolume > DesertCalmMix.DesertVolume * 2.0f);
+
+	// Rain in a desert climate ducks dry desert wind and yields to storm wind.
+	FAcWindMixInput DesertRain = DesertCalm;
+	DesertRain.WindStrength = 0.85f;
+	DesertRain.GustAirSpeedCmPerSec = 420.0f;
+	DesertRain.RainIntensity = 0.90f;
+	DesertRain.bStormCapable = true;
+	const FAcWindVoiceMix DesertRainMix = ShapeWind(DesertRain);
+	TestEqual(TEXT("Rain in desert ducks dry desert wind bed"), DesertRainMix.DesertVolume, 0.0f);
+	TestTrue(TEXT("Desert rainstorm brings in storm wind bed"), DesertRainMix.StormVolume > 0.25f);
 	return true;
 }
 #endif

@@ -64,6 +64,8 @@ public:
 	static bool IsPresented(const UMeshComponent& Source);
 	/** Whether a town remaster draws its own model in Source's place (ReplaceSource), whatever World Art shows. */
 	static bool ReplacesSource(const UMeshComponent& Source);
+	/** Visit every addition World draws now. */
+	static void ForEachDrawnAddition(const UWorld& World, TFunctionRef<void(UStaticMeshComponent&)> Visit);
 	/** Remastered oak rig or round wall sign. Unsupported faces retain the retail sign. */
 	static void AttachShopSign(UMeshComponent& Source, uint32 SetupId, uint32 FaceTexture,
 		FName Socket = NAME_None);

@@ -57,9 +57,13 @@ namespace AcCore
 				{
 					Frames.push_back(Reader.Frame());
 				}
-				if (Reader.U32())
+				const size_t HookCount = Reader.Count(8);
+				for (size_t Hook = 0; Hook < HookCount; ++Hook)
 				{
-					return false; // The supported setup layout has no placement hooks.
+					if (!SkipDatAnimationHook(Reader))
+					{
+						return false;
+					}
 				}
 				Record.Placements.insert_or_assign(Key, std::move(Frames));
 			}

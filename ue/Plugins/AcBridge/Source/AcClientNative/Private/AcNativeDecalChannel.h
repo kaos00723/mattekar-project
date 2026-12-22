@@ -7,12 +7,13 @@
 #include "Templates/Function.h"
 #include "AcCore/AcDecalReplayLog.h"
 #include "AcCore/AcInventoryEvents.h"
+#include "AcCore/AcSimulatedEthereal.h"
 #include "AcNativeActionPipe.h"
 #include "ac_decal_action_channel.h"
 #include "ac_decal_overlay.h"
 
 namespace AcDecal { struct FNativeMessageSection; }
-namespace AcCore { struct FConfirmationEvent; struct FObjectPosition; }
+namespace AcCore { struct FConfirmationEvent; struct FObjectPosition; class FShadowState; struct FRemoteMovementSnapshot; }
 
 // Decal's BusyState for the item action awaiting the server (re/wire/decal-busy-state.md): 0 for an action
 // Decal documents no value for.
@@ -40,6 +41,9 @@ public:
 	// The player's combat-bar power, which a plugin reads as retail's requested attack power until it writes its own.
 	void PublishRequestedAttackPower(float Power);
 	void PublishPlayerPose(uint32 ObjectId, const AcCore::FObjectPosition& Position, bool bGrounded, float RunRate);
+	// Each object the simulation holds passable or solid against the server's word, as a notice (#9099).
+	void PublishSimulatedEthereal(const AcCore::FShadowState& World,
+		const std::vector<AcCore::FRemoteMovementSnapshot>& Remote, const std::vector<uint32_t>& HeldEthereal);
 	void ResetCharacter();
 	// Answers a late-attaching sidecar's request for the replay log (#5578), between messages so the log
 	// and the ring cursor describe the same point. True when it answered one: the log's size and whether it fit.
@@ -81,6 +85,8 @@ private:
 	uint32 PluginMotion = 0;
 	AcDecal::FNativeMessageSection* Ring = nullptr;
 	AcCore::FDecalReplayLog ReplayLog;
+	AcCore::FSimulatedEtherealMirror EtherealMirror;
+	std::vector<AcCore::FSimulatedEtherealChange> EtherealChanges;
 	uint32 AnsweredReplayRequest = 0;
 	void* RingMapping = nullptr;
 	// The overlay section (ac_decal_overlay.h) lives as long as the endpoint. UE's composite

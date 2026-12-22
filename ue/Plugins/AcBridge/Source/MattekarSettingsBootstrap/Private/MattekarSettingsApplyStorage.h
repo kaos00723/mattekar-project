@@ -43,6 +43,11 @@ namespace MattekarSettingsApplyStorage
 		bool* bOutStructuralConflict = nullptr);
 	bool DeleteOptional(const FString& Path, FString& OutError);
 	bool MoveNoReplace(const FString& Source, const FString& Destination, FString& OutError);
+	// MoveFileExW with Flags, retried a moment while antivirus or a backup tool holds either file
+	// (sharing, lock or transient access-denied errors). OutWin32Error is the last error on failure.
+	bool MoveFileWithRetry(const FString& Source, const FString& Destination, uint32 Flags, uint32& OutWin32Error);
+	// Win32 errors a scanner or another reader causes for a moment, worth a short retry.
+	bool IsTransientFileError(uint32 Win32Error);
 	bool RestoreQuarantine(
 		const FString& Root,
 		const FString& Suffix,

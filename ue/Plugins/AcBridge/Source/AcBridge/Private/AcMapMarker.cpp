@@ -4,6 +4,7 @@
 #include "AcMapCoordinates.h"
 #include "Containers/StringConv.h"
 #include "Dom/JsonObject.h"
+#include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
@@ -271,23 +272,16 @@ namespace
 	bool ReadBoundedMarkerDocument(const FString& Path, TArray<uint8>& OutBytes, FString& OutError)
 	{
 		OutBytes.Reset();
-		TUniquePtr<IFileHandle> Handle(FPlatformFileManager::Get().GetPlatformFile().OpenRead(*Path));
-		if (!Handle)
-		{
-			OutError = FString::Printf(TEXT("cannot open %s"), *Path);
-			return false;
-		}
-		const int64 Size = Handle->Size();
-		if (Size <= 0 || Size > FAcMapMarkerStore::MaximumDocumentBytes)
+		const int64 Size = IFileManager::Get().FileSize(*Path);
+		if (Size == 0 || Size > FAcMapMarkerStore::MaximumDocumentBytes)
 		{
 			OutError = TEXT("marker document size is outside the bounded envelope");
 			return false;
 		}
-		OutBytes.SetNumUninitialized(static_cast<int32>(Size));
-		if (!Handle->Read(OutBytes.GetData(), Size))
+		if (!AcUtil::AcReadFileWithRetry(Path, OutBytes, FAcMapMarkerStore::MaximumDocumentBytes) || OutBytes.IsEmpty())
 		{
 			OutBytes.Reset();
-			OutError = TEXT("cannot read the bounded marker document");
+			OutError = FString::Printf(TEXT("cannot read %s"), *Path);
 			return false;
 		}
 		return true;
@@ -595,7 +589,10 @@ bool FAcMapMarkerStore::Load(FString& OutDiagnostic)
 		}
 		else
 		{
-			Diagnostic = FString::Printf(TEXT("Marker file rejected; no markers loaded: %s; recovery unavailable: %s"),
+			// The file exists but neither it nor its recovery copy loaded: its markers are unknown, not
+			// absent, so an edit must not publish over them (#9059).
+			bWritable = false;
+			Diagnostic = FString::Printf(TEXT("Marker file rejected; no markers loaded and saving is off: %s; recovery unavailable: %s"),
 				*Error, *BackupError);
 		}
 	}

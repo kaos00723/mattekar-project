@@ -34,33 +34,13 @@ public sealed partial class ChannelInstaller
         }
     }
 
-    /// <summary>Rename source over target, also when target is read-only: Windows refuses that,
-    /// and under Proton every name of a Local-set file reports read-only once activation seals it
-    /// (Wine keeps the seal as Unix mode bits, #7802). The attribute belongs to the file, so
-    /// clearing it lifts it from the file's other names too; nothing rewrites those in place.</summary>
-    internal static void ReplaceName(string source, string target)
-    {
-        try
-        {
-            File.Move(source, target, overwrite: true);
-        }
-        catch (UnauthorizedAccessException) when (ClearReadOnly(target))
-        {
-            File.Move(source, target, overwrite: true);
-        }
-    }
-
-    private static bool ClearReadOnly(string path)
-    {
-        FileInfo info = new(path);
-        if (!info.Exists || info.Attributes.HasFlag(FileAttributes.ReparsePoint)
-            || !info.Attributes.HasFlag(FileAttributes.ReadOnly))
-        {
-            return false;
-        }
-        info.Attributes &= ~FileAttributes.ReadOnly;
-        return true;
-    }
+    /// <summary>Rename source over target, also when target is read-only or denies overwrite:
+    /// Windows refuses that, and under Proton every name of a Local-set file reports read-only
+    /// once activation seals it (Wine keeps the seal as Unix mode bits, #7802). The attribute
+    /// belongs to the file, so clearing it lifts it from the file's other names too; nothing
+    /// rewrites those in place.</summary>
+    internal static void ReplaceName(string source, string target) =>
+        CacheAccess.ReplaceFile(source, target, restoreOnFailure: true);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -85,6 +65,7 @@ public sealed partial class ChannelInstaller
         {
             RecurseSubdirectories = true,
             AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = true,
         };
         foreach (string path in Directory.EnumerateFiles(versionDirectory, "*" + TemporarySuffix, walk))
         {
@@ -93,7 +74,7 @@ public sealed partial class ChannelInstaller
             if (dot >= 0 && name.Length - dot - 1 == 32 && Guid.TryParseExact(name[(dot + 1)..], "N", out _)
                 && !listed.Contains(path))
             {
-                File.Delete(path);
+                CacheAccess.DeleteOrSetAsideFile(path);
             }
         }
     }
@@ -175,29 +156,36 @@ public sealed partial class ChannelInstaller
     // on its worker and avoid scheduling a continuation for each disk read.
     private static bool HasInstalledContent(string path, ReleaseFile file, CancellationToken ct)
     {
-        using FileStream? stream = OpenContentOfExpectedSize(path, file, asynchronous: false);
-        if (stream is null)
-        {
-            return false;
-        }
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(TransferBufferBytes);
         try
         {
-            using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            while (true)
+            using FileStream? stream = OpenContentOfExpectedSize(path, file, asynchronous: false);
+            if (stream is null)
             {
-                ct.ThrowIfCancellationRequested();
-                int read = stream.Read(buffer);
-                if (read == 0)
+                return false;
+            }
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(TransferBufferBytes);
+            try
+            {
+                using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                while (true)
                 {
-                    return Convert.ToHexStringLower(digest.GetHashAndReset()) == file.Sha256;
+                    ct.ThrowIfCancellationRequested();
+                    int read = stream.Read(buffer);
+                    if (read == 0)
+                    {
+                        return Convert.ToHexStringLower(digest.GetHashAndReset()) == file.Sha256;
+                    }
+                    digest.AppendData(buffer.AsSpan(0, read));
                 }
-                digest.AppendData(buffer.AsSpan(0, read));
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
             }
         }
-        finally
+        catch (Exception exception) when (CacheAccess.IsAccessDenied(exception))
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            return false;
         }
     }
 }

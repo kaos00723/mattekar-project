@@ -640,6 +640,30 @@ namespace AcCore
 		return ETransitionState::Okay;
 	}
 
+	bool FSphereTransition::OverlapsObject(const FTransitionCollisionObject& Object)
+	{
+		// The body stays where it stands: a placement-style clearance query against this one object, as solid.
+		FTransitionCollisionObject Solid = Object;
+		Solid.bEthereal = false;
+		return CollideObject(Solid, ECollisionPass::Clearance, false) != ETransitionState::Okay;
+	}
+
+	bool FSphereTransitionWorld::OverlapsObject(const FTransitionCollisionObject& Object,
+		const FTransitionPosition& Position, const FDatSphere& Sphere, const std::optional<FDatSphere>& SecondarySphere) const
+	{
+		if (!IsValidSphere(Sphere) || (SecondarySphere && !IsValidSphere(*SecondarySphere)))
+		{
+			return false;
+		}
+		FSphereTransitionInput Input{};
+		Input.Start = Position;
+		Input.Target = Position;
+		Input.Sphere = Sphere;
+		Input.SecondarySphere = SecondarySphere;
+		FSphereTransition Transition(*this, Input);
+		return Transition.OverlapsObject(Object);
+	}
+
 	ETransitionState FSphereTransition::Collide(uint32_t Id, ECollisionPass Pass, bool bWasInContact)
 	{
 		if (World.IsHouseEntryBlocked(Id, Current, Input, CollisionNormal))

@@ -8,7 +8,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 sys.path.insert(0,str(HERE.parents[1]))
 from tools.world_art.cloud_scenery_catalog import (
-    MOSS_BLOOMS,SOURCE,ROUTES,asset_root,atlas_count,atlas_owner,validate_source)
+    MOSS_BLOOMS,SILVER,SOURCE,ROUTES,SPOTTED_FANS,asset_root,atlas_count,atlas_owner,validate_source)
 from import_shared_town_art import save_material
 import preview_cloud_dark_mound as mound
 import preview_cloud_vegetation as vegetation
@@ -22,9 +22,12 @@ def import_maps(setup,level):
         stem = ('mound' if setup=='020003E3' else 'lod'+str(level))+'_'+channel
         # Each setup can import the shared maps even before its siblings exist.
         owner = atlas_owner(setup,channel)
+        # Existing silver materials reference the old shared maps in the amber folder.
+        folder = '02000A37' if setup==SILVER and channel!='base' else owner
         task = unreal.AssetImportTask()
         for key,value in dict(filename=str(SOURCE/owner/(stem+'.png')),
-                destination_path=asset_root(setup)+'/Textures/'+owner,destination_name='T_'+stem,
+                destination_path=asset_root(setup)+'/Textures/'+('Tidal/' if setup in SPOTTED_FANS else '')+folder,
+                destination_name='T_'+stem,
                 automated=True,replace_existing=True,save=False,factory=unreal.TextureFactory()).items():
             task.set_editor_property(key,value)
         unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])

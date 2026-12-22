@@ -14,7 +14,6 @@
 #include "AcSandEntrance.h"
 #include "AcFireComponent.h"
 #include "AcGiantMushroomLightComponent.h"
-#include "AcVegetationWindDomain.h"
 #include "AcPrefabLightService.h"
 #include "AcWinterWindowLightComponent.h"
 #include "AcSeasonDrifts.h"
@@ -86,20 +85,18 @@
 #include "AcDefaultAnimatedSceneryComponent.h"
 #include "AcRestingPropSettleComponent.h"
 #include "AcWallMountClearanceComponent.h"
-#include "AcDungeonAmbientChannels.h"
 #include "AcWorldStreamerHelpers.h"
+#include "AcHangingFacing.h"
 #include "AcBridgeSubsystem.h"
 #include "AcAssetLibrary.h"
 #include "AcObjectMirror.h"
 #include "AcEffectsDomain.h"
-#include "AcEnvCellEnclosure.h"
 #include "AcFrameContext.h"
 #include "AcPresentationFrameDomain.h"
 #include "AcLightingController.h"
 #include "AcParticlePresentation.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcManifest.h"
-#include "Util/AcMeshCollision.h"
 
 #include "Components/MeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -691,7 +688,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 			AcUtil::AcWorldToUe(AcWorld, World));
 	};
 	auto PlaceMesh = [&](UStaticMesh* MeshAsset, const FVector& AcPos, const FQuat& AcRot,
-		bool bApplyDepthNudge = false) -> AActor*
+		bool bApplyDepthNudge = false, uint32 ModelId = 0) -> AActor*
 	{
 		if (MeshAsset == nullptr) { return nullptr; } // not imported -> skip (no placeholder)
 		const FTransform SpawnTransform = PlacementTransform(AcPos, AcRot);
@@ -699,8 +696,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 		Params.ObjectFlags |= RF_Transient;
 		const bool bActorProfile = AcWorldStreamerPrivate::StreamProfileEnabled();
 		const double ActorT0 = bActorProfile ? FPlatformTime::Seconds() : 0.0;
-		AActor* Actor = World->SpawnActor<AActor>(
-			AActor::StaticClass(), SpawnTransform, Params);
+		AActor* Actor = World->SpawnActor<AActor>(AActor::StaticClass(), SpawnTransform, Params);
 		const double ActorTSpawn = bActorProfile ? FPlatformTime::Seconds() : 0.0;
 		if (Actor == nullptr) { return nullptr; }
 		if (bSurfaceBuildingCell) { Actor->Tags.Add(UAcFireComponent::ShelteredActorTag); }
@@ -737,7 +733,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 		{
 			Mesh->SetCustomPrimitiveDataFloat(AcInteriorCellAmbientCpdIndex, InteriorAmbient);
 		}
-		AcUtil::EnableCameraCollision(Mesh); // configure before registration so the body builds once
+		AcWorldStreamerPrivate::ConfigureCellReceiver(*Mesh, FullCellId, ModelId);
 		const double ActorTConfigured = bActorProfile ? FPlatformTime::Seconds() : 0.0;
 		Mesh->RegisterComponent();
 		if (bActorProfile)
@@ -891,7 +887,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 				if (bSurfaceBuildingCell) { AcLogCottage::Attach(*Mesh, C->ShapeKey); }
 				if (bSurfaceBuildingCell) { AcCanvasPavilion::Attach(*Mesh, C->ShapeKey); }
 				if (bSurfaceBuildingCell) { AcGharundimTent::Attach(*Mesh, C->ShapeKey); }
-				if (bSurfaceBuildingCell) { FinishCragstoneStructure(*Mesh, C->ShapeKey, &C->Surfaces); }
+				if (bSurfaceBuildingCell) { FinishCragstoneStructure(*Mesh, C->ShapeKey, &C->Surfaces, FullCellId); }
 				AcSandEntrance::Attach(*Mesh, C->ShapeKey, &C->Surfaces);
 				if (bSurfaceBuildingCell) { AcSharedFortifications::Attach(*Mesh, C->ShapeKey); }
 				if (bSurfaceBuildingCell) { AcCastleFortifications::Attach(*Mesh, C->ShapeKey); }
@@ -929,6 +925,8 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 			}
 			continue;
 		}
+		FVector StaticPosition{EForceInit::ForceInit};
+		if (!AcWorldStreamerPrivate::ResolveStaticPosition(S, *PropMesh, *C, *Assets, DatRoom ? DatRoom->GetMesh() : nullptr, StaticPosition)) { continue; }
 		if (AcWorldStreamerPrivate::IsSkyScaleBuildingRoomStatic(bSurfaceBuildingCell, PropMesh->GetBounds().SphereRadius))
 		{
 			UE_LOG(LogAcWorldStream, Log, TEXT("envcells: cell 0x%08X static 0x%08X reaches %.0f m from its origin; a building room shows it only through its portals, so it is not drawn"),
@@ -937,11 +935,11 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 		}
 		if (IsDefaultAnimationPending(S.ModelId))
 		{
-			// The rig left residency after the readiness pass; place this static once it rebuilds.
-			--Pending->NextStaticIndex;
+			--Pending->NextStaticIndex; // Retry once the rig rebuilds.
 			return false;
 		}
-		AActor* Prop = PlaceMesh(PropMesh, S.AcPos, S.AcRot);
+		const FQuat Presentation = AcHangingFacing::PresentationRotation(S, C, *PropMesh);
+		AActor* Prop = PlaceMesh(PropMesh, StaticPosition, Presentation, /*bApplyDepthNudge=*/false, S.ModelId);
 		if (bProfile)
 		{
 			++Profile.Statics;
@@ -951,7 +949,7 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 		{
 			if (UStaticMeshComponent* Mesh = Prop->FindComponentByClass<UStaticMeshComponent>())
 			{
-				AcWorldStreamerPrivate::TagSourceModel(*Mesh, S.ModelId);
+				AcWorldStreamerPrivate::ConfigureStaticModel(*Mesh, S.ModelId);
 				if (S.ModelId == 0x020001BC && C->ShapeKey == 0x034E0011 && bSurfaceBuildingCell && CanDressSharedRoom(C->ShapeKey)) { Prop->Tags.Add(AcFixtureLight::LongReachLampTag); }
 				// Before any presenter: a dungeon's statics keep the dungeon's ambient policy.
 				if (C->TryGetSeenOutside(bCellSeenOutside) && !bCellSeenOutside)
@@ -961,7 +959,8 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 				UAcDefaultAnimatedSceneryComponent* Animated = PresentDefaultAnimation(*Mesh, S.ModelId);
 				UMeshComponent& Presented = Animated != nullptr
 					? static_cast<UMeshComponent&>(*Animated) : static_cast<UMeshComponent&>(*Mesh);
-				AcWorldStreamerPrivate::SelectStaticAmbient(*PropMesh, *Mesh, Presented, /*bInDungeonCell=*/false); // tagged above
+				AcWorldStreamerPrivate::SelectStaticAmbient(*PropMesh, S.ModelId, *Mesh, Presented,
+					AcWorldStreamerPrivate::EStaticPlace::Room); // a dungeon cell is tagged above
 				if (Animated != nullptr)
 				{
 					ApplySurfaceWeatherMaterials(Animated, FullCellId >> 16,
@@ -998,14 +997,9 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 				if (AcHoltburgTradeProps::IsTradeProp(S.ModelId) && CanDressSharedBuilding(S.ModelId)) { AcHoltburgTradeProps::Attach(*Mesh, S.ModelId, C->Surfaces, S.AcPos); }
 				if (CanDressSharedBuilding(S.ModelId)) { AcCottageInterior::AttachStructure(*Mesh, S.ModelId); }
 				if (bSurfaceBuildingCell && CanDressSharedBuilding(S.ModelId)) { AcGeneralStore::AttachStructure(*Mesh, C->ShapeKey, S.ModelId); AcHoltburgInteriors::AttachStructure(*Mesh, S.ModelId); }
-				// An item's world Setup as a static (a smith's wall) draws its item, yielding to the owners above (#4291).
-				UAcItemReplacementComponent::Attach(*Mesh, S.ModelId, 0, false, false);
-				ApplySurfaceWeatherMaterials(Mesh, FullCellId >> 16,
-					0.0f, /*SnowBindingClass=*/2);
-				if (VegetationWind && C->TryGetSeenOutside(bCellSeenOutside) && !bCellSeenOutside && !AcEnvCellEnclosure::IsBuildingRoom(State().EnvCellsByCell, FullCellId)) // a dungeon, not a building's basement
-				{
-					VegetationWind->AddEnclosedWorldArt(*Mesh);
-				}
+				// An item as a static (a smith's wall, a dungeon's) draws its item, yielding to the owners above (#4291, #9069).
+				UAcItemReplacementComponent::AttachStatic(*Mesh, S.ModelId);
+				ApplyCellStaticMaterials(*Mesh, *C, FullCellId);
 			}
 			if (Effects)
 			{

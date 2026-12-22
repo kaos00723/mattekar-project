@@ -150,11 +150,6 @@ bool FAcNativeSessionWorker::StageSalvageItemLocked(uint32 ItemId, bool bPreview
 		OutReason = SalvageRefusalText(Refusal);
 		return false;
 	}
-	if (Candidate.GetStagedItems().size() > AC_CRAFTING_MAX_ITEMS)
-	{
-		OutReason = TEXT("The salvage strip is full.");
-		return false;
-	}
 	if (!bPreview)
 	{
 		Salvage = std::move(Candidate);
@@ -258,10 +253,6 @@ AcCore::RynthLink::EActionStatus FAcNativeSessionWorker::RunRynthSalvage(
 		}
 
 		const bool bMatchingPanel = SalvageTool == Action.Object;
-		if (bMatchingPanel && Action.Items.size() > AC_CRAFTING_MAX_ITEMS)
-		{
-			return EActionStatus::Refused;
-		}
 		const bool bAllowMultiple = !bMatchingPanel || IsPlayerOptionEnabled(AC_PLAYER_OPTION_SALVAGE_MULTIPLE);
 		const std::map<uint32, AcCore::FSalvageItemView> Items = ProjectSalvageItems(WorldState);
 		AcCore::FSalvagePanel Candidate;
@@ -324,16 +315,69 @@ void FAcNativeSessionWorker::SetSalvageResultLocked(uint64 RequestId, uint32 Ter
 	SalvageResult.error_code = ErrorCode;
 }
 
-static const TCHAR* SalvageSkillName(uint32 SkillId)
+static FString SalvageSkillName(uint32 SkillId, const AcCore::FQualityTables* Tables)
 {
+	if (Tables)
+	{
+		const auto Skill = Tables->Skills.find(SkillId);
+		if (Skill != Tables->Skills.end() && !Skill->second.Name.empty())
+		{
+			return UTF8_TO_TCHAR(Skill->second.Name.c_str());
+		}
+	}
 	switch (SkillId)
 	{
 	case 18u: return TEXT("Item Tinkering");
 	case 28u: return TEXT("Weapon Tinkering");
 	case 29u: return TEXT("Armor Tinkering");
 	case 30u: return TEXT("Magic Item Tinkering");
-	default: return nullptr;
+	case 40u: return TEXT("Salvaging");
+	default: return TEXT("Unknown");
 	}
+}
+
+// Retail's chat text for a salvage result (0x5663C0): what was obtained in one line, then what was not suitable, or
+// that nothing came of it.
+static TArray<FString> SalvageResultLines(const AcCore::FSalvageResult& Result, const AcCore::FQualityTables* Tables,
+	const AcCore::FShadowState& World)
+{
+	TArray<FString> Lines;
+	FString Obtained;
+	for (size_t Index = 0; Index < Result.Materials.size(); ++Index)
+	{
+		const AcCore::FSalvagedMaterial& Material = Result.Materials[Index];
+		const std::string Name = AcCore::GetMaterialName(Material.Material);
+		Obtained += FString::Printf(TEXT("%s%d %s (ws %.2f)"),
+			!Index ? TEXT("") : Index + 1 == Result.Materials.size() ? TEXT(" and ") : TEXT(", "),
+			Material.Units, Name.empty() ? TEXT("Unknown") : UTF8_TO_TCHAR(Name.c_str()), Material.Workmanship);
+	}
+	if (!Obtained.IsEmpty())
+	{
+		FString& Line = Lines.Add_GetRef(FString::Printf(TEXT("You obtain %s using your knowledge of %s."), *Obtained,
+			*SalvageSkillName(Result.SkillId, Tables)));
+		if (Result.AugmentationBonus)
+		{
+			Line += FString::Printf(TEXT(" Your augmentation has given you a return bonus of %d%%!"), Result.AugmentationBonus);
+		}
+	}
+	FString Unsuitable;
+	for (const uint32 Id : Result.UnsalvageableItems)
+	{
+		if (const AcCore::FPublicWeenieDesc* Description = FindDescription(World, Id))
+		{
+			Unsuitable += (Unsuitable.IsEmpty() ? TEXT(": ") : TEXT(", "));
+			Unsuitable += UTF8_TO_TCHAR(Description->Name.Text.c_str());
+		}
+	}
+	if (!Unsuitable.IsEmpty())
+	{
+		Lines.Add(FString::Printf(TEXT("The following were not suitable for salvaging%s."), *Unsuitable));
+	}
+	if (Result.Materials.empty() && Result.UnsalvageableItems.empty())
+	{
+		Lines.Add(TEXT("Salvaging Failed!"));
+	}
+	return Lines;
 }
 
 void FAcNativeSessionWorker::ObserveSalvage(const AcCore::FInboundMessage& Message)
@@ -343,21 +387,12 @@ void FAcNativeSessionWorker::ObserveSalvage(const AcCore::FInboundMessage& Messa
 	{
 		FScopeLock Lock(&UpdateMutex);
 		const AcCore::FSalvageResult& Result = std::get<AcCore::FSalvageResult>(Event->Payload);
-		if (const TCHAR* SkillName = SalvageSkillName(Result.SkillId))
+		for (FString& Text : SalvageResultLines(Result, QualityTables ? &*QualityTables : nullptr, WorldState))
 		{
-			for (const AcCore::FSalvagedMaterial& Material : Result.Materials)
-			{
-				const std::string_view Name = AcCore::GetMaterialName(Material.Material);
-				if (Material.Units <= 0 || Name.empty() || !FMath::IsFinite(Material.Workmanship))
-				{
-					continue;
-				}
-				FAcNativeGameplayText Line;
-				Line.Text = FString::Printf(TEXT("You obtain %d %s (ws %.2f) using your knowledge of %s."),
-					Material.Units, UTF8_TO_TCHAR(Name.data()), Material.Workmanship, SkillName);
-				Line.ChatType = 0;
-				AppendUiEvent({MoveTemp(Line)});
-			}
+			FAcNativeGameplayText Line;
+			Line.Text = MoveTemp(Text);
+			Line.ChatType = 0;
+			AppendUiEvent({MoveTemp(Line)});
 		}
 		if (bAwaitingSalvageResult)
 		{

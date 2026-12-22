@@ -131,6 +131,7 @@ bool FMattekarSettingsUntouchedProfileTest::RunTest(const FString&)
 			Trimmed.StartsWith(TEXT("bItemTooltipComparison=")) ||
 			Trimmed.StartsWith(TEXT("ExamineSpellDescriptions=")) ||
 			Trimmed.StartsWith(TEXT("bDungeonMapRevealAll=")) ||
+			Trimmed.StartsWith(TEXT("bLetScreenTurnOff=")) ||
 			Trimmed.StartsWith(TEXT("bWindowDocking=")) ||
 			Trimmed.StartsWith(TEXT("bOpenInventoryWhenLooting=")) ||
 			Trimmed.StartsWith(TEXT("bHudLayoutLocked=")) ||

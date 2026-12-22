@@ -284,8 +284,28 @@ face. Their back winding, where authored, is a separate entry.
   with no texture coordinate transform. U and V both wrap. The straw's
   authored UVs span U 0.887 to 2.113 and V -1.036 to 0.036 in stock row
   order. The clamped quad above spans the unit square on both axes.
-  Original View wraps a placed indexed clip-map section when its UVs
-  leave the unit square, preserving clamp at the edges of a single tile.
+
+  The address is the slot's wrap bit from mesh construction (0x59F0B0, see
+  [room-shell texture sampling](original-view-indoor.md#room-shell-texture-sampling)),
+  for DXT5 and indexed clip maps alike. A survey of every GfxObj slot with a
+  Base1ClipMap surface in the retail portal DAT (384 DXT5, 1506 indexed) found
+  the bit set exactly where the slot's UVs leave the unit square, with no
+  exception either way. Original View therefore decides per section from
+  the UVs, for placed, scenery and outdoor landblock-static clip maps: wrap
+  outside the unit square, clamp for a single tile. A single tile drawn
+  with wrap shows a thin line along its transparent edge (the evergreen
+  Setup 0x020002D3). The iron grate GfxObj 0x010018E0 (surface 0x08000492,
+  DXT5, UVs 0 to 3 by 0 to 5) wraps; the Academy flower below clamps. The
+  scenery models include both kinds.
+
+  Outdoor landblock statics take the deferred route too, with the authored
+  image. The dispatcher (0x59E5B0) picks the list from the batch's surface
+  flags alone and never sees what kind of object owns the mesh, and every
+  outdoor part reaches it through `CPhysicsPart::Draw`. Matched retail frames
+  agree for the evergreen Setup 0x020002D3, the tiled grid fence 0x02000897
+  in landblock 0xC160 and the tiled fern 0x02000254 in 0x1343 (issue 9237).
+  Drawn as ordinary alpha-tested batches they came out fatter and darker,
+  with fewer gaps. The outdoor draw keeps the landscape fog.
 
   The Academy flower GfxObj 0x0100113A uses Base1ClipMap surface
   0x080011AB and a 128x128 DXT5 source image. At the saved EnvCell

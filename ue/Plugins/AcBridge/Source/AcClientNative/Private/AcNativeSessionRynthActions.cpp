@@ -6,6 +6,7 @@
 #include "AcNativeCombat.h"
 #include "AcNativeDecalChannel.h"
 #include "AcNativeGameplay.h"
+#include "AcNativeInventory.h"
 #include "AcNativeRynthLink.h"
 #include "Misc/ScopeLock.h"
 
@@ -67,6 +68,26 @@ static bool IsRynthUse(uint32 Type)
 static bool IsRynthCast(uint32 Type)
 {
 	return Type == RynthActionTypes::CastUntargeted || Type == RynthActionTypes::CastTargeted;
+}
+
+// The player's own command for a recall, or null for any other action.
+static const TCHAR* RynthRecallCommand(uint32 Type)
+{
+	switch (Type)
+	{
+	case RynthActionTypes::RecallLifestone:
+		return TEXT("/lifestone");
+	case RynthActionTypes::RecallMarketplace:
+		return TEXT("/marketplace");
+	case RynthActionTypes::RecallHouse:
+		return TEXT("/house recall");
+	case RynthActionTypes::RecallMansion:
+		return TEXT("/house mansion_recall");
+	case RynthActionTypes::RecallAllegianceHometown:
+		return TEXT("/allegiance hometown");
+	default:
+		return nullptr;
+	}
 }
 
 static uint32 RynthPayloadWord(const uint8_t* Payload, size_t Index)
@@ -144,6 +165,14 @@ RynthActionStatus FAcNativeSessionWorker::RunRynthAction(const AcCore::RynthLink
 	{
 		return RynthActionStatus::Refused;
 	}
+	if (const TCHAR* Recall = RynthRecallCommand(Action.Type))
+	{
+		// As the typed command, behind the player's earlier lines; the server decides whether the recall starts.
+		// A logoff starts under this lock: one that came since the check above drops the queue, so it is refused.
+		FScopeLock Lock(&UpdateMutex);
+		return bCharacterLogoffRequested.load() ? RynthActionStatus::Refused
+			: RynthStatusOf(SubmitChatCommand(Recall, 0, true));
+	}
 	AcCore::FInventoryIntent Intent{};
 	switch (Action.Type)
 	{
@@ -214,12 +243,26 @@ RynthActionStatus FAcNativeSessionWorker::RunRynthAction(const AcCore::RynthLink
 	}
 	case RynthActionTypes::Salvage:
 		return RunRynthSalvage(Action, Now);
+	case RynthActionTypes::RaiseVital:
+	case RynthActionTypes::RaiseAttribute:
+	case RynthActionTypes::RaiseSkill:
+	case RynthActionTypes::TrainSkill:
+		return RunRynthAdvance(Action, Now);
 	case RynthActionTypes::Use:
 		Intent = {AcCore::EInventoryIntent::Use, Action.Object};
 		break;
 	case RynthActionTypes::UseWithTarget:
 		Intent = {AcCore::EInventoryIntent::UseOnTarget, Action.Object, Action.Second};
 		break;
+	case RynthActionTypes::Drop:
+	{
+		// The game's drop names only the item: the whole stack goes, where a smaller amount would be a split.
+		FScopeLock Lock(&UpdateMutex);
+		Intent.Kind = AcCore::EInventoryIntent::Drop;
+		Intent.ItemId = Action.Object;
+		Intent.Quantity = AcNativeStackCount(WorldState, Action.Object);
+		break;
+	}
 	case RynthActionTypes::PutItemInContainer:
 		Intent.Kind = AcCore::EInventoryIntent::Move;
 		Intent.ItemId = Action.Object;

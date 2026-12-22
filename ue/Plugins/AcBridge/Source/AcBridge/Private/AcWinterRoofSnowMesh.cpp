@@ -28,6 +28,7 @@ namespace
 		TArray<float> GradientX;
 		TArray<float> GradientY;
 		TArray<float> Depth; // the slab's depth; 0 where none lies
+		TArray<float> EdgeDistance;
 		TArray<float> HalfWidth; // per surface label: its widest inscribed half-width, in cells
 		TArray<uint8> Border; // a separately placed post or rail stands on this cell's top
 		bool bHasBorders = false;
@@ -221,7 +222,7 @@ static int32 SnowLabelSurfaces(FSnowField& Field)
 }
 
 // Each surface's widest inscribed half-width: a chamfer distance from its own edge, its largest value.
-static void SnowMeasureWidths(FSnowField& Field, int32 SurfaceCount)
+static void SnowMeasureWidths(FSnowField& Field, int32 SurfaceCount, bool bKeepDistance)
 {
 	constexpr float Diagonal = 1.41421356f;
 	TArray<float> Distance;
@@ -267,6 +268,10 @@ static void SnowMeasureWidths(FSnowField& Field, int32 SurfaceCount)
 		{
 			Field.HalfWidth[Field.Surface[Index]] = FMath::Max(Field.HalfWidth[Field.Surface[Index]], Distance[Index]);
 		}
+	}
+	if (bKeepDistance)
+	{
+		Field.EdgeDistance = MoveTemp(Distance);
 	}
 }
 
@@ -415,6 +420,18 @@ static float SnowCellDepth(const FSnowField& Field, int32 X, int32 Y, const AcWi
 	// Summed value noise huddles around its middle: stretch it so the full swing is reached. A drift swells the
 	// slab further than a hollow thins it, so the cap stays whole on the shallow pitches.
 	const float Swing = FMath::Clamp((0.65f * Drift + 0.35f * Lump - 0.5f) * 3.5f, -1.0f, 1.0f);
+	if (Settings.bStretchedHide)
+	{
+		// The wind scours a ragged margin, especially on the high strained corners.
+		const float Inset = Field.EdgeDistance[Index] * Field.Cell - 19.0f - 14.0f * Swing;
+		if (Inset <= 0.0f)
+		{
+			return 0.0f;
+		}
+		const float DriftDepth = Depth * (1.0f + 0.34f * Swing) + FMath::Min(Settings.MaxBuildupCm, Above);
+		return Settings.Affinity * FMath::Lerp(2.7f, FMath::Max(DriftDepth, 3.0f),
+			FMath::SmoothStep(0.0f, 38.0f, Inset));
+	}
 	if (Field.IsNarrow(Field.Surface[Index]))
 	{
 		const float WidthCm = 2.0f * Field.HalfWidth[Field.Surface[Index]] * Field.Cell;
@@ -1116,7 +1133,7 @@ bool AcWinterRoofSnowMesh::Build(TConstArrayView<FTriangle> Triangles, const FSe
 		SnowRasterize(Field, Triangle, Settings.BareSlope);
 	}
 	const int32 SurfaceCount = SnowLabelSurfaces(Field);
-	SnowMeasureWidths(Field, SurfaceCount);
+	SnowMeasureWidths(Field, SurfaceCount, Settings.bStretchedHide);
 	// The slab rests on the courses' upper lips, not their mean, so no course edge pokes through a thin slab.
 	// Stay within StepMax so a riser cliff inside a connected surface never lifts a lower tread onto the next.
 	const float StepMax = SnowStepMax(Field.Cell);
@@ -1300,6 +1317,12 @@ bool AcWinterRoofSnowMesh::Build(TConstArrayView<FTriangle> Triangles, const FSe
 		Vertex.Normal = FVector(Normal);
 		Vertex.Tangent = FProcMeshTangent(FVector((Across - Normal * FVector3f::DotProduct(Normal, Across)).GetSafeNormal()), false);
 		Vertex.Color = Mesh.Colors[Index];
+		if (Settings.bStretchedHide && Vertex.Color.A == 255)
+		{
+			// The slab master uses A >= 0.5 for roof and A as the specular
+			// facet weight. Subdue resolved grid glints on these low shelters.
+			Vertex.Color.A = 140;
+		}
 		Vertex.UV0 = FVector2D(Mesh.Positions[Index].X / 100.0f, Mesh.Positions[Index].Y / 100.0f);
 		OutSection.ProcVertexBuffer.Add(Vertex);
 		OutSection.SectionLocalBox += Vertex.Position;

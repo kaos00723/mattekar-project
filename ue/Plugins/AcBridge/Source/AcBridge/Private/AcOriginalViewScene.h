@@ -131,6 +131,7 @@ namespace AcOriginalView
 		TArray<FString> UnexpectedAssets;
 		TArray<FString> MeshArchives;
 #endif
+		bool PrefersStandardObjectTextures(const FAcFrameContextV2& Context) const;
 		bool AppendRooms(const FRoomViews& Views, const FAcFrameContextV2& Context, const FVector& Camera,
 			const FVector& Forward, FFrame& OutFrame, FFrameTexturePins& OutTexturePins,
 			AcOriginalViewScenePrivate::FObjectDrawReport* Report);

@@ -41,7 +41,14 @@ bool FAcNativeSessionWorker::CopyTitles(uint32& InOutRevision, FAcNativeTitleSna
 	Out = {};
 	Out.PlayerId = CharacterId;
 	Out.DisplayTitleId = Titles->DisplayTitleId;
-	Out.TitleIds.Append(Titles->TitleIds.data(), static_cast<int32>(Titles->TitleIds.size()));
+	// A server's list may repeat a title or hold a zero, which retail's list skips.
+	for (const uint32 TitleId : Titles->TitleIds)
+	{
+		if (TitleId)
+		{
+			Out.TitleIds.AddUnique(TitleId);
+		}
+	}
 	InOutRevision = TitleRevision;
 	return true;
 }

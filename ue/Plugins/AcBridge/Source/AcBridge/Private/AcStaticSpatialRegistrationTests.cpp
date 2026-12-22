@@ -4,7 +4,10 @@
 #include "AcStaticSnowBindingService.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AcAssetLibrary.h"
 #include "Components/StaticMeshComponent.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcStaticSpatialRegistrationTest,
@@ -96,6 +99,8 @@ bool FAcStaticSpatialRegistrationTest::RunTest(const FString& Parameters)
 
 	UAcSurfaceResponseDomain* CapDomain = NewObject<UAcSurfaceResponseDomain>();
 	CapDomain->EnvironmentSpatialService.BeginFrame(7, 3, true);
+	// Two groups together outnumber the crowd a full streaming window brings (39,318 seen, #9184).
+	constexpr uint32 CapGroupPlacements = 30000;
 	TArray<FAcStaticSnowPlacementSample> CapPlacements;
 	for (uint32 Index = 0; Index < 3; ++Index)
 	{
@@ -105,16 +110,16 @@ bool FAcStaticSpatialRegistrationTest::RunTest(const FString& Parameters)
 		Placement.StreamGeneration = 1;
 		Placement.LandblockWord = 0x2234;
 		Placement.PlacementId = Index + 1;
-		Placement.GroupPlacementCount = 8192;
+		Placement.GroupPlacementCount = CapGroupPlacements;
 		Placement.SpatialKind = EAcStaticSnowSpatialKindV1::HismGroup;
 		CapPlacements.Add(Placement);
 	}
 	CapDomain->BoundStaticSnowPlacements = MoveTemp(CapPlacements);
 	CapDomain->StaticBindingsRevision = 1;
 	CapDomain->ReconcileStaticSpatialRegistrations();
-	TestEqual(TEXT("bounded admission fills the placement budget"),
+	TestEqual(TEXT("the budget holds a crowded streaming window"),
 		CapDomain->EnvironmentSpatialService.GetStatus().RegisteredPlacementCount,
-		UAcSurfaceResponseDomain::MaxStaticSpatialPlacements);
+		2 * CapGroupPlacements);
 	TestEqual(TEXT("bounded admission keeps two fitting groups active"),
 		CapDomain->ActiveStaticSpatialGroupKeys.Num(), 2);
 	TestTrue(TEXT("stable admission order keeps the first hashed group"),
@@ -128,7 +133,7 @@ bool FAcStaticSpatialRegistrationTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("caller counts expected over-cap group omissions"),
 		CapDomain->StaticSpatialCapOmissionCount, uint64{1});
 	TestEqual(TEXT("caller counts expected over-cap placement omissions"),
-		CapDomain->StaticSpatialCapOmittedPlacementCount, uint64{8192});
+		CapDomain->StaticSpatialCapOmittedPlacementCount, uint64{CapGroupPlacements});
 
 	const uint64 ReplacedGroupKey = 0x223400000001ull;
 	const uint64 OldCapSerial = CapDomain->StaticSpatialRegistrationHandles.FindChecked(
@@ -149,7 +154,7 @@ bool FAcStaticSpatialRegistrationTest::RunTest(const FString& Parameters)
 			ReplacedGroupKey).RegistrationSerial != OldCapSerial);
 	TestEqual(TEXT("full-cap replacement preserves the placement charge"),
 		CapDomain->EnvironmentSpatialService.GetStatus().RegisteredPlacementCount,
-		UAcSurfaceResponseDomain::MaxStaticSpatialPlacements);
+		2 * CapGroupPlacements);
 	TestEqual(TEXT("full-cap replacement does not become a service rejection"),
 		CapDomain->EnvironmentSpatialService.GetStatus().RegistrationCapRejectCount, uint64{0});
 
@@ -330,6 +335,38 @@ bool FAcStaticSnowBindingDeltaTest::RunTest(const FString& Parameters)
 		Domain->StaticSpatialDesiredRegistrations.Num(), 2);
 	TestFalse(TEXT("removed history becomes inactive without being erased"),
 		Domain->StaticSnowHistory.FindChecked(Key1).bBound);
+
+	// #9184: a placement the budget leaves out must not wear its last history for good.
+	UAcWorldStreamer* CrowdedStreamer = NewObject<UAcWorldStreamer>();
+	UAcSurfaceResponseDomain* Crowded = NewObject<UAcSurfaceResponseDomain>();
+	Crowded->Streamer = CrowdedStreamer;
+	Crowded->Assets = NewObject<UAcAssetLibrary>();
+	TArray<UStaticMeshComponent*> Neighbours;
+	for (uint32 PlacementId = 1; PlacementId <= 2; ++PlacementId)
+	{
+		UStaticMeshComponent* Neighbour = Neighbours.Add_GetRef(NewObject<UStaticMeshComponent>(CrowdedStreamer));
+		FAcStaticSnowBinding Binding;
+		Binding.Component = Neighbour;
+		Binding.MaterialInstances.Add(UMaterialInstanceDynamic::Create(
+			UMaterial::GetDefaultMaterial(MD_Surface), CrowdedStreamer));
+		Binding.StableGroupKey = UAcWorldStreamer::StaticSnowKey(0x4444, PlacementId);
+		Binding.StreamGeneration = 1;
+		Binding.GroupPlacementCount = UAcSurfaceResponseDomain::MaxStaticSpatialPlacements;
+		Binding.History = 0.6f;
+		Binding.Mode = 2;
+		CrowdedStreamer->AddStaticSnowBinding(0x4444, PlacementId, MoveTemp(Binding));
+	}
+	Crowded->EnvironmentSpatialService.BeginFrame(7, 3, true);
+	Crowded->UpdateStaticSnowHistory();
+	for (const UStaticMeshComponent* Neighbour : Neighbours)
+	{
+		const FAcStaticSnowBinding* Binding = CrowdedStreamer->StaticSnow->FindBindingForComponent(*Neighbour);
+		if (!TestNotNull(TEXT("the neighbour is bound"), Binding)) { continue; }
+		const bool bAdmitted = Crowded->ActiveStaticSpatialGroupKeys.Contains(Binding->StableGroupKey);
+		TestEqual(TEXT("only a placement within the budget keeps its own history"), Binding->Mode, uint8{bAdmitted ? uint8{2} : uint8{1}});
+		TestEqual(TEXT("bare ground clears the old snow either way"), Binding->History, 0.0f);
+	}
+	TestEqual(TEXT("the budget holds one of the two"), Crowded->ActiveStaticSpatialGroupKeys.Num(), 1);
 	return true;
 }
 

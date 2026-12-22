@@ -49,7 +49,7 @@ class DatSnapshotTests(unittest.TestCase):
         self.assertEqual([], dat_snapshot.held_for_writing(self.dat, NAMES))
         with dat_snapshot.readable_dats(self.dat, NAMES, self.work) as readable:
             self.assertEqual(self.dat, readable)
-        self.assertFalse((self.work / dat_snapshot.SNAPSHOT_DIRECTORY).exists())
+        self.assertEqual([], list(self.work.glob(f"{dat_snapshot.SNAPSHOT_DIRECTORY}*")))
 
     def test_a_held_dat_is_read_from_a_private_copy(self):
         held = self.dat / "client_cell_1.dat"
@@ -73,7 +73,24 @@ class DatSnapshotTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "kept changing"):
                 with dat_snapshot.readable_dats(self.dat, NAMES, self.work):
                     pass
-        self.assertFalse((self.work / dat_snapshot.SNAPSHOT_DIRECTORY).exists())
+        self.assertEqual([], list(self.work.glob(f"{dat_snapshot.SNAPSHOT_DIRECTORY}*")))
+
+    def test_a_leftover_snapshot_that_cannot_be_removed_does_not_block_the_copy(self):
+        # #9055: a killed or elevated run can leave dat-snapshot holding a file this run cannot delete.
+        leftover = self.work / dat_snapshot.SNAPSHOT_DIRECTORY
+        leftover.mkdir()
+        (leftover / "client_portal.dat").write_bytes(b"stale")
+        import _winapi
+        stuck = _winapi.CreateFile(str(leftover / "client_portal.dat"), 0x80000000, 0, _winapi.NULL, 3, 0,
+                                   _winapi.NULL)
+        try:
+            with held_like_acclient(self.dat / "client_portal.dat"):
+                with dat_snapshot.readable_dats(self.dat, NAMES, self.work) as readable:
+                    self.assertNotEqual(leftover, readable)
+                    self.assertEqual((self.dat / "client_portal.dat").read_bytes(),
+                                     (readable / "client_portal.dat").read_bytes())
+        finally:
+            _winapi.CloseHandle(stuck)
 
     def test_not_enough_room_for_the_copy_says_so(self):
         full = mock.Mock(free=0)

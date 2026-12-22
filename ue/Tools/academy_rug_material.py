@@ -5,12 +5,14 @@ import unreal
 
 
 def build(material, textures, shader, gain=1.0, tint=(.88,.95,1.06), desaturation=.18):
+    """Populate the graph in the caller's batch, before its weather stage."""
+    from material_graph_edit import clear_expressions, quiet
     library = unreal.MaterialEditingLibrary
-    library.delete_all_material_expressions(material)
-    material.set_editor_property('two_sided',True)
-    material.set_editor_property('used_with_instanced_static_meshes',True)
-    material.set_editor_property('blend_mode',unreal.BlendMode.BLEND_OPAQUE)
-    material.set_editor_property('dithered_lod_transition',True)
+    clear_expressions(material)
+    quiet(material, 'two_sided', True)
+    quiet(material, 'used_with_instanced_static_meshes', True)
+    quiet(material, 'blend_mode', unreal.BlendMode.BLEND_OPAQUE)
+    quiet(material, 'dithered_lod_transition', True)
 
     def expression(kind, **properties):
         node = library.create_material_expression(material,kind)
@@ -58,8 +60,4 @@ def build(material, textures, shader, gain=1.0, tint=(.88,.95,1.06), desaturatio
     library.connect_material_property(custom,'Roughness',unreal.MaterialProperty.MP_ROUGHNESS)
     specular = expression(unreal.MaterialExpressionConstant,r=.15)
     library.connect_material_property(specular,'',unreal.MaterialProperty.MP_SPECULAR)
-    library.recompile_material(material)
-    errors = unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(material)
-    if errors:
-        raise RuntimeError('Rug material compile failed: '+str(errors))
     return material

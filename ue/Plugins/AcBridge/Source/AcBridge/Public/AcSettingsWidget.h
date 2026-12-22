@@ -358,6 +358,9 @@ private:
 	void AddExamineSpellDescriptionsRow();
 	/** ADR 0058: the dungeon map reveal row in Interface (AcSettingsWidgetDungeonMap.cpp). */
 	void AddDungeonMapRevealAllRow();
+	/** Graphics' Let the Screen Turn Off row (AcSettingsWidgetScreenSleep.cpp, #9170). */
+	void AddLetScreenTurnOffRow();
+	void RefreshLetScreenTurnOffRow(const FMattekarLocalSettingsValues& Draft, const FMattekarLocalSettingsValues& Committed);
 	/** Interface's Window Docking row (AcSettingsWidgetWindowDocking.cpp). */
 	void AddWindowDockingRow();
 	void ClearWindowDockingRowWidgets();
@@ -732,6 +735,7 @@ private:
 	UFUNCTION() void HandleEnableFindTargetChanged(bool bChecked);
 	UFUNCTION() void HandleCompassImpassableChanged(bool bChecked);
 	UFUNCTION() void HandleCompassContourChanged(bool bChecked);
+	UFUNCTION() void HandleLetScreenTurnOffChanged(bool bChecked);
 	UFUNCTION() void HandleWindowDockingChanged(bool bChecked);
 	UFUNCTION() void HandleOpenInventoryWhenLootingChanged(bool bChecked);
 	UFUNCTION() void HandleLowHealthWarningThresholdChanged(float Value);
@@ -1033,6 +1037,7 @@ private:
 	/** Their rows, shown only while IsAcuiDraftTheme: only the ACUI Compass draws the land they layer. */
 	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> CompassImpassableRow = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> CompassContourRow = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> LetScreenTurnOffCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> WindowDockingCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiCheckBox> OpenInventoryWhenLootingCheckBox = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UAcUiSlider> LowHealthWarningThresholdSlider = nullptr;

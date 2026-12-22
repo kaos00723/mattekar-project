@@ -201,7 +201,6 @@ bool TAcNativeSessionWorkerTestAccess<FAcNativeCharacterAdvanceTest>::Run(FAcNat
 	Test.TestFalse(TEXT("Only one advancement can be pending"), Worker.RequestCharacterAdvance(Request, Sequence));
 	// The transport is absent in this fixture. Start at the post-send boundary and feed its decoded server replies.
 	Worker.PendingCharacterAdvance->SentQuote = AcCore::FCharacterAdvanceQuote{{0, 0, 0}, 1, 110};
-	Worker.PendingCharacterAdvance->BeforeXp = 1100;
 	Worker.PendingCharacterAdvance->Deadline = 15.0;
 	const auto InboundUpdate = [&Worker](uint32 Opcode, std::initializer_list<uint32> Words, double Now)
 	{
@@ -218,52 +217,79 @@ bool TAcNativeSessionWorkerTestAccess<FAcNativeCharacterAdvanceTest>::Run(FAcNat
 	InboundUpdate(0x02CF, {2, 990, 0}, 6.0);
 	Test.TestFalse(TEXT("Balance alone cannot confirm a raise"), Worker.CopyCharacterAdvanceResult(Cursor, Result));
 	InboundUpdate(0x02E3, {1, 1, 90, 110}, 7.0);
-	Test.TestTrue(TEXT("Both server updates confirm the raise"), Worker.CopyCharacterAdvanceResult(Cursor, Result));
+	Test.TestTrue(TEXT("The target's update confirms the raise"), Worker.CopyCharacterAdvanceResult(Cursor, Result));
 	Test.TestEqual(TEXT("The response belongs to this operation"), Result.Request.RequestId, Request.RequestId);
-	Test.TestEqual(TEXT("Exact progress confirms success"), Result.State, static_cast<uint32>(AC_CHARACTER_TERMINAL_SUCCEEDED));
+	Test.TestEqual(TEXT("The target's progress is a success"), Result.State, static_cast<uint32>(AC_CHARACTER_TERMINAL_SUCCEEDED));
 
 	// #8679: XP earned meanwhile (or another raise spending) moves the balance off the exact cost. The target's own
-	// exact progress, with the balance updated, still confirms the raise at once instead of timing out into a pause.
+	// progress still confirms the raise at once instead of timing out into a pause.
 	Request.RequestId = 3;
 	if (!Test.TestTrue(TEXT("A second raise enters the pending slot"), Worker.RequestCharacterAdvance(Request, Sequence)))
 	{
 		return false;
 	}
 	Worker.PendingCharacterAdvance->SentQuote = AcCore::FCharacterAdvanceQuote{{1, 110, 0}, 1, 167};
-	Worker.PendingCharacterAdvance->BeforeXp = 990;
 	Worker.PendingCharacterAdvance->Deadline = 30.0;
 	InboundUpdate(0x02CF, {2, 990 - 167 + 40, 0}, 21.0);
 	Test.TestFalse(TEXT("A drifted balance alone cannot confirm a raise"), Worker.CopyCharacterAdvanceResult(Cursor, Result));
 	InboundUpdate(0x02E3, {1, 2, 90, 277}, 22.0);
-	Test.TestTrue(TEXT("The target's exact progress confirms the drifted raise"), Worker.CopyCharacterAdvanceResult(Cursor, Result));
+	Test.TestTrue(TEXT("The target's progress confirms the drifted raise"), Worker.CopyCharacterAdvanceResult(Cursor, Result));
 	Test.TestEqual(TEXT("Drifted balance still succeeds"), Result.State, static_cast<uint32>(AC_CHARACTER_TERMINAL_SUCCEEDED));
 
-	// The target landed but the balance read back as it was (earned XP made up the cost): not confirmed at once, but at
-	// the deadline the target's exact progress settles it as a success rather than an unconfirmed raise.
-	Request.RequestId = 4;
-	if (!Test.TestTrue(TEXT("A third raise enters the pending slot"), Worker.RequestCharacterAdvance(Request, Sequence)))
+	// #9040: a custom server charges its own price, or none, so neither the invested XP nor the ranks need match the
+	// quote, and the balance need not move.
+	const auto BeginAdvance = [&](uint32 Operation, uint32 Target, const AcCore::FCharacterAdvanceQuote& Quote)
+	{
+		++Request.RequestId;
+		Request.Operation = Operation;
+		Request.TargetId = Target;
+		if (!Test.TestTrue(TEXT("The advancement enters the pending slot"), Worker.RequestCharacterAdvance(Request, Sequence)))
+		{
+			return false;
+		}
+		Worker.PendingCharacterAdvance->SentQuote = Quote;
+		Worker.PendingCharacterAdvance->Deadline = 50.0;
+		return true;
+	};
+	const auto TestApplied = [&](const TCHAR* What)
+	{
+		Test.TestTrue(FString::Printf(TEXT("%s ends the wait"), What), Worker.CopyCharacterAdvanceResult(Cursor, Result));
+		Test.TestEqual(FString::Printf(TEXT("%s is a success"), What), Result.State,
+			static_cast<uint32>(AC_CHARACTER_TERMINAL_SUCCEEDED));
+	};
+	if (!BeginAdvance(AC_CHARACTER_OPERATION_RAISE_ATTRIBUTE_1, 1, {{2, 277, 0}, 1, 100}))
 	{
 		return false;
 	}
-	Worker.PendingCharacterAdvance->SentQuote = AcCore::FCharacterAdvanceQuote{{2, 277, 0}, 1, 100};
-	Worker.PendingCharacterAdvance->BeforeXp = 990 - 167 + 40;
-	Worker.PendingCharacterAdvance->Deadline = 40.0;
-	InboundUpdate(0x02E3, {1, 3, 90, 377}, 35.0);
-	Test.TestFalse(TEXT("An unmoved balance waits for the deadline"), Worker.CopyCharacterAdvanceResult(Cursor, Result));
-	Worker.PumpCharacterAdvance(41.0);
-	Test.TestTrue(TEXT("The deadline ends the raise"), Worker.CopyCharacterAdvanceResult(Cursor, Result));
-	Test.TestEqual(TEXT("The target's exact progress is a success"), Result.State,
-		static_cast<uint32>(AC_CHARACTER_TERMINAL_SUCCEEDED));
+	InboundUpdate(0x02E3, {1, 3, 90, 300}, 31.0);
+	TestApplied(TEXT("A raise at the server's own price"));
+	if (!BeginAdvance(AC_CHARACTER_OPERATION_RAISE_ATTRIBUTE_1, 1, {{3, 300, 0}, 1, 100}))
+	{
+		return false;
+	}
+	InboundUpdate(0x02E3, {1, 4, 90, 300}, 32.0);
+	TestApplied(TEXT("A free raise"));
+
+	Worker.QualityTables->Skills.emplace(7, AcCore::FSkillFormula{});
+	Worker.QualityTables->Skills.emplace(47, AcCore::FSkillFormula{});
+	if (!BeginAdvance(AC_CHARACTER_OPERATION_TRAIN_SKILL, 7, {{0, 0, AC_CHARACTER_CLASS_UNTRAINED}, 0, 0}))
+	{
+		return false;
+	}
+	InboundUpdate(0x02DD, {7, 0x00010000, AC_CHARACTER_CLASS_TRAINED, 0, 0, 0, 0, 0}, 33.0);
+	TestApplied(TEXT("A free train"));
+	if (!BeginAdvance(AC_CHARACTER_OPERATION_TRAIN_SKILL, 47, {{0, 0, AC_CHARACTER_CLASS_UNTRAINED}, 0, 6}))
+	{
+		return false;
+	}
+	InboundUpdate(0x02DD, {47, 0x00010005, AC_CHARACTER_CLASS_SPECIALIZED, 526, 10, 0, 0, 0}, 34.0);
+	TestApplied(TEXT("A train straight to specialized with starting XP"));
 
 	// A raise the target never shows stays unresolved at the deadline: the action may still be on its way.
-	Request.RequestId = 5;
-	if (!Test.TestTrue(TEXT("A fourth raise enters the pending slot"), Worker.RequestCharacterAdvance(Request, Sequence)))
+	if (!BeginAdvance(AC_CHARACTER_OPERATION_RAISE_ATTRIBUTE_1, 1, {{4, 300, 0}, 1, 100}))
 	{
 		return false;
 	}
-	Worker.PendingCharacterAdvance->SentQuote = AcCore::FCharacterAdvanceQuote{{3, 377, 0}, 1, 100};
-	Worker.PendingCharacterAdvance->BeforeXp = 990 - 167 + 40;
-	Worker.PendingCharacterAdvance->Deadline = 50.0;
 	Worker.PumpCharacterAdvance(51.0);
 	Test.TestTrue(TEXT("The deadline ends an unanswered raise"), Worker.CopyCharacterAdvanceResult(Cursor, Result));
 	Test.TestEqual(TEXT("An unchanged target is unresolved, not refused"), Result.State,

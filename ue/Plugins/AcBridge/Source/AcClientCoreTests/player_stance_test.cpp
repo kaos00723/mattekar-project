@@ -200,7 +200,8 @@ int main()
 
 		const uint32_t BowDeep = MotionCommand::FindAnimationEmote("bOWDeePSTAtE");
 		assert(BowDeep == MotionCommand::BowDeepState);
-		assert(MotionCommand::FindAnimationEmote("bowdeep") == 0);
+		assert(MotionCommand::FindAnimationEmote("BowDeep") == 0x1300007Du);
+		assert(MotionCommand::FindAnimationEmote("WalkForward") == 0);
 		assert(!MotionCommand::IsAnimationEmote(0x13000004u));
 		assert(MotionCommand::IsAnimationEmote(MotionCommand::FindAnimationEmote("ATOYOT")));
 		assert(MotionCommand::IsAnimationEmote(MotionCommand::FindAnimationEmote("YMCA")));

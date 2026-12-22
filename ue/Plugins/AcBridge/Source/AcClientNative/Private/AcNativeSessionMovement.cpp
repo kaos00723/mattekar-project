@@ -506,6 +506,12 @@ void FAcNativeSessionWorker::PumpMovement(double Now)
 	AnnounceForgottenObjects();
 	std::vector<AcCore::FRemoteMovementSnapshot> RemoteSnapshot;
 	RemoteMovement.CollectSnapshots(RemoteSnapshot);
+	if (Decal)
+	{
+		std::vector<uint32_t> HeldEthereal;
+		PlayerMovement.CopyHeldEthereal(HeldEthereal);
+		Decal->PublishSimulatedEthereal(WorldState, RemoteSnapshot, HeldEthereal);
+	}
 #if WITH_EDITOR
 	TraceNativeMotionFrame(PlayerMovement, RemoteMovement, RemoteSnapshot);
 #endif

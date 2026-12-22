@@ -17,9 +17,8 @@ namespace AcTargetedUse
 	inline constexpr int64 SalvageBagType = 0x40000000;
 
 	/**
-	 * A salvage bag short of its full units: the server refuses every recipe it takes part in ("The
-	 * material is not complete!"). Retail still lets it pick a target; Mattekar refuses it before target
-	 * mode (F3b, a deliberate improvement).
+	 * A salvage bag short of its full units. ACE refuses it in every recipe ("The material is not
+	 * complete!"), but the server decides (#9046): this only tints its meter and words that refusal.
 	 */
 	inline bool IsIncompleteSalvage(const FAcUiInventoryItem& Item)
 	{

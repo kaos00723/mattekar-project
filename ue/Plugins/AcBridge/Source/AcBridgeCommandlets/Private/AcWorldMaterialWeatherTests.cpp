@@ -98,14 +98,19 @@ bool FAcWorldMaterialWeatherSweepTest::RunTest(const FString&)
 	{
 		UMaterial* Material = Cast<UMaterial>(Data.GetAsset());
 		const FString Package = Data.PackageName.ToString();
-		if (!Material || !AcWorldMaterialWeather::IsInScope(*Material, Package)) { continue; }
-		++InScope;
-		if (const FString Problem = AcWorldMaterialWeather::Check(*Material, Package); !Problem.IsEmpty())
+		if (!Material) { continue; }
+		// The weather rule covers lit opaque and masked masters. A tier-gated master of any blend mode
+		// needs its set: a translucent one passes the save hook by (#9185).
+		if (AcWorldMaterialWeather::IsInScope(*Material, Package))
 		{
-			AddError(Problem);
-			continue;
+			++InScope;
+			if (const FString Problem = AcWorldMaterialWeather::Check(*Material, Package); !Problem.IsEmpty())
+			{
+				AddError(Problem);
+				continue;
+			}
+			Pending += AcWorldMaterialWeather::GetExemption(*Material) == TEXT("Exempt:pending-backfill") ? 1 : 0;
 		}
-		Pending += AcWorldMaterialWeather::GetExemption(*Material) == TEXT("Exempt:pending-backfill") ? 1 : 0;
 		if (!AcWorldMaterialWeather::HasTierGates(*Material)) { continue; }
 		++Gated;
 		const UMaterialInstanceConstant* Tier =
@@ -117,7 +122,7 @@ bool FAcWorldMaterialWeatherSweepTest::RunTest(const FString&)
 		}
 	}
 	TestTrue(TEXT("the sweep found world masters"), InScope > 0 && Gated > 0);
-	AddInfo(FString::Printf(TEXT("%d lit world masters, %d tier-gated, %d still pending-backfill"),
+	AddInfo(FString::Printf(TEXT("%d lit world masters, %d tier-gated masters, %d still pending-backfill"),
 		InScope, Gated, Pending));
 	return true;
 }

@@ -16,7 +16,6 @@ namespace AcCore
 	inline constexpr uint32_t CharacterCreateMessageType = 0xF656;
 	inline constexpr size_t MaximumCharacterNameBytes = 32;
 	inline constexpr int32_t MinimumCreationAttribute = 10;
-	inline constexpr int32_t MaximumCreationAttribute = 100;
 
 	// Strength, endurance, coordination, quickness, focus, self.
 	using FCreationAttributes = std::array<int32_t, 6>;

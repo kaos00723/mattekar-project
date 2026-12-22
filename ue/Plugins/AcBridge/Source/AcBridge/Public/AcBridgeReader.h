@@ -530,7 +530,9 @@ private:
 	bool ReadBridgeTradeSession(uint32& InOutSequence, FAcTradeSessionState& Out) const;
 	static bool DecodeVendorSnapshot(const AcVendorSnapshot* Snapshot, uint32 BridgeEpoch,
 		uint32& InOutSequence, FAcVendorSnapshotState& Out);
-	static bool DecodeTradeSnapshot(const AcTradeSession* Snapshot, FAcTradeSessionState& Out);
+	/** The offers come from the two lists, not from the snapshot's fixed arrays. */
+	static bool DecodeTradeSnapshot(const AcTradeSession& Snapshot, TConstArrayView<AcInventoryNode> SelfItems,
+		TConstArrayView<AcInventoryNode> PartnerItems, FAcTradeSessionState& Out);
 	bool ReadBridgeHousing(uint32& InOutSequence, FAcHousingSnapshotState& Out,
 		bool* OutRejected = nullptr) const;
 	bool ReadBridgeHousingProfile(uint32& InOutSequence, FAcHousingProfileState& Out,

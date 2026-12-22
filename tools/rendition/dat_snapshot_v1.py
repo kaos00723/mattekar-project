@@ -11,8 +11,10 @@ nothing holds them (the usual case) the export reads the folder itself and nothi
 from __future__ import annotations
 
 import contextlib
+import secrets
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 SNAPSHOT_DIRECTORY = "dat-snapshot"
@@ -62,9 +64,28 @@ def _copy(source: Path, target: Path) -> None:
         shutil.copyfileobj(reader, writer, 8 << 20)
 
 
+def _new_snapshot_directory(work_dir: Path) -> Path:
+    """A fresh folder for the copy. Earlier copies (a killed run, or files an elevated run or a
+    scanner kept) are removed where they can be, and never block this one (#9055); a work folder
+    this account cannot write in falls back to the system temporary folder."""
+    try:
+        earlier = list(work_dir.glob(f"{SNAPSHOT_DIRECTORY}*"))
+    except OSError:
+        earlier = []
+    for folder in earlier:
+        shutil.rmtree(folder, ignore_errors=True)
+    try:
+        work_dir.mkdir(parents=True, exist_ok=True)
+        # One attempt: on Windows tempfile.mkdtemp retries a denied folder thousands of times.
+        snapshot = work_dir / f"{SNAPSHOT_DIRECTORY}-{secrets.token_hex(8)}"
+        snapshot.mkdir()
+        return snapshot
+    except OSError as error:
+        print(f"[cookless] {work_dir} cannot hold the copy ({error}); using the temporary folder", flush=True)
+        return Path(tempfile.mkdtemp(prefix=f"mattekar-{SNAPSHOT_DIRECTORY}-"))
+
+
 def _take(dat: Path, names: list[str], snapshot: Path) -> None:
-    shutil.rmtree(snapshot, ignore_errors=True)
-    snapshot.mkdir(parents=True)
     needed = sum((dat / name).stat().st_size for name in names)
     free = shutil.disk_usage(snapshot).free
     if free < needed + FREE_SPACE_MARGIN_BYTES:
@@ -92,7 +113,7 @@ def readable_dats(dat, names, work_dir):
         yield dat
         return
     present = [name for name in names if (dat / name).is_file()]
-    snapshot = Path(work_dir) / SNAPSHOT_DIRECTORY
+    snapshot = _new_snapshot_directory(Path(work_dir))
     print(f"[cookless] {', '.join(held)} held open by another program (a running Asheron's Call); "
           f"reading a copy in {snapshot}", flush=True)
     try:

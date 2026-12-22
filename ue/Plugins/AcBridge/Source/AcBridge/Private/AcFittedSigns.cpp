@@ -1,7 +1,7 @@
 #include "AcFittedSigns.h"
-#include "AcDungeonAmbientChannels.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcRemasterSourceMaterials.h"
+#include "AcWallArtAmbient.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture.h"
@@ -47,8 +47,18 @@ const FSoftObjectPath* ShopModel(uint32 Texture)
 	return Texture == GoldenBird ? &Projecting : nullptr;
 }
 
+FSoftObjectPath ShopRelief(uint32 Texture)
+{
+	if (ShopModel(Texture) != &Bracket)
+	{
+		return FSoftObjectPath();
+	}
+	return FSoftObjectPath(FString::Printf(
+		TEXT("/Game/Mattekar/Rendition/WorldArt/Signs/Gharundim/T_%08X_Relief.T_%08X_Relief"), Texture, Texture));
+}
+
 bool Mount(UMeshComponent& Source, FName Socket, const FSoftObjectPath& Model, UTexture& Painting,
-	uint32 BannerSetup)
+	uint32 BannerSetup, UTexture* Relief)
 {
 	UStaticMesh* Mesh = Cast<UStaticMesh>(Model.ResolveObject());
 	UMaterialInterface* Hidden = Cast<UMaterialInterface>(Mask.ResolveObject());
@@ -62,6 +72,10 @@ bool Mount(UMeshComponent& Source, FName Socket, const FSoftObjectPath& Model, U
 	// Actor-owned so the mirror wraps the painting in the same weather as the metal.
 	UMaterialInstanceDynamic* Paint = UMaterialInstanceDynamic::Create(Master, Source.GetOwner());
 	Paint->SetTextureParameterValue(TEXT("Painting"), &Painting);
+	if (Relief)
+	{
+		Paint->SetTextureParameterValue(TEXT("Relief"), Relief);
+	}
 	// Flanking stone sampled clear of the ink, in setup order from Baishi through Yanshi.
 	static constexpr FColor Stone[] = {
 		{140, 148, 107}, {98, 103, 49}, {62, 93, 82}, {102, 83, 57}, {99, 105, 66},
@@ -79,7 +93,8 @@ bool Mount(UMeshComponent& Source, FName Socket, const FSoftObjectPath& Model, U
 		return false;
 	}
 	Visual->SetMaterial(Face, Paint);
-	AcDungeonAmbientChannels::SelectProp(*Visual);
+	// The round shop sign is one Setup for every shop. A banner names its own.
+	AcWallArtAmbient::Select(*Visual, Model == Bracket ? 0x020005C5u : BannerSetup);
 	AcUtil::OptOutOfCameraCollision(*Visual);
 	AcRemasterSourceMaterials::Visit(Source, [&Source, Hidden](int32 Slot)
 	{

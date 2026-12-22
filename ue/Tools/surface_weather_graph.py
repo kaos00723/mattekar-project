@@ -29,6 +29,103 @@ def _const(mat, value, x, y):
     return node
 
 
+# The object runoff stage's Custom node. recompose_object_runoff.py finds the saved masters by this
+# description and swaps their code for RUNOFF_CODE, so the two stay one definition.
+RUNOFF_DESCRIPTION = "Object-anchored gravity-steered roof runoff"
+RUNOFF_CODE = """
+[branch] if (UniformGate <= 0.001) return float4(0.0, 0.0, 0.0, 0.0);
+if (Gate <= 0.001) return float4(0.0, 0.0, 0.0, 0.0);
+float3 N = normalize(WorldNormal);
+float SlopeSin = saturate(length(N.xy));
+float RoofGate = smoothstep(0.12, 0.50, N.z);
+float SlopeGate = smoothstep(0.04, 0.15, SlopeSin);
+float3 Gravity = float3(0.0, 0.0, -1.0);
+float3 DownRaw = Gravity - N * dot(Gravity, N);
+float DownLength = length(DownRaw);
+float3 DownWorld = DownLength > 1.0e-4 ? DownRaw / DownLength : float3(1.0, 0.0, 0.0);
+float3 AcrossWorld = normalize(cross(N, DownWorld));
+float3 LocalPos = WorldPos - AnchorPos;
+// Distance down the flow, from height. On a plane this is dot(LocalPos, DownWorld) plus a constant;
+// on a round roof pivoted on its axis that dot is zero everywhere (#8995), which froze the meander
+// and the travelling pulse.
+float U = -LocalPos.z / max(SlopeSin, 0.30);
+// The lane coordinate is measured from a point pushed out from the anchor along the downhill
+// azimuth, snapped to 8 sectors (#8995). On a plane this shifts the lanes by a constant. On a round
+// roof pivoted on its axis dot(LocalPos, AcrossWorld) alone is zero everywhere, so the lanes
+// collapsed into rings. From the pushed point it grows with the azimuth, so they run radially.
+// Near a sector edge the next sector's lanes fade in so no seam shows. Each sector draws its own
+// lane phase and spacing from a hash of its index (taken modulo 8, so the atan2 wrap does not
+// change it), and lanes vary in width and break along their length, so the sectors do not
+// repeat one stripe each.
+// A wall's downhill is straight down, with no azimuth; atan2(0, 0) is undefined, so it takes a fixed one.
+float DownFlatLength = length(DownWorld.xy);
+float2 DownFlat = DownFlatLength > 1.0e-4 ? DownWorld.xy / DownFlatLength : float2(1.0, 0.0);
+float SectorPosition = atan2(DownFlat.y, DownFlat.x) * (8.0 / 6.2831853);
+float SectorNear = floor(SectorPosition + 0.5);
+float SectorOffset = SectorPosition - SectorNear;
+float SectorNext = SectorNear + (SectorOffset >= 0.0 ? 1.0 : -1.0);
+float NextWeight = 0.5 * smoothstep(0.32, 0.5, abs(SectorOffset));
+float4 Result = float4(0.0, 0.0, RoofGate, 0.0);
+float Active = Gate * RoofGate * SlopeGate;
+[unroll] for (int Sample = 0; Sample < 2; ++Sample)
+{
+    float Sector = Sample == 0 ? SectorNear : SectorNext;
+    float Weight = Sample == 0 ? 1.0 - NextWeight : NextWeight;
+    float SectorAngle = Sector * (6.2831853 / 8.0);
+    [branch] if (Weight <= 0.0)
+    {
+        continue;
+    }
+    float SectorIndex = Sector - 8.0 * floor(Sector * 0.125);
+    float SectorPhase = frac(sin((SectorIndex + 7.31) * 47.853) * 43758.5453);
+    float SectorSpacing = frac(sin((SectorIndex + 29.17) * 63.719) * 43758.5453);
+    float LaneFrequency = 0.0180 * lerp(0.80, 1.25, SectorSpacing);
+    float3 LaneOrigin = 900.0 * float3(cos(SectorAngle), sin(SectorAngle), 0.0);
+    float V = dot(LocalPos - LaneOrigin, AcrossWorld) + SectorPhase * 349.0;
+    float LaneCell = floor(V * LaneFrequency / 6.2831853 + 0.25) + SectorIndex * 101.0;
+    float ShapeRandom = frac(sin((LaneCell + 17.13) * 12.9898) * 43758.5453);
+    float CurveRandom = frac(sin((LaneCell + 53.71) * 78.233) * 43758.5453);
+    float WidthRandom = frac(sin((LaneCell + 91.37) * 39.425) * 43758.5453);
+    float CurveFrequency = lerp(0.0034, 0.0062, CurveRandom);
+    float CurveAmount = lerp(0.35, 0.88, ShapeRandom);
+    float Meander = sin(U * CurveFrequency + CurveRandom * 6.2831853) * CurveAmount
+        + sin(U * lerp(0.0075, 0.0115, ShapeRandom) + WidthRandom * 6.2831853) * 0.18;
+    float LaneWave = saturate(0.5 + 0.5 * sin(V * LaneFrequency + Meander));
+    float TimingRandom = frac(sin(LaneCell * 12.9898) * 43758.5453);
+    // About a quarter of the lanes run thin, and about half break into lengths along the flow. The
+    // choice hashes the cell centred on the meandering crest, whose edges fall where the lane is dry,
+    // so it never switches across a wet lane.
+    float CrestCell = floor((V * LaneFrequency + Meander) / 6.2831853 + 0.25) + SectorIndex * 101.0;
+    float CrestRandom = frac(sin((CrestCell + 61.29) * 24.113) * 43758.5453);
+    // Two unrelated waves set the gaps, so they do not fall at a fixed pitch, and a lane narrows
+    // into each gap rather than stopping square.
+    float BreakFrequency = lerp(0.008, 0.016, frac(CrestRandom * 7.13));
+    float BreakWave = sin(U * BreakFrequency + CrestRandom * 40.0)
+        + 0.5 * sin(U * BreakFrequency * 1.73 + CrestRandom * 23.0);
+    float Lengths = frac(CrestRandom * 3.71) > 0.45 ? smoothstep(-1.10, 0.90, BreakWave) : 1.0;
+    float LaneExponent = lerp(12.0, 22.0, frac(CrestRandom * 5.31))
+        * (CrestRandom > 0.74 ? 2.4 : 1.0) * lerp(4.0, 1.0, Lengths);
+    float LaneStrength = lerp(0.62, 1.0, frac(CrestRandom * 11.7)) * Lengths;
+    float Lane = pow(LaneWave, LaneExponent) * LaneStrength;
+    float PhaseOffset = TimingRandom + sin(V * 0.0031) * 0.08;
+    float Phase = frac(U * 0.0011 - Time * 0.28 + PhaseOffset);
+    float Head = smoothstep(0.02, 0.10, Phase);
+    float Tail = 1.0 - smoothstep(0.45, 0.98, Phase);
+    float Travel = Head * Tail;
+    float AheadPhase = frac(Phase + 0.0275);
+    float AheadHead = smoothstep(0.02, 0.10, AheadPhase);
+    float AheadTail = 1.0 - smoothstep(0.45, 0.98, AheadPhase);
+    float AheadTravel = AheadHead * AheadTail;
+    float TaperedLane = pow(
+        LaneWave, lerp(LaneExponent * 1.8, LaneExponent * 0.85, Travel)) * LaneStrength;
+    Result.x += Weight * Active * Lane;
+    Result.y += Weight * Active * TaperedLane * (AheadTravel - Travel);
+    Result.w += Weight * Active * TaperedLane * Travel;
+}
+return Result;
+"""
+
+
 def pinned(mat, node, pin):
     """A node whose first output is node's output pin: node itself for its first output, else a
     reroute carrying exactly that pin. Composers connect their sources through '', which on a
@@ -325,7 +422,7 @@ def compose_wet_only(mat, base_color, base_pin, mf_obj, world_mpc_obj, coverage_
                      x=-200, y=0, allow_snow=True, dry_roughness_source=None,
                      dry_specular_source=None, world_normal_source=None,
                      coverage_height_bias_m=0.0, snow_override_weight=None,
-                     snow_normal_source=None):
+                     snow_normal_source=None, snow_hides_overlay=False):
     """Compose the coverage-aware non-terrain damp and settled-snow response.
 
     Terrain keeps the richer MF_AcSurfaceWeather path. Live verification showed that function-call
@@ -635,9 +732,11 @@ return (1.0 - smoothstep(Radius, Radius + Edge, Distance)) * Active * LodFade;
     stream_gate = _expr(mat, unreal.MaterialExpressionMultiply, x + 1140, y + 1040)
     mel.connect_material_expressions(stream_gate_a, "", stream_gate, "A")
     mel.connect_material_expressions(runoff_strength, "", stream_gate, "B")
-    # The stream gate without its per-pixel exposure, so never below it. Runoff takes a real
+    # The stream gate without its per-pixel exposure, so never below it. Runoff takes its early-out
     # branch only on this draw-uniform value: a branch on the per-pixel gate would split quads
-    # and leave derivatives inside the stream code undefined (#2542).
+    # and leave derivatives inside the stream code undefined (#2542). The one per-pixel branch
+    # inside, which skips the second sector's sample, is safe because the lane math takes no
+    # derivatives and samples no texture.
     uniform_gate = wet
     for index, factor in enumerate((strength, presentation_scale, rain, runoff_strength)):
         product = _expr(mat, unreal.MaterialExpressionMultiply, x + 1140 + index * 160, y + 1120)
@@ -646,7 +745,7 @@ return (1.0 - smoothstep(Radius, Radius + Edge, Distance)) * Active * LodFade;
         uniform_gate = product
 
     rivulets = _expr(mat, unreal.MaterialExpressionCustom, x + 1780, y + 900)
-    rivulets.set_editor_property("description", "Object-anchored gravity-steered roof runoff")
+    rivulets.set_editor_property("description", RUNOFF_DESCRIPTION)
     rivulets.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT4)
     rivulet_inputs = []
     for input_name in ("WorldPos", "AnchorPos", "WorldNormal", "Time", "Gate", "UniformGate"):
@@ -654,51 +753,7 @@ return (1.0 - smoothstep(Radius, Radius + Edge, Distance)) * Active * LodFade;
         custom_input.set_editor_property("input_name", input_name)
         rivulet_inputs.append(custom_input)
     rivulets.set_editor_property("inputs", rivulet_inputs)
-    rivulets.set_editor_property("code", """
-[branch] if (UniformGate <= 0.001) return float4(0.0, 0.0, 0.0, 0.0);
-if (Gate <= 0.001) return float4(0.0, 0.0, 0.0, 0.0);
-float3 N = normalize(WorldNormal);
-float SlopeSin = saturate(length(N.xy));
-float RoofGate = smoothstep(0.12, 0.50, N.z);
-float SlopeGate = smoothstep(0.04, 0.15, SlopeSin);
-float3 Gravity = float3(0.0, 0.0, -1.0);
-float3 DownRaw = Gravity - N * dot(Gravity, N);
-float DownLength = length(DownRaw);
-float3 DownWorld = DownLength > 1.0e-4 ? DownRaw / DownLength : float3(1.0, 0.0, 0.0);
-float3 AcrossWorld = normalize(cross(N, DownWorld));
-float3 LocalPos = WorldPos - AnchorPos;
-float U = dot(LocalPos, DownWorld);
-float V = dot(LocalPos, AcrossWorld);
-float LaneCell = floor(V * 0.0180 / 6.2831853 + 0.25);
-float ShapeRandom = frac(sin((LaneCell + 17.13) * 12.9898) * 43758.5453);
-float CurveRandom = frac(sin((LaneCell + 53.71) * 78.233) * 43758.5453);
-float WidthRandom = frac(sin((LaneCell + 91.37) * 39.425) * 43758.5453);
-float CurveFrequency = lerp(0.0034, 0.0062, CurveRandom);
-float CurveAmount = lerp(0.35, 0.88, ShapeRandom);
-float Meander = sin(U * CurveFrequency + CurveRandom * 6.2831853) * CurveAmount
-    + sin(U * lerp(0.0075, 0.0115, ShapeRandom) + WidthRandom * 6.2831853) * 0.18;
-float LaneWave = saturate(0.5 + 0.5 * sin(V * 0.0180 + Meander));
-float LaneExponent = lerp(12.0, 22.0, WidthRandom);
-float LaneStrength = lerp(0.62, 1.0, CurveRandom);
-float Lane = pow(LaneWave, LaneExponent) * LaneStrength;
-float TimingRandom = frac(sin(LaneCell * 12.9898) * 43758.5453);
-float PhaseOffset = TimingRandom + sin(V * 0.0031) * 0.08;
-float Phase = frac(U * 0.0011 - Time * 0.28 + PhaseOffset);
-float Head = smoothstep(0.02, 0.10, Phase);
-float Tail = 1.0 - smoothstep(0.45, 0.98, Phase);
-float Travel = Head * Tail;
-float AheadPhase = frac(Phase + 0.0275);
-float AheadHead = smoothstep(0.02, 0.10, AheadPhase);
-float AheadTail = 1.0 - smoothstep(0.45, 0.98, AheadPhase);
-float AheadTravel = AheadHead * AheadTail;
-float TaperedLane = pow(
-    LaneWave, lerp(LaneExponent * 1.8, LaneExponent * 0.85, Travel)) * LaneStrength;
-float Active = Gate * RoofGate * SlopeGate;
-float Persistent = Active * Lane;
-float FlowSlope = Active * TaperedLane * (AheadTravel - Travel);
-float Trail = Active * TaperedLane * Travel;
-return float4(Persistent, FlowSlope, RoofGate, Trail);
-""")
+    rivulets.set_editor_property("code", RUNOFF_CODE)
     mel.connect_material_expressions(world_pos, "", rivulets, "WorldPos")
     mel.connect_material_expressions(object_pos, "", rivulets, "AnchorPos")
     mel.connect_material_expressions(normal, "", rivulets, "WorldNormal")
@@ -995,6 +1050,20 @@ return saturate(lerp(Fallback, History, UseHistory) * Enabled);
     mel.connect_material_expressions(raw_presented_snow_gate, "", presented_snow_gate, "A")
     mel.connect_material_expressions(_const(mat, 1.0, x + 3540, y + 820), "",
                                      presented_snow_gate, "B")
+    if snow_hides_overlay:
+        # A surface film should disappear under the receiver's own snow.
+        # Painting snow onto its colour would leave a bright stamp on the ground.
+        opacity = mel.get_material_property_input_node(mat, mp.MP_OPACITY)
+        exposed = _expr(mat, unreal.MaterialExpressionOneMinus, x + 3840, y + 1210)
+        mel.connect_material_expressions(presented_snow_gate, "", exposed, "")
+        visible = _expr(mat, unreal.MaterialExpressionMultiply, x + 4020, y + 1210)
+        mel.connect_material_expressions(opacity, "", visible, "A")
+        mel.connect_material_expressions(exposed, "", visible, "B")
+        overlay = _static_switch(mat, "SurfaceTierEnabled", visible, opacity,
+                                 x + 4240, y + 1210)
+        if not mel.connect_material_property(overlay, "", mp.MP_OPACITY):
+            raise RuntimeError("Cannot connect snow cover to the surface film")
+        presented_snow_gate = _const(mat, 0.0, x + 3700, y + 940)
     snow_alpha = _expr(mat, unreal.MaterialExpressionMultiply, x + 3860, y + 620)
     mel.connect_material_expressions(presented_snow_gate, "", snow_alpha, "A")
     mel.connect_material_expressions(_const(mat, 1.0 if allow_snow else 0.0,

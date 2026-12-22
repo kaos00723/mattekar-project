@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Containers/ArrayView.h"
-#include "Containers/UnrealString.h"
 #include "HAL/Platform.h"
 #include "Math/MathFwd.h"
 
@@ -16,9 +15,6 @@ namespace AcDarkDestinyScenery
 {
 	/** The retail Setup whose Remastered model presents Dark Destiny Setup SetupId, or 0 when its own art stays. */
 	uint32 FindRetailSetup(uint32 SetupId);
-
-	/** Whether a world source identity ("portal-cell-language" DAT iterations) is a Dark Destiny release. */
-	bool IsDarkDestinySource(const FString& SourceIdentity);
 
 	/** FindRetailSetup on a Dark Destiny world; 0 on any other world. */
 	uint32 FindRetailSetupForWorld(uint32 SetupId);

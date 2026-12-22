@@ -91,6 +91,23 @@ namespace AcFarTerrainMesh
 		TArray<int32> Triangles;
 	};
 
+	/** Per-tile procedural distant forest ridge silhouette cross-cards (#8998), positioned relative to the
+	 *  tile's AC origin and drawn as section 1 of the tile's procedural mesh component with M_AcFarForestCards. */
+	struct FForestCardsMesh
+	{
+		TArray<FVector> Positions;
+		TArray<FVector> Normals;
+		/** RGB = (CanopyDensity, AutumnExposure, RidgeExposure), A = VertexSnowCover. */
+		TArray<FLinearColor> Colors;
+		/** UV0 = (u, v) on the multi-tree copse strip (v = 0 base, v = 1 crown top). */
+		TArray<FVector2D> CardUV;
+		/** UV1 = (Seed, ConiferShare) for procedural multi-crown silhouette variation. */
+		TArray<FVector2D> CardMeta;
+		/** UV2 = (CardHeightCm, 0) for smooth distance-based WPO emergence past the streamed window. */
+		TArray<FVector2D> CardHeight;
+		TArray<int32> Triangles;
+	};
+
 	/** The tile holding a landblock coordinate. */
 	inline int32 TileOf(int32 Block)
 	{
@@ -120,8 +137,15 @@ namespace AcFarTerrainMesh
 	/** Bake the tile's 65x65 24 m Normal/Canopy/Cavity and Albedo/Road/Water maps from full terrain words (#8816). */
 	void BuildTileMaps(int32 TileX, int32 TileY, FVertexWordSampler SampleWord, FTileMaps& OutMaps);
 
+	/** Build procedural distant forest ridge silhouette cross-cards on wooded drawn blocks of a tile (#8998). */
+	void BuildForestCards(int32 TileX, int32 TileY, uint64 Drawn, FVertexWordSampler SampleWord,
+		FCoverAffinity CoverAffinity, FSpringArid SpringArid, FWinterShelter WinterShelter, FForestCardsMesh& Out);
+
 	/** Woodland canopy density (0..1) from an AC terrain word, excluding water and road cells. */
 	float WoodlandCanopy(uint16 TerrainWord);
+
+	/** Conifer vs broadleaf species mix (0 = broadleaf, 1 = spruce/fir conifer) from AC scenery slot, latitude and height. */
+	float WoodlandConiferShare(uint16 TerrainWord, double NorthM, float HeightM);
 
 	/** The flat colour of a terrain type, linear (the map's palette). */
 	FLinearColor TypeColor(uint8 Type);

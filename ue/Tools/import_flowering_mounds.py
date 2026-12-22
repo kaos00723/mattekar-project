@@ -58,6 +58,25 @@ def material(name='M_FloweringMounds'):
         shader = (SOURCE/'flowering_mounds.hlsl').read_text(encoding='ascii')
         if name == 'M_EarlyWildflowers':
             shader += '\n' + (SOURCE/'early_wildflowers.hlsl').read_text(encoding='ascii')
+        elif name == 'M_DungeonPlants':
+            # Static placements receive an exposure-weighted winter affinity.
+            # Cell statics leave the slot zero, so floor ornaments stay vivid.
+            cover = node(unreal.MaterialExpressionScalarParameter)
+            quiet(cover, 'parameter_name', 'WinterAffinity')
+            quiet(cover, 'use_custom_primitive_data', True)
+            quiet(cover, 'primitive_data_index', seasons.STATIC_AFFINITY_INDEX)
+            bindings.update(SiteCover=cover, Winter=weight('SeasonWinter'))
+            # This flower lies on the ground. Hide the whole bloom in settled
+            # cover, even beyond the wind radius where WPO is disabled.
+            burial = seasons.custom_node(
+                result, 'Static flower burial',
+                'return 1.0 - step(.22, SiteCover * Winter);',
+                [('SiteCover', cover, ''), ('Winter', bindings['Winter'], '')],
+                unreal.CustomMaterialOutputType.CMOT_FLOAT1, 2780, 1700)
+            quiet(result, 'blend_mode', unreal.BlendMode.BLEND_MASKED)
+            if not editing.connect_material_property(burial, '', unreal.MaterialProperty.MP_OPACITY_MASK):
+                raise RuntimeError('Cannot connect static flower burial')
+            shader += '\n' + (SOURCE/'dungeon_plants.hlsl').read_text(encoding='ascii')
         elif name == 'M_Copperthorn':
             bindings['Season'], bindings['Cover'] = seasons.season_inputs(result, 2600, 1400)
             rest = node(unreal.MaterialExpressionWorldPosition)
@@ -103,7 +122,7 @@ def material(name='M_FloweringMounds'):
         if name == 'M_EarlyWildflowers':
             import winter_ground_flowers
             winter_ground_flowers.apply(result, authored=True)
-        else:
+        elif name != 'M_DungeonPlants':
             seasons.apply(result, 'flowering-mounds')
         if not unreal.AcSurfaceMaterialGeneratorLibrary.compose_vegetation_weather(result, True):
             raise RuntimeError('Cannot compose exterior weather')
@@ -139,6 +158,14 @@ def install(asset, finish):
     if not unreal.EditorAssetLibrary.save_loaded_asset(mesh, only_if_is_dirty=False):
         raise RuntimeError('Cannot save '+asset)
     print('MOUND_IMPORT', asset, counts)
+
+
+def build_dungeon_plants():
+    require_no_play_session('Importing dungeon plants')
+    trees.build_specs()
+    finish = material('M_DungeonPlants')
+    for asset in trees.DUNGEON_PLANTS.values():
+        install(asset, finish)
 
 
 def build_early_flowers():

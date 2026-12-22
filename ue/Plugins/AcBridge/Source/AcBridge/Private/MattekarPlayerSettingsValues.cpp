@@ -288,6 +288,7 @@ void UMattekarPlayerSettings::ResetPlayerFacingDefaults()
 	NightMode = EAcNightMode::Moody;
 	DungeonMode = EAcDungeonMode::Moody;
 	UnfocusedMode = EAcUnfocusedMode::Full;
+	bLetScreenTurnOff = false;
 	BiomeDressingQuality = EAcBiomeDressingQuality::High;
 	WaterQuality = EAcWaterQuality::High;
 	CharacterDetail = EAcCharacterDetail::High;

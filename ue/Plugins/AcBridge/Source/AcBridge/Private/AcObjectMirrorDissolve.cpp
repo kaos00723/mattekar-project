@@ -142,7 +142,7 @@ void UAcEffectsDomain::TickDissolves()
 		AActor* Actor = FindMirroredActor(It.Key());
 		if (Actor == nullptr)
 		{
-			DissolveOverrides.Remove(It.Key());
+			DropDissolveOverrides(It.Key());
 			DissolveStuckSeconds.Remove(It.Key());
 			It.RemoveCurrent();
 			continue;
@@ -200,7 +200,7 @@ void UAcEffectsDomain::TickDissolves()
 		{
 			// The actor is gone (retired/despawned). Drop the slot bookkeeping so a respawn
 			// enrolls fresh materials instead of chasing dead weak pointers.
-			DissolveOverrides.Remove(Held.Key);
+			DropDissolveOverrides(Held.Key);
 		}
 	}
 	for (const TPair<uint32, FAcPartDissolve>& Held : PartDissolveHold)
@@ -354,7 +354,7 @@ void UAcEffectsDomain::ConsumePartTranslucency(const FAcFrameContextV2& Context)
 			}
 			else
 			{
-				DissolveOverrides.Remove(Held.Key);
+				DropDissolveOverrides(Held.Key);
 			}
 		}
 	}
@@ -481,6 +481,124 @@ UMaterialInterface* UAcEffectsDomain::ResolveStableMaterial(
 	return Effects != nullptr ? Effects->ResolveDissolveOriginal(Bound) : Bound;
 }
 
+bool UAcEffectsDomain::RebaseDissolveOriginal(
+	UMeshComponent& Component, int32 SlotIndex, UMaterialInstanceDynamic& NewOriginal)
+{
+	if (SlotIndex < 0 || SlotIndex >= Component.GetNumMaterials())
+	{
+		return false;
+	}
+	UMaterialInterface* Bound = Component.GetMaterial(SlotIndex);
+	if (!IsDissolveOverride(Bound))
+	{
+		return false;
+	}
+	for (TPair<uint32, TArray<FAcDissolveSlot>>& Entry : DissolveOverrides)
+	{
+		for (FAcDissolveSlot& Slot : Entry.Value)
+		{
+			if (Slot.Comp.Get() != &Component || Slot.Index != SlotIndex)
+			{
+				continue;
+			}
+			UMaterialInstanceDynamic* Mid = Slot.Mid.Get();
+			if (!Mid || Mid != Bound)
+			{
+				continue;
+			}
+			// CopyParameterOverrides resets overrides before copying, so preserve the active
+			// dissolve controls across the parameter sync.
+			float AcDissolve = 0.0f;
+			const bool bHasAcDissolve = Mid->GetScalarParameterValue(TEXT("AcDissolve"), AcDissolve);
+			float FadeStencil = 0.0f;
+			const bool bHasFadeStencil = Slot.bFrontSurface &&
+				Mid->GetScalarParameterValue(TEXT("FadeStencil"), FadeStencil);
+			float ShadowDissolve = 0.0f;
+			const bool bHasShadowDissolve = Slot.bFrontSurface &&
+				Mid->GetScalarParameterValue(TEXT("ShadowDissolve"), ShadowDissolve);
+
+			Slot.Original = &NewOriginal;
+			DissolveMidSources.Add(Mid, &NewOriginal);
+			RebuildDissolveSourceRoots();
+			Mid->CopyParameterOverrides(&NewOriginal);
+			if (bHasAcDissolve)
+			{
+				Mid->SetScalarParameterValue(TEXT("AcDissolve"), AcDissolve);
+			}
+			if (bHasFadeStencil)
+			{
+				Mid->SetScalarParameterValue(TEXT("FadeStencil"), FadeStencil);
+			}
+			if (bHasShadowDissolve)
+			{
+				Mid->SetScalarParameterValue(TEXT("ShadowDissolve"), ShadowDissolve);
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
+void UAcEffectsDomain::RebuildDissolveSourceRoots()
+{
+	// Prune only collected fade MIDs; a live MID standing in for a null original slot must stay
+	// registered in DissolveMidSources so IsDissolveOverride and RestoreDissolveSlot still recognize it.
+	for (auto It = DissolveMidSources.CreateIterator(); It; ++It)
+	{
+		if (!It.Key().IsValid())
+		{
+			It.RemoveCurrent();
+		}
+	}
+	DissolveSourceRoots.Reset(DissolveMidSources.Num());
+	TSet<UMaterialInterface*> UniqueSources;
+	UniqueSources.Reserve(DissolveMidSources.Num());
+	for (const TPair<TWeakObjectPtr<UMaterialInstanceDynamic>, TWeakObjectPtr<UMaterialInterface>>& Pair :
+		DissolveMidSources)
+	{
+		if (UMaterialInterface* Source = Pair.Value.Get())
+		{
+			bool bAlreadyPresent = false;
+			UniqueSources.Add(Source, &bAlreadyPresent);
+			if (!bAlreadyPresent)
+			{
+				DissolveSourceRoots.Add(Source);
+			}
+		}
+	}
+}
+
+void UAcEffectsDomain::DropDissolveOverrides(uint32 ObjectId)
+{
+	TArray<FAcDissolveSlot> Removed;
+	if (!DissolveOverrides.RemoveAndCopyValue(ObjectId, Removed))
+	{
+		return;
+	}
+	bool bForgotAny = false;
+	for (const FAcDissolveSlot& Slot : Removed)
+	{
+		// Forget MIDs that are no longer bound (e.g. despawned actor) so their source roots drop
+		// immediately, while preserving mapping for a fade MID that still outlives tracking on a
+		// live component (RevokeObject on an identity change mid-fade).
+		UMeshComponent* Component = Slot.Comp.Get();
+		UMaterialInstanceDynamic* Mid = Slot.Mid.Get();
+		if (!Component || !Mid || Slot.Index >= Component->GetNumMaterials() ||
+			Component->GetMaterial(Slot.Index) != Mid)
+		{
+			if (Mid)
+			{
+				DissolveMidSources.Remove(Mid);
+				bForgotAny = true;
+			}
+		}
+	}
+	if (bForgotAny)
+	{
+		RebuildDissolveSourceRoots();
+	}
+}
+
 void UAcEffectsDomain::ForgetDissolveMid(UMaterialInstanceDynamic* Mid)
 {
 	if (Mid != nullptr)
@@ -488,10 +606,7 @@ void UAcEffectsDomain::ForgetDissolveMid(UMaterialInstanceDynamic* Mid)
 		DissolveMidSources.Remove(Mid);
 	}
 	// Entries whose MID has been collected can never be looked up again.
-	for (auto It = DissolveMidSources.CreateIterator(); It; ++It)
-	{
-		if (!It.Key().IsValid()) { It.RemoveCurrent(); }
-	}
+	RebuildDissolveSourceRoots();
 }
 
 void UAcEffectsDomain::RestoreDissolveSlot(const FAcDissolveSlot& Slot)
@@ -499,6 +614,7 @@ void UAcEffectsDomain::RestoreDissolveSlot(const FAcDissolveSlot& Slot)
 	UMeshComponent* Component = Slot.Comp.Get();
 	if (!Component || Slot.Index >= Component->GetNumMaterials())
 	{
+		ForgetDissolveMid(Slot.Mid.Get());
 		return;
 	}
 	// A rebind can leave an earlier fade MID on the slot. If composition already rebound
@@ -506,11 +622,16 @@ void UAcEffectsDomain::RestoreDissolveSlot(const FAcDissolveSlot& Slot)
 	UMaterialInterface* Bound = Component->GetMaterial(Slot.Index);
 	if (!Bound || (Bound != Slot.Mid.Get() && !IsDissolveOverride(Bound)))
 	{
+		ForgetDissolveMid(Slot.Mid.Get());
 		return;
 	}
 	UMaterialInterface* Original = ResolveDissolveOriginal(Bound);
 	Component->SetMaterial(Slot.Index, Original ? Original : Slot.Original.Get());
 	ForgetDissolveMid(Cast<UMaterialInstanceDynamic>(Bound));
+	if (UMaterialInstanceDynamic* SlotMid = Slot.Mid.Get(); SlotMid && SlotMid != Bound)
+	{
+		ForgetDissolveMid(SlotMid);
+	}
 }
 
 void UAcEffectsDomain::ApplyMeshDissolve(uint32 ObjectId, AActor* Actor, float Dissolve)
@@ -683,6 +804,10 @@ void UAcEffectsDomain::ApplyMeshDissolve(uint32 ObjectId, AActor* Actor, float D
 		// Remember what this fade material stands in for, so a later enrollment that finds it still
 		// bound resolves the REAL slot material instead of treating the fade as the original.
 		DissolveMidSources.Add(Mid, Source);
+		if (Source != nullptr)
+		{
+			DissolveSourceRoots.AddUnique(Source);
+		}
 		return Mid;
 	};
 
@@ -696,6 +821,7 @@ void UAcEffectsDomain::ApplyMeshDissolve(uint32 ObjectId, AActor* Actor, float D
 		UMeshComponent* Component = Slot.Comp.Get();
 		if (!Component || Slot.Index >= Component->GetNumMaterials())
 		{
+			ForgetDissolveMid(Slot.Mid.Get());
 			return true;
 		}
 		if (SlotDissolve(Component, Slot.Index) > KINDA_SMALL_NUMBER)

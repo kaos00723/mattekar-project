@@ -119,6 +119,48 @@
    "license": "CC0-1.0",
    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
    "license_verified": "2026-12-20"
+  },
+  {
+   "id": 844818,
+   "file": "Freesound/WindBreeze-844818.mp3",
+   "format": "Freesound HQ MP3 preview",
+   "sha256": "34e491c543f860aad201f1e9d44c99c40e5bc5e584b6323bbf0350ddfe4cfa92",
+   "bytes": 985669,
+   "retrieved": "2026-12-21",
+   "page": "https://freesound.org/people/rubindaniel/sounds/844818/",
+   "author": "rubindaniel",
+   "title": "Soft breeze at Budaorsi koparok - No2",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "license_verified": "2026-12-21"
+  },
+  {
+   "id": 454365,
+   "file": "Freesound/WindStorm-454365.mp3",
+   "format": "Freesound HQ MP3 preview",
+   "sha256": "c518ff4db31d270ec06ac104b466d96fac786343c5c5ea2ce8c89cef4bb7e01d",
+   "bytes": 1871808,
+   "retrieved": "2026-12-21",
+   "page": "https://freesound.org/people/kyles/sounds/454365/",
+   "author": "kyles",
+   "title": "wind medium gusty cold winter wind swirly blustery.flac",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "license_verified": "2026-12-21"
+  },
+  {
+   "id": 645305,
+   "file": "Freesound/WindDesert-645305.mp3",
+   "format": "Freesound HQ MP3 preview",
+   "sha256": "91c4b860d4cff6724df2f5b3694479934241b2c70f27002690463684775308cd",
+   "bytes": 1366275,
+   "retrieved": "2026-12-21",
+   "page": "https://freesound.org/people/DarkShroom/sounds/645305/",
+   "author": "DarkShroom",
+   "title": "desert_wind.wav",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "license_verified": "2026-12-21"
   }
  ],
  "outputs": [
@@ -202,8 +244,35 @@
    "changes": "trimmed to 18.0-28.5 s, DC removed, high-passed at 60 Hz, resampled to 24000 Hz 16-bit stereo, faded in over 0.250 s and out over 3.0 s and peak-normalized",
    "sha256": "c5a87da124ac57598b1eed9dd2b2e2279af33a53cd1b9a82ad0fbb3e2b2e5973",
    "bytes": 1008044
+  },
+  {
+   "file": "wind_breeze.wav",
+   "role": "wind_breeze",
+   "source": "Freesound/WindBreeze-844818.mp3",
+   "source_sha256": "34e491c543f860aad201f1e9d44c99c40e5bc5e584b6323bbf0350ddfe4cfa92",
+   "changes": "trimmed to 7.0-31.0 s, DC removed, high-passed at 90 Hz, resampled to 24000 Hz 16-bit stereo, looped with a 2.0 s equal-power crossfade and leveled",
+   "sha256": "c122ae976a8977ce5a5a49e853a80493a4657d69e812712eb222db4164e28608",
+   "bytes": 2112044
+  },
+  {
+   "file": "wind_storm.wav",
+   "role": "wind_storm",
+   "source": "Freesound/WindStorm-454365.mp3",
+   "source_sha256": "c518ff4db31d270ec06ac104b466d96fac786343c5c5ea2ce8c89cef4bb7e01d",
+   "changes": "trimmed to 48.0-74.0 s, DC removed, high-passed at 70 Hz, resampled to 24000 Hz 16-bit stereo, looped with a 2.0 s equal-power crossfade and leveled",
+   "sha256": "da0612f1c02b8ca312771956b76dc90dbb76df56579309733d75ea575795b3ae",
+   "bytes": 2304044
+  },
+  {
+   "file": "wind_desert.wav",
+   "role": "wind_desert",
+   "source": "Freesound/WindDesert-645305.mp3",
+   "source_sha256": "91c4b860d4cff6724df2f5b3694479934241b2c70f27002690463684775308cd",
+   "changes": "trimmed to 13.0-37.0 s, DC removed, high-passed at 90 Hz, resampled to 24000 Hz 16-bit stereo, looped with a 2.0 s equal-power crossfade and leveled",
+   "sha256": "ce1370d111b250c50a06950194687aa0376bf410533053a4af2ee31120092917",
+   "bytes": 2112044
   }
  ],
- "recipe_sha256": "b5b3d66738c3ba695977984a06c1e4345984fad8911cc89f81e8894e2662e9a6",
- "script_sha256": "ab3b3557f9d7927957d7f794e8eff9f26d4c3c8e80b5c70aa829d61c4cb6b423"
+ "recipe_sha256": "0f31e94a50b7703864bb13e97194af3f646ecc88dd75b924d378b6ac16f99c13",
+ "script_sha256": "3e81cbfc59141726faad42aa2f3b91086c11c5e25cd16edfdaa3c96511733262"
 }

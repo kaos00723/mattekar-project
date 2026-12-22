@@ -5,16 +5,18 @@
 #include "AcAssetLibrary.h"
 #include "AcAuthoredPropComponent.h"
 #include "AcAuthoredPropPolicy.h"
-#include "AcCharacterPresentationDomain.h"
 #include "AcDarkDestinyScenery.h"
+#include "AcStretchedHideComponent.h"
 #include "AcDungeonAmbientChannels.h"
 #include "AcEffectsDomain.h"
+#include "AcGharundimBazaarInterior.h"
 #include "AcInstancedLod.h"
 #include "AcParticlePrograms.h"
 #include "AcSandstoneVariation.h"
 #include "AcSeasonAssets.h"
 #include "AcStaticParticles.h"
 #include "AcTextureScroll.h"
+#include "AcWallArtAmbient.h"
 #include "AcWinterSpindrift.h"
 #include "AcWorldStreamer.h"
 #include "Util/AcSeasonVegetation.h"
@@ -23,8 +25,96 @@
 
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+
+// These pool and track planes sit 10 cm below the placement origin. Many
+// origins are only 5 mm above the floor. Keep buried marks out of the scene.
+static bool IsRecessedStain(uint32 ModelId)
+{
+	return ModelId == 0x010017B7 || ModelId == 0x010017B8 || ModelId == 0x01002FBF || ModelId == 0x01002FC0;
+}
+
+static bool IsBuriedStain(const FAcScenePlacement& Placement, const UStaticMesh& Prop,
+	const FAcEnvCell& Cell, UAcAssetLibrary& Assets, const UStaticMesh* DatRoom)
+{
+	const uint32 ModelId = Placement.ModelId;
+	if (!IsRecessedStain(ModelId) && ModelId != 0x010045C9 && ModelId != 0x010045CA)
+	{
+		return false;
+	}
+	const FBox Bounds = Prop.GetBoundingBox();
+	if (Bounds.GetExtent().GetMin() < 1.0)
+	{
+		return false; // Keep Classic flat cards intact.
+	}
+	const UStaticMesh* Room = DatRoom ? DatRoom : Assets.ResolveEnvCellMesh(Cell.ShapeKey);
+	if (!Room)
+	{
+		return false;
+	}
+	// Room mesh coordinates are UE centimetres. Reflect the local placement
+	// and its rotation across Y just as the streamer does for the cell.
+	const FQuat Rotation = Cell.AcRot.Inverse() * Placement.AcRot;
+	const FVector Position = Cell.AcRot.UnrotateVector(Placement.AcPos - Cell.AcPos);
+	const FTransform Local(FQuat(Rotation.X, -Rotation.Y, Rotation.Z, -Rotation.W),
+		Position * FVector(100.0, -100.0, 100.0));
+	return !Room->GetBoundingBox().Intersect(Bounds.TransformBy(Local));
+}
+
+bool AcWorldStreamerPrivate::ResolveStaticPosition(const FAcScenePlacement& Placement, const UStaticMesh& Prop,
+	const FAcEnvCell& Cell, UAcAssetLibrary& Assets, const UStaticMesh* DatRoom, FVector& OutPosition)
+{
+	OutPosition = Placement.AcPos;
+	if (Placement.ModelId == 0x01000D82 && AcDungeonAmbientChannels::IsAuthoredArt(Prop))
+	{
+		// Two coplanar placements disappear under the native 0103 tiles. A raised
+		// replacement would reveal them. The other two floors leave a 5-8 cm air
+		// gap under the card. Seat the rug before any chamber-specific floor lift.
+		const double Clearance = Placement.AcPos.Z - Cell.AcPos.Z;
+		if (Cell.ShapeKey == 0x01030000 && FMath::Abs(Clearance) < 0.0001)
+		{
+			return false;
+		}
+		if ((Cell.ShapeKey == 0x01F90003 || Cell.ShapeKey == 0x03B10019) &&
+			Clearance > 0.04 && Clearance < 0.09)
+		{
+			// The bazaar's ochre and olive floor pieces crest 15 mm above
+			// the room datum. Bare room floors have no such relief.
+			const bool bBazaarTiles = Cell.ShapeKey == 0x03B10019 &&
+				AcGharundimBazaarInterior::Matches(Cell.ShapeKey, Cell.Surfaces);
+			OutPosition.Z = Cell.AcPos.Z + (bBazaarTiles ? 0.0155 : 0.001);
+		}
+	}
+	return !IsBuriedStain(Placement, Prop, Cell, Assets, DatRoom);
+}
+
+bool AcWorldStreamerPrivate::IsBuriedOutdoorStain(const UAcWorldStreamer& Streamer, uint32 ModelId,
+	const UStaticMesh& Prop, const FVector& AcWorld, double Scale)
+{
+	if (!IsRecessedStain(ModelId) || Prop.GetBounds().BoxExtent.Z < 1.0)
+	{
+		return false;
+	}
+	// Test the entire bounding square on level terrain. Leave slopes, cuts
+	// and uncertain placements to the depth projection.
+	const double Radius = Prop.GetBounds().SphereRadius * Scale;
+	const double Top = AcWorld.Z * 100.0 + Prop.GetBoundingBox().Max.Z * Scale;
+	for (double X : {-Radius, 0.0, Radius})
+	{
+		for (double Y : {-Radius, 0.0, Radius})
+		{
+			float Height = 0.0f;
+			if (!Streamer.GetTerrainHeightAtAcCm(AcWorld.X * 100.0 + X, AcWorld.Y * 100.0 + Y, Height)
+				|| Height < Top + 2.0)
+			{
+				return false;
+			}
+		}
+	}
+	return true;
+}
 
 static bool IsIceFormation(uint32 ModelId)
 {
@@ -148,17 +238,83 @@ void AcWorldStreamerPrivate::TagSourceModel(USceneComponent& Component, uint32 M
 	Component.ComponentTags.AddUnique(SourceModelTag(ModelId));
 }
 
-void AcWorldStreamerPrivate::SelectStaticAmbient(
-	const UStaticMesh& Asset, UStaticMeshComponent& Mesh, UMeshComponent& Presented, bool bInDungeonCell)
+// Three paintings were hung off their wall or across its edges. Fit the projected
+// area onto the backing. Keep the shallow depth test shared with all other rooms
+// so nearby objects never become a substitute wall.
+static void FitMural(uint32 FullCellId, uint32 ModelId, FTransform& OutPlacement)
 {
-	if (bInDungeonCell)
+	if (FullCellId == 0x536D0247 && ModelId == 0x02000952)
+	{
+		// The reverse of the moving bookcase, below the stair lintel.
+		OutPlacement.AddToTranslation(FVector(0., 0., -40.));
+		OutPlacement.SetScale3D(FVector(.90, 1., .90));
+	}
+	else if (FullCellId == 0x536D026A && ModelId == 0x02000954)
+	{
+		// The wall behind the mantel is 106 cm behind the painted plane.
+		OutPlacement.AddToTranslation(OutPlacement.TransformVectorNoScale(FVector(0., -92., -33.)));
+		OutPlacement.SetScale3D(FVector(.80, 1., .80));
+	}
+	else if (FullCellId == 0x482E013B && ModelId == 0x02000961)
+	{
+		// Hung 4.32 degrees off the hall's end wall, so its right end stood 52 cm clear and got no paint (#9189).
+		OutPlacement.SetRotation(FQuat(FVector::UpVector, FMath::DegreesToRadians(-4.32)) * OutPlacement.GetRotation());
+		OutPlacement.AddToTranslation(OutPlacement.TransformVectorNoScale(FVector(0., -15., 0.)));
+	}
+}
+
+void AcWorldStreamerPrivate::ConfigureCellReceiver(UStaticMeshComponent& Mesh, uint32 FullCellId, uint32 ModelId)
+{
+	static const FName MuralSlot(TEXT("WallMuralProjection"));
+	const UStaticMesh* Asset = Mesh.GetStaticMesh();
+	if (ModelId == 0 || !Asset || Asset->GetStaticMaterials().Num() != 1 ||
+		Asset->GetStaticMaterials()[0].MaterialSlotName != MuralSlot || !AcDungeonAmbientChannels::IsAuthoredArt(*Asset))
+	{
+		AcUtil::EnableCameraCollision(&Mesh);
+		return;
+	}
+	// Only the wall is solid. The closed volume bounds a depth projection.
+	FTransform Placement = Mesh.GetComponentTransform();
+	FitMural(FullCellId, ModelId, Placement);
+	Mesh.SetWorldTransform(Placement);
+	Mesh.SetCastShadow(false);
+	Mesh.SetEvaluateWorldPositionOffset(false);
+	Mesh.SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	AcUtil::OptOutOfCameraCollision(Mesh);
+}
+
+void AcWorldStreamerPrivate::ConfigureStaticModel(UStaticMeshComponent& Mesh, uint32 ModelId)
+{
+	TagSourceModel(Mesh, ModelId);
+	UAcStretchedHideComponent::Attach(Mesh, ModelId);
+	if (!IsRecessedStain(ModelId) && ModelId != 0x010017B6 && ModelId != 0x01002FBE &&
+		ModelId != 0x01002FC5 && ModelId != 0x01003D64 && ModelId != 0x010041F4 &&
+		(ModelId < 0x010045C7 || ModelId > 0x010045CC))
+	{
+		return;
+	}
+	const UStaticMesh* Asset = Mesh.GetStaticMesh();
+	if (Asset && Asset->GetBounds().BoxExtent.GetMin() >= 1.0 && AcDungeonAmbientChannels::IsAuthoredArt(*Asset))
+	{
+		// M_Stain fades by 20 widths in local space. Include one width for the
+		// bounds offset and the furthest corner, even on a scaled placement.
+		const double Width = 2.0 * Asset->GetBounds().BoxExtent.X;
+		Mesh.SetCullDistance(static_cast<float>(21.0 * Width * Mesh.GetComponentScale().GetAbsMax()));
+	}
+}
+
+void AcWorldStreamerPrivate::SelectStaticAmbient(const UStaticMesh& Asset, uint32 ModelId,
+	UStaticMeshComponent& Mesh, UMeshComponent& Presented, EStaticPlace Place)
+{
+	if (Place == EStaticPlace::DungeonCell)
 	{
 		Mesh.ComponentTags.AddUnique(AcDungeonAmbientChannels::DungeonCellTag);
 	}
 	if (AcDungeonAmbientChannels::IsAuthoredArt(Asset))
 	{
-		AcDungeonAmbientChannels::SelectProp(Mesh);
-		AcDungeonAmbientChannels::SelectProp(Presented);
+		const bool bOutdoors = Place == EStaticPlace::Outdoors;
+		AcWallArtAmbient::Select(Mesh, ModelId, bOutdoors);
+		AcWallArtAmbient::Select(Presented, ModelId, bOutdoors);
 	}
 }
 
@@ -222,7 +378,7 @@ UAcStaticParticleComponent* AcWorldStreamerPrivate::AttachPlacementEffects(UAcEf
 }
 
 void AcWorldStreamerPrivate::BuildSceneryBatchGroups(const TArray<FAcScenePlacement>& Placements,
-	const UAcCharacterPresentationDomain* CharacterPresentation,
+	const TSet<uint32>& AnimatedModels,
 	TFunctionRef<bool(uint32)> HasBareTreeMeshFn,
 	TFunctionRef<float(uint32, const FVector&)> SampleWinterCoverFn,
 	TFunctionRef<bool(uint32, const FVector&)> IsOasisCrownFn, TArray<FSceneryBatchGroup>& OutGroups)
@@ -254,8 +410,7 @@ void AcWorldStreamerPrivate::BuildSceneryBatchGroups(const TArray<FAcScenePlacem
 
 	for (const uint32 ModelId : ModelIds)
 	{
-		const bool bDefaultAnimated = CharacterPresentation &&
-			CharacterPresentation->HasRuntimeDefaultAnimation(ModelId);
+		const bool bDefaultAnimated = AnimatedModels.Contains(ModelId);
 		TArray<FAcScenePlacement> ModelPlacements = MoveTemp(PlacementsByModel.FindChecked(ModelId));
 		const uint32 PresentationModelId = AcDarkDestinyScenery::PresentationSetup(ModelId);
 		const bool bBroadleaf = !bDefaultAnimated && AcSeasonVegetation::IsWinterBroadleaf(PresentationModelId);

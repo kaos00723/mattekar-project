@@ -188,7 +188,7 @@ bool FAcNativeSessionWorker::CopyWorldFrame(uint64 WorldEntrySequence, AcBridgeF
 			if (!Appearance.TextureChanges.empty() || bOtherAppearance)
 			{
 				FAcNativeOriginalViewAppearance& Published = OutOriginalView->Appearance.Add(ObjectId);
-				Published.Textures = Appearance.TextureChanges;
+				Published.Textures = WorldAppearance.AppliedTextureChanges(Object, DatDirectory);
 				if (bOtherAppearance)
 				{
 					Published.Palette = Appearance.PaletteId;

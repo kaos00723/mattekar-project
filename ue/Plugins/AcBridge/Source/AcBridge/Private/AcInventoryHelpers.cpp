@@ -277,13 +277,6 @@ namespace AcInventoryHelpers
 			0.0f, 1.0f);
 	}
 
-	FText IncompleteSalvageText(const FAcUiInventoryItem& Item)
-	{
-		return FText::Format(NSLOCTEXT("MattekarInventory", "SalvageIncomplete",
-			"The {0} isn't a full bag yet ({1} of {2} {2}|plural(one=unit,other=units))."),
-			FText::FromString(Item.Name), FText::AsNumber(Item.Structure), FText::AsNumber(Item.MaxStructure));
-	}
-
 	UTextBlock* MakeInventoryText(UWidgetTree* Tree, FName Name, const FText& Text,
 		int32 Size, const FLinearColor& Color, AcTextStyle::EAcTextRole Role)
 	{

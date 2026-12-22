@@ -462,8 +462,10 @@ void UAcAudioDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// PR-F: weather audio (rain bed + thunder) on the Weather bus. Runs every tick INDEPENDENT of the
 	// client-sound REPLAY ownership + the bridge reader connection (it is Mattekar's own weather audio,
 	// driven by the weather seam), so it is updated here before the ownership/reader logic below.
-	UpdateWeatherAudio(Ctx);
+	// Run exterior seasonal/biome ambience before WeatherAudio so bWinterBedOwnsAmbience is fresh
+	// on the same frame when the Weather wind bed decides whether to duck its light breeze layer.
 	UpdateExteriorAudio(Ctx);
+	UpdateWeatherAudio(Ctx);
 
 	// Cookless deferred registry prewarm (see TickCooklessRegistryPrewarm). It needs only the sound
 	// archive and the rendition route, not the bridge, so it runs from boot and character select.
@@ -1055,7 +1057,8 @@ void UAcAudioDomain::UpdateWeatherAudio(const FAcFrameContextV2& Ctx)
 	{
 		const bool bMattekarAudible = GetPresentationTarget() == EAcAudioPresentation::Remastered &&
 			(Ownership == EOwnership::Active || Ownership == EOwnership::DirectPending);
-		WeatherAudioRenderer->Update(Ctx, Weather, GetBusClass(FName(TEXT("Weather"))), bMattekarAudible);
+		WeatherAudioRenderer->Update(Ctx, Weather, GetBusClass(FName(TEXT("Weather"))), bMattekarAudible,
+			bWinterBedOwnsAmbience);
 	}
 }
 

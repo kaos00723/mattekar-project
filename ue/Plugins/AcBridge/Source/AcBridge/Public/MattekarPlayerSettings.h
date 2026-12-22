@@ -354,6 +354,7 @@ public:
 	EAcNightMode GetNightMode() const { return NightMode; }
 	EAcDungeonMode GetDungeonMode() const { return DungeonMode; }
 	EAcUnfocusedMode GetUnfocusedMode() const { return UnfocusedMode; }
+	bool GetLetScreenTurnOff() const { return bLetScreenTurnOff; }
 	bool IsBrightnessCalibrated() const { return bBrightnessCalibrated; }
 	bool IsKeybindPresetChosen() const { return bKeybindPresetChosen; }
 	/** #3699: the preset an account with no saved bindings starts from (an unknown value is Modern). */
@@ -456,6 +457,7 @@ public:
 	void SetNightMode(EAcNightMode Value) { NightMode = Value; }
 	void SetDungeonMode(EAcDungeonMode Value) { DungeonMode = Value; }
 	void SetUnfocusedMode(EAcUnfocusedMode Value) { UnfocusedMode = Value; }
+	void SetLetScreenTurnOff(bool bValue) { bLetScreenTurnOff = bValue; }
 	void SetBrightnessCalibrated(bool bValue) { bBrightnessCalibrated = bValue; }
 	void SetKeybindPresetChosen(bool bValue) { bKeybindPresetChosen = bValue; }
 	void SetDefaultKeybindPreset(EAcInputPreset Value);
@@ -586,6 +588,11 @@ private:
 	// #8437, additive to schema v7: behavior while another window has focus (Full / Reduced / StatusOnly).
 	UPROPERTY(Config)
 	EAcUnfocusedMode UnfocusedMode = EAcUnfocusedMode::Full;
+
+	// #9170, additive: the PC stays awake but the screen follows Windows' power settings, off by default, so a profile
+	// written before the key keeps the screen on.
+	UPROPERTY(Config)
+	bool bLetScreenTurnOff = false;
 	// #1961 part 2, additive to schema v7: set once the player answers the first-run brightness
 	// calibration at character select (Continue or Skip). Not a player-facing value, so it is not
 	// in FMattekarLocalSettingsValues and ResetPlayerFacingDefaults keeps it.

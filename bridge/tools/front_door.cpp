@@ -22,8 +22,10 @@
 #include "../src/client_module.h"
 #include "crash_report_offer.h"
 #include "host_config.h"
+#include "file_access.h"
 
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "advapi32.lib")
 
 namespace {
 
@@ -70,15 +72,16 @@ std::wstring ExecutableDirectory() {
     return slash == std::wstring::npos ? L"." : full.substr(0, slash);
 }
 
-bool ReadSmallFile(const std::wstring& path, std::string& out) {
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
-                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+// OutError is the Win32 error when the file cannot be opened or read (#9057).
+bool ReadSmallFile(const std::wstring& path, std::string& out, DWORD& OutError) {
+    HANDLE file = file_access::OpenForReading(path, OutError);
     if (file == INVALID_HANDLE_VALUE) {
         return false;
     }
     char buffer[16 * 1024];
     DWORD read = 0;
     const BOOL ok = ReadFile(file, buffer, sizeof(buffer), &read, nullptr);
+    OutError = ok ? ERROR_SUCCESS : GetLastError();
     CloseHandle(file);
     if (!ok) {
         return false;
@@ -127,6 +130,11 @@ void RunUpdater(const std::wstring& root, const std::wstring& version) {
     HANDLE process = StartSetup(setup, root, L"--check-update", error);
     if (process == nullptr) {
         Log("[front door] update check did not start (error %lu); playing the installed version", error);
+        if (error == ERROR_ELEVATION_REQUIRED || error == ERROR_ACCESS_DENIED) {
+            // Otherwise every launch would skip updates without a word (#9057).
+            MessageBoxW(nullptr, front_door::StartFailureMessage(L"check for updates", setup, error).c_str(), L"Mattekar",
+                        MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+        }
         return;
     }
     WaitForSingleObject(process, INFINITE);
@@ -138,10 +146,11 @@ void RunUpdater(const std::wstring& root, const std::wstring& version) {
 
 int OpenSetup(const std::wstring& root, const std::wstring& version) {
     DWORD error = ERROR_SUCCESS;
-    HANDLE process = StartSetup(front_door::SetupPath(root, version), root, L"--game-data-folders", error);
+    const std::wstring setup = front_door::SetupPath(root, version);
+    HANDLE process = StartSetup(setup, root, L"--game-data-folders", error);
     if (process == nullptr) {
         Log("[front door] Setup did not start (error %lu)", error);
-        return Fail(front_door::StartFailureMessage(L"open Setup", error));
+        return Fail(front_door::StartFailureMessage(L"open Setup", setup, error));
     }
     CloseHandle(process);
     return 0;
@@ -238,6 +247,20 @@ void RevealOrphanedClients(DWORD hostPid, const FILETIME& hostCreated,
     }
 }
 
+// Whether this process runs with an elevated (administrator) token.
+bool IsElevated() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return false;
+    }
+    TOKEN_ELEVATION elevation = {};
+    DWORD size = 0;
+    const bool bElevated = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size) &&
+                           elevation.TokenIsElevated != 0;
+    CloseHandle(token);
+    return bElevated;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -247,14 +270,26 @@ int wmain(int argc, wchar_t** argv) {
     SetEnvironmentVariableW(host_config::kInstallRootEnvironment, root.c_str());
     const bool bOpenSetup = front_door::IsSetupLaunch(argc, argv);
     if (!bOpenSetup) {
-        _wfopen_s(&g_log, (root + L"\\frontdoor.log").c_str(), L"w");
+        if (_wfopen_s(&g_log, (root + L"\\frontdoor.log").c_str(), L"w") != 0) {
+            // #9057: a log an elevated run left unwritable; keep one in the temporary folder.
+            wchar_t temporary[MAX_PATH + 1] = {};
+            if (GetTempPathW(MAX_PATH + 1, temporary) != 0) {
+                _wfopen_s(&g_log, (std::wstring(temporary) + L"Mattekar-frontdoor.log").c_str(), L"w");
+            }
+        }
         DeleteSetAsideFrontDoors(root);
+        if (IsElevated()) {
+            // #9053: files this run writes may not be usable when Mattekar later runs normally.
+            Log("[front door] warning: running as administrator; Mattekar should be started without "
+                "\"Run as administrator\"");
+        }
     }
 
     std::string current;
-    if (!ReadSmallFile(root + L"\\current.json", current)) {
-        return Fail(L"Mattekar is not fully installed (current.json is missing).\n\n"
-                    L"Run MattekarSetup to repair it.");
+    DWORD readError = ERROR_SUCCESS;
+    if (!ReadSmallFile(root + L"\\current.json", current, readError)) {
+        Log("[front door] current.json could not be read (error %lu)", readError);
+        return Fail(front_door::UnreadableRecordMessage(readError));
     }
     auto version = front_door::ParseCurrentVersion(current);
     if (!version) {
@@ -273,14 +308,22 @@ int wmain(int argc, wchar_t** argv) {
     crash_dump::Arm(crash_report::kFrontDoorProcess, *version,
                     crash_report::PasswordArgument(std::vector<std::wstring>(argv + 1, argv + argc)));
     std::string settings;
-    const bool checks = ReadSmallFile(root + L"\\update.json", settings) &&
-                        front_door::ParseChecksEnabled(settings);
+    DWORD settingsError = ERROR_SUCCESS;
+    const bool bSettingsRead = ReadSmallFile(root + L"\\update.json", settings, settingsError);
+    // No update.json means checks are off; one that exists but cannot be read leaves the decision
+    // to setup, as an unreadable value inside it does (#9057).
+    const bool bNoSettings = !bSettingsRead &&
+        (settingsError == ERROR_FILE_NOT_FOUND || settingsError == ERROR_PATH_NOT_FOUND);
+    if (!bSettingsRead && !bNoSettings) {
+        Log("[front door] update.json could not be read (error %lu); setup decides", settingsError);
+    }
+    const bool checks = bSettingsRead ? front_door::ParseChecksEnabled(settings) : !bNoSettings;
     if (noUpdate || !checks) {
         Log("[front door] update check skipped (%s)", noUpdate ? "-noupdate" : "checks off or no update.json");
     } else {
         RunUpdater(root, *version);
         // The check may have moved current.json to another version.
-        if (!ReadSmallFile(root + L"\\current.json", current) ||
+        if (!ReadSmallFile(root + L"\\current.json", current, readError) ||
             !(version = front_door::ParseCurrentVersion(current))) {
             return Fail(L"Mattekar's install record (current.json) is damaged.\n\n"
                         L"Run MattekarSetup to repair it.");
@@ -330,7 +373,7 @@ int wmain(int argc, wchar_t** argv) {
                         &process)) {
         const DWORD error = GetLastError();
         Log("[front door] host did not start (error %lu)", error);
-        return Fail(front_door::StartFailureMessage(L"start its host", error));
+        return Fail(front_door::StartFailureMessage(L"start its host", host, error));
     }
     CloseHandle(process.hThread);
     Log("[front door] host pid %lu", process.dwProcessId);

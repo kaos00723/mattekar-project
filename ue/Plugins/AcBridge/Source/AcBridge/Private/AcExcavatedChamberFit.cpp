@@ -228,38 +228,85 @@ uint8 AcChamberFit::MeasureSmallChamber(uint32 EntryId, TFunctionRef<const FAcEn
 	return Floors == 15 && Caps == 15 && Doors == Cheeks && Doors == OpenCaps ? Doors : 0;
 }
 
-// One pocket per vault. Prefer the first opening after a closed corner,
-// breaking ties by cell index so rotating the whole room preserves the seat.
-bool AcExcavatedPassageMesh::FindSmallChamberLight(const FAcEnvCell& Entry,
-	TFunctionRef<const FAcEnvCell*(uint16)> FindCell, TArray<uint16>& OutMembers)
+// Each source lives on its own mesh so that the vein, the light and
+// the clearance check follow the same cell as it streams in and out.
+bool AcExcavatedPassageMesh::FindSmallChamberLight(const FAcEnvCell& Cell,
+	TFunctionRef<const FAcEnvCell*(uint16)> FindCell, FTransform& OutMount, bool& bOutCeiling,
+	bool& bOutRecessed, TArray<uint16>& OutMembers)
 {
-	if (Entry.ShapeKey != 0x01EC0000) { return false; }
-	// The lower cheek shares the entry's frame. Its back link identifies
-	// this cell even when the light survey is visiting an unloaded room.
-	uint16 Index = 0;
-	for (const FAcEnvCellPortal& Portal : Entry.Portals)
+	const bool bRoof = Cell.ShapeKey == 0x02860000 || Cell.ShapeKey == 0x02990000;
+	if (!bRoof && Cell.ShapeKey != 0x01EC0000 && Cell.ShapeKey != 0x02970000) { return false; }
+	if (!AcChamberFit::HasOchreCorner(Cell)) { return false; }
+
+	// The two storeys share a frame. Start the survey at this corner's
+	// lower cell, including when it has no opening of its own.
+	uint16 Body = 0;
+	for (const FAcEnvCellPortal& Portal : Cell.Portals)
 	{
-		const FAcEnvCell* Cheek = FindCell(Portal.OtherCell);
-		if (!Cheek || Cheek->ShapeKey != 0x01EC0001) { continue; }
-		for (const FAcEnvCellPortal& Back : Cheek->Portals)
+		const FAcEnvCell* Other = FindCell(Portal.OtherCell);
+		if (!Other) { continue; }
+		if (bRoof)
 		{
-			if (FindCell(Back.OtherCell) == &Entry) { Index = Back.OtherCell; break; }
+			if (Other->ShapeKey != 0x01EC0000 && Other->ShapeKey != 0x02970000) { continue; }
+			Body = Portal.OtherCell;
+			break;
 		}
-		if (Index) { break; }
+		if (Other->ShapeKey != 0x02860000 && Other->ShapeKey != 0x02990000) { continue; }
+		for (const FAcEnvCellPortal& Back : Other->Portals)
+		{
+			if (FindCell(Back.OtherCell) == &Cell) { Body = Back.OtherCell; break; }
+		}
+		break;
 	}
-	if (!Index) { return false; }
+	if (!Body) { return false; }
 	TMap<uint32, int32> Found;
-	const uint8 Doors = AcChamberFit::MeasureSmallChamber(Index, [&FindCell](uint32 Id) { return FindCell(Id); }, Found);
-	if (!Doors || (Doors != 15 && (Doors & 8))) { return false; }
+	const uint8 Doors = AcChamberFit::MeasureSmallChamber(Body, [&FindCell](uint32 Id) { return FindCell(Id); }, Found);
+	if (!Doors) { return false; }
+
+	// The first opening after a closed corner keeps the honey pocket.
+	// The mesh chart instead starts at the lowest numbered opening.
+	uint32 Primary = MAX_uint32;
+	uint32 Reference = MAX_uint32;
+	uint32 Anchor = MAX_uint32;
 	for (const TPair<uint32, int32>& Member : Found)
 	{
+		const FAcEnvCell* Part = FindCell(Member.Key);
+		if (Part == &Cell) { Anchor = Member.Key; }
+		if (Part->ShapeKey != 0x01EC0000) { continue; }
+		Reference = FMath::Min(Reference, Member.Key);
 		const int32 Previous = (Member.Value + 3) % 4;
-		if (Member.Key < Index && FindCell(Member.Key)->ShapeKey == 0x01EC0000 &&
-			(Doors == 15 || !(Doors & (1u << Previous)))) { return false; }
+		if (Doors == 15 || !(Doors & (1u << Previous)))
+		{
+			Primary = FMath::Min(Primary, Member.Key);
+		}
 	}
+	if (Anchor == MAX_uint32 || Primary == MAX_uint32) { return false; }
+	const int32 Turn = Found.FindChecked(Primary) % 4;
+	bOutCeiling = bRoof;
+	bOutRecessed = bRoof || Turn != 0;
+	if (bRoof)
+	{
+		if (Turn != 3) { return false; }
+		// Offset the seam from the four-way join on the flat inner cap.
+		// Sample the same sculpt as the mesh, in its reference frame.
+		const FTransform ReferenceFrame = AcChamberFit::ChamberFrame(Found.FindChecked(Reference));
+		const FVector Seat = ReferenceFrame.InverseTransformPosition(FVector(315., 327., 900.)) + FVector(500., 500., 0.);
+		OutMount = FTransform(FRotator(0., -31., 90.), FVector(315., 327., ChamberRoofHeight(Seat) - 600.),
+			FVector(2.2, 1., .86));
+	}
+	else if (Turn == 2)
+	{
+		// Both the closed and open corner have an intact side wall here.
+		OutMount = FTransform(FRotator(0., -90., 0.), FVector(-502., 239., 417.), FVector(1.55, 1., 1.));
+	}
+	else if (Turn == 0)
+	{
+		OutMount.SetScale3D(FVector(1.85, 1., 1.25));
+	}
+	else { return false; }
 	for (const TPair<uint32, int32>& Member : Found)
 	{
-		if (Member.Key != Index) { OutMembers.Add(Member.Key); }
+		if (Member.Key != Anchor) { OutMembers.Add(Member.Key); }
 	}
 	return true;
 }

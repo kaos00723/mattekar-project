@@ -675,6 +675,7 @@ static void AcGenerateEarthChamber(const FString& Set, const AcDungeonLightRules
 	const bool bVault = Rule.Selector == AcDungeonLightRules::ESelector::VaultedEarthChamber;
 	bool bVisibleLightsOnly = false;
 	bool bCeiling = false;
+	bool bRecessed = bDark || bVault;
 	FTransform Mount = Rule.Slots[0].Mount;
 	if (bVault)
 	{
@@ -699,8 +700,10 @@ static void AcGenerateEarthChamber(const FString& Set, const AcDungeonLightRules
 	}
 	else
 	{
-		if (!AcExcavatedPassageMesh::FindSmallChamberLight(Cell, FindCell, Members)) { return; }
-		Mount.SetScale3D(FVector(1.85, 1., 1.25));
+		if (!AcExcavatedPassageMesh::FindSmallChamberLight(Cell, FindCell, Mount, bCeiling, bRecessed, Members))
+		{
+			return;
+		}
 	}
 	AcDungeonLightRules::FRuleRoom& Out = OutRooms.AddDefaulted_GetRef();
 	Out.Key = Set + TEXT("/") + Rule.Id;
@@ -710,7 +713,11 @@ static void AcGenerateEarthChamber(const FString& Set, const AcDungeonLightRules
 	Out.Room.Slots = Rule.Slots;
 	FAcLightSlot& Pocket = Out.Room.Slots[0];
 	Pocket.bChamberQuartz = true;
-	Pocket.bRecessedQuartz = bDark || bVault;
+	Pocket.bRecessedQuartz = bRecessed;
+	if (!bDark && !bVault && bRecessed)
+	{
+		Pocket.Id = bCeiling ? TEXT("crown-seam") : TEXT("opposite-bank");
+	}
 	Pocket.bCeilingQuartz = bCeiling;
 	Pocket.Mount = Mount;
 	if (bDark && Rule.Minimum == 1 && !Pocket.bRequired)

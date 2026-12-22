@@ -17,6 +17,9 @@ struct FAcCreatureEffectLook
 {
 	FString Name;
 	FString SystemPath;
+	/** Optional authored creature payload directory name (e.g. "golem-diamond"): when non-empty, only objects
+	 *  currently presenting that pilot match this look, leaving other variants on the same Setup retail. */
+	FString PilotName;
 	FLinearColor Tint{FLinearColor::White};
 	float HeightCm = 0.0f;
 	float RadiusCm = 0.0f;
@@ -37,11 +40,15 @@ public:
 	 *  emitter twice. */
 	bool LoadFromString(const FString& Json, FString& OutError);
 
-	/** The look EmitterInfoId on an object drawing SetupId belongs to, or INDEX_NONE. */
-	int32 Classify(uint32 SetupId, uint32 EmitterInfoId) const;
+	/** The look EmitterInfoId on an object drawing SetupId (and optionally presenting ActivePilotName) belongs to,
+	 *  or INDEX_NONE. A pilot-specific look matches first; an unscoped look matches any object on SetupId. */
+	int32 Classify(uint32 SetupId, uint32 EmitterInfoId, const FString& ActivePilotName = FString()) const;
 
-	/** True when SetupId has at least one emitter claimed by a creature effect look. */
-	bool ClaimsSetup(uint32 SetupId) const { return ClaimedSetups.Contains(SetupId); }
+	/** True when SetupId has at least one emitter claimed by a creature effect look for ActivePilotName (or unscoped). */
+	bool ClaimsSetup(uint32 SetupId, const FString& ActivePilotName = FString()) const;
+
+	/** True when SetupId has any pilot-scoped look, so callers know whether they need to resolve the presenting pilot. */
+	bool HasPilotScopedLooks(uint32 SetupId) const { return PilotScopedSetups.Contains(SetupId); }
 
 	const FAcCreatureEffectLook* GetLook(int32 Look) const;
 	int32 GetLookCount() const { return Looks.Num(); }
@@ -58,7 +65,9 @@ public:
 
 private:
 	TArray<FAcCreatureEffectLook> Looks;
-	/** Keyed by Setup << 32 | emitter info. */
-	TMap<uint64, int32> Claims;
-	TSet<uint32> ClaimedSetups;
+	/** Keyed by Setup << 32 | emitter info; holds at most one unscoped look plus distinct pilot-scoped looks. */
+	TMap<uint64, TArray<int32, TInlineAllocator<2>>> Claims;
+	TSet<uint32> UnscopedClaimedSetups;
+	TMap<uint32, TSet<FString>> PilotClaimedSetups;
+	TSet<uint32> PilotScopedSetups;
 };

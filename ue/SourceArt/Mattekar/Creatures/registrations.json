@@ -1636,6 +1636,90 @@
     {
       "setup_id": "0x020007CB",
       "directory": "golem-magma"
+    },
+    {
+      "setup_id": "0x020007D7",
+      "directory": "golem-diamond",
+      "weenie_class_id": 4216,
+      "corpse_appearance": "8bba2fd09b221f0f93dea0a7c9d0ed9a5415dc40",
+      "corpse_scale": 1.0
+    },
+    {
+      "setup_id": "0x020007D7",
+      "directory": "golem-diamond",
+      "weenie_class_id": 7421,
+      "corpse_appearance": "8bba2fd09b221f0f93dea0a7c9d0ed9a5415dc40",
+      "corpse_scale": 1.0
+    },
+    {
+      "setup_id": "0x020007D7",
+      "directory": "golem-diamond",
+      "weenie_class_id": 9048,
+      "corpse_appearance": "8bba2fd09b221f0f93dea0a7c9d0ed9a5415dc40",
+      "corpse_scale": 1.0
+    },
+    {
+      "setup_id": "0x020007D7",
+      "directory": "golem-diamond",
+      "weenie_class_id": 9056,
+      "corpse_appearance": "8bba2fd09b221f0f93dea0a7c9d0ed9a5415dc40",
+      "corpse_scale": 0.800000011920929
+    },
+    {
+      "setup_id": "0x020007D7",
+      "directory": "golem-diamond",
+      "weenie_class_id": 9057,
+      "corpse_appearance": "8bba2fd09b221f0f93dea0a7c9d0ed9a5415dc40",
+      "corpse_scale": 1.100000023841858
+    },
+    {
+      "setup_id": "0x020007D7",
+      "directory": "golem-diamond",
+      "weenie_class_id": 10936,
+      "corpse_appearance": "8bba2fd09b221f0f93dea0a7c9d0ed9a5415dc40",
+      "corpse_scale": 0.25
+    },
+    {
+      "setup_id": "0x020007D7",
+      "directory": "golem-diamond",
+      "weenie_class_id": 11529,
+      "corpse_appearance": "8bba2fd09b221f0f93dea0a7c9d0ed9a5415dc40",
+      "corpse_scale": 1.0
+    },
+    {
+      "setup_id": "0x020007D7",
+      "directory": "golem-diamond",
+      "weenie_class_id": 15267,
+      "corpse_appearance": "8bba2fd09b221f0f93dea0a7c9d0ed9a5415dc40",
+      "corpse_scale": 1.0
+    },
+    {
+      "setup_id": "0x020007D7",
+      "directory": "golem-diamond",
+      "weenie_class_id": 19543,
+      "corpse_appearance": "8bba2fd09b221f0f93dea0a7c9d0ed9a5415dc40",
+      "corpse_scale": 1.75
+    },
+    {
+      "setup_id": "0x020007D7",
+      "directory": "golem-diamond",
+      "weenie_class_id": 22002,
+      "corpse_appearance": "8bba2fd09b221f0f93dea0a7c9d0ed9a5415dc40",
+      "corpse_scale": 1.75
+    },
+    {
+      "setup_id": "0x020007D7",
+      "directory": "golem-diamond",
+      "weenie_class_id": 36829,
+      "corpse_appearance": "8bba2fd09b221f0f93dea0a7c9d0ed9a5415dc40",
+      "corpse_scale": 1.0
+    },
+    {
+      "setup_id": "0x020007D7",
+      "directory": "golem-diamond",
+      "weenie_class_id": 36830,
+      "corpse_appearance": "8bba2fd09b221f0f93dea0a7c9d0ed9a5415dc40",
+      "corpse_scale": 1.0
     }
   ]
 }

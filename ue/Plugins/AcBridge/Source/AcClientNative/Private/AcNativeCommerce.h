@@ -41,4 +41,4 @@ void AcObserveNativeCommerce(AcCore::FShadowState& World, FAcNativeVendorStatus&
 void AcProjectNativeVendor(const AcCore::FShadowState& World, const FAcNativeVendorStatus& Status,
 	AcVendorSnapshot& Out);
 void AcProjectNativeTrade(const AcCore::FShadowState& World, const FAcNativeTradeStatus& Status,
-	AcTradeSession& Out);
+	AcTradeSession& Out, TArray<AcInventoryNode>& OutSelfItems, TArray<AcInventoryNode>& OutPartnerItems);

@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -283,6 +287,23 @@ class MapPackP1Tests(unittest.TestCase):
                 mock.patch("map_pack.validate_pack", side_effect=RuntimeError("bug")):
             with self.assertRaisesRegex(RuntimeError, "bug"):
                 _main()
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACLs")
+    def test_an_identity_this_account_cannot_read_is_transient_io(self) -> None:
+        # #9056: an identity an administrator run left unreadable is not a corrupt pair; Setup
+        # must keep it (exit 21), not delete it as invalid (exit 20).
+        pack, identity = self.build()
+        account = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
+        subprocess.run(["icacls", str(identity), "/deny", f"{account}:(R)"], check=True,
+                       capture_output=True)
+        try:
+            argv = ["map_pack.py", "validate", str(pack), "--identity", str(identity)]
+            with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as denied:
+                    _main()
+            self.assertEqual(denied.exception.code, TRANSIENT_IO_EXIT_CODE)
+        finally:
+            subprocess.run(["icacls", str(identity), "/reset"], capture_output=True)
 
 
 if __name__ == "__main__":

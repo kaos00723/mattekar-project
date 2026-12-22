@@ -772,7 +772,7 @@ TArray<FString> PropParts(AcAuthoredProp::ERole Role, const UMeshComponent* Room
 		TEXT("soot"), TEXT("ash"), TEXT("char"), TEXT("ember"), TEXT("moss")};
 	case ERole::Bonsai: return {TEXT("bark"), TEXT("ceramic"), TEXT("soil"), TEXT("moss"), TEXT("leaf")};
 	case ERole::StoneDais: return {TEXT("stone")};
-	case ERole::TealJar: return {TEXT("glass"), TEXT("lid")};
+	case ERole::TealJar: return {TEXT("glass"), TEXT("body")};
 	case ERole::FlowerWreath:
 	case ERole::WorkBoots: case ERole::WoodenStaff:
 	case ERole::PavilionPole: case ERole::PavilionLantern:

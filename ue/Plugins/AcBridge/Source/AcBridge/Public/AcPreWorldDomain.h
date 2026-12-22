@@ -225,6 +225,7 @@ private:
 	friend class FAcRetailCreationSkillsHelpTest;
 	friend class FAcPreWorldCoveredWorldTest;
 	friend class FAcPreWorldNativeTemplateRefreshTest;
+	friend class FAcPreWorldNativeCustomDatTest;
 	friend class FAcPreWorldCreationLockLifetimeTest;
 	friend class FAcPreWorldKitIgnoresLocksTest;
 	friend class FAcLoginLobbyOptionsScenarioTest;

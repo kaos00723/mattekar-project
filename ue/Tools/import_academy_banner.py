@@ -123,6 +123,8 @@ def build():
         body.set_editor_property('collision_trace_flag', unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
         body.set_editor_property('never_needs_cooked_collision_data', False)
         mesh.set_editor_property('lod_for_collision', 3)
+        # Wall clearance reads every fold of the hide against the stone behind it.
+        mesh.set_editor_property('allow_cpu_access', True)
         for key in ('positive_bounds_extension', 'negative_bounds_extension'):
             mesh.set_editor_property(key, unreal.Vector(*([recipe['maximum_wind_offset_cm']]*3)))
         assert unreal.EditorAssetLibrary.save_loaded_asset(mesh, only_if_is_dirty=False)

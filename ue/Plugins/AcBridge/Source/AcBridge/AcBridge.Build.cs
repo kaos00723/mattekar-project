@@ -562,6 +562,8 @@ public class AcBridge : ModuleRules
 		// Runtime-generated landblock terrain (ADR 0003): a UProceduralMeshComponent heightmesh built
 		// from the streamed terrain blob, so the full world has ground without per-landblock UE assets.
 		PrivateDependencyModuleNames.Add("ProceduralMeshComponent");
+		// A cooked mesh's triangle geometry is ray cast directly (AcWallReliefDepth).
+		PrivateDependencyModuleNames.Add("Chaos");
 
 		// FlushRenderingCommands (drain a texture's in-flight UpdateTextureRegions before the
 		// Decal-overlay texture is recreated on a size change -- see UpdateOverlay, ADR 0008 B1a).

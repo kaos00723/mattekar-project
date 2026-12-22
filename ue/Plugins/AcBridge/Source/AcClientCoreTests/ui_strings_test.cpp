@@ -1,4 +1,5 @@
 #include "AcCore/AcDatContainer.h"
+#include "AcCore/AcDatNames.h"
 #include "AcCore/AcUiStrings.h"
 
 #include <cassert>
@@ -160,7 +161,27 @@ static void DecodesEnumIdMaps()
 	FUiEnumIdMap Map;
 	assert(FUiEnumIdMap::Decode(Record.Bytes.data(), Record.Bytes.size(), Map));
 	assert(Map.FindId(0x10000001u) == 0x23000001u && Map.FindId(0x10000002u) == 0);
+	assert((Map.GetNames() == std::map<uint32_t, std::string>{{0x10000001u, "UI"}}));
 	assert(!FUiEnumIdMap::Decode(Record.Bytes.data(), Record.Bytes.size() - 1, Map) && !Map.FindId(0x10000001u));
+}
+
+static void DecodesEnumNames()
+{
+	FRecord Record;
+	Record.Word(0x2200000Eu);
+	Record.Word(0x22000005u);
+	Record.Byte(0);
+	Record.Byte(2);
+	Record.Word(9);
+	Record.Narrow("Phyntos_Wasp");
+	Record.Word(102);
+	Record.Narrow("Frost_Giant");
+	std::map<uint32_t, std::string> Names;
+	uint32_t BaseId = 0;
+	assert(AcCore::DecodeEnumNames(Record.Bytes.data(), Record.Bytes.size(), Names, BaseId));
+	assert(BaseId == 0x22000005u);
+	assert((Names == std::map<uint32_t, std::string>{{9, "Phyntos_Wasp"}, {102, "Frost_Giant"}}));
+	assert(!AcCore::DecodeEnumNames(Record.Bytes.data(), Record.Bytes.size() - 1, Names, BaseId) && Names.empty());
 }
 
 int main(int ArgumentCount, char* Arguments[])
@@ -168,6 +189,7 @@ int main(int ArgumentCount, char* Arguments[])
 	HashesTokensLikeRetail();
 	DecodesAndRendersStringTables();
 	DecodesEnumIdMaps();
+	DecodesEnumNames();
 	if (ArgumentCount == 2)
 	{
 		// Optional local smoke check on the installed DATs. CI uses the fixtures above.
@@ -175,6 +197,14 @@ int main(int ArgumentCount, char* Arguments[])
 		AcCore::FDatContainer Portal;
 		AcCore::FDatContainer Language;
 		assert(Portal.Open(Directory / "client_portal.dat") && Language.Open(Directory / "client_local_English.dat"));
+		const AcCore::FDatNames DatNames = AcCore::LoadDatNames(Portal);
+		assert(DatNames.Materials.at(15) == "Black Garnet" && DatNames.Heritages.at(3) == "Sho");
+		assert(DatNames.CreatureTypes.at(9) == "Phyntos Wasp" && DatNames.SpellBackgrounds.at(10) == 0x060067A6u);
+		assert(DatNames.SpellOverlays.at(4) == 0x060030D7u);
+		assert(DatNames.TradeNoteValues.at(20630) == 250000 && DatNames.TradeNoteValues.at(2621) == 100);
+		assert(DatNames.PyrealClass == 273);
+		const std::map<uint32_t, std::u16string> Titles = AcCore::LoadDatTitles(Portal, Language);
+		assert(Titles.size() >= 871 && Titles.at(1) == u"Adventurer" && Titles.at(3) == u"Blademaster");
 		std::vector<uint8_t> Bytes;
 		FUiEnumIdMap Master;
 		FUiEnumIdMap Tables;

@@ -60,6 +60,9 @@ namespace AcSceneryAmbientAudit
 		/** Relit on purpose for the season in effect: a Winter snow roof and its generated caps take the native
 		 *  share to match the native snow cover (UAcWinterRoofSnow::FPlacement::SetRoofLighting, #7986). */
 		bool bSeasonRelit = false;
+		/** A crest banner hung in the open: on the native receiver on purpose, its material keeping
+		 *  ac.OutdoorBannerAmbientScale of it (AcWallArtAmbient). */
+		bool bOutdoorBanner = false;
 		TArray<FSlot> Slots;
 		TArray<FSeasonAlternate> Alternates;
 	};
@@ -87,7 +90,8 @@ namespace AcSceneryAmbientAudit
 	 * - season_<season>_retail_material: a slot of the season's mesh outside the remastered set.
 	 * - season_<season>_missing: the season's mesh does not load.
 	 * A hidden entry is never flagged: it draws nothing. Nor is the receiver of an entry whose every slot is
-	 * unlit, or of one relit on purpose for the season (bSeasonRelit).
+	 * unlit, or of one relit on purpose for the season (bSeasonRelit). A crest banner in the open (bOutdoorBanner) may
+	 * take the native receiver.
 	 */
 	TArray<FString> Classify(const FEntry& Entry);
 

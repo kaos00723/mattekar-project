@@ -14,6 +14,11 @@ UAcLobbyDomain* UAcCraftingDomain::GetNativeLobby() const
 	return Lobby && Lobby->IsNativeBackend() ? Lobby : nullptr;
 }
 
+int32 UAcCraftingDomain::GetMaxStagedItems() const
+{
+	return GetNativeLobby() ? MAX_int32 : static_cast<int32>(AC_CRAFTING_MAX_ITEMS);
+}
+
 void UAcCraftingDomain::SyncNativeStaging(const FAcNativeSalvagePanel& Panel)
 {
 	StagedIids.Reset();

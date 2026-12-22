@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -188,7 +189,7 @@ namespace AcCore
 		return Good;
 	}
 
-	static bool LoadOverlayFile(const std::filesystem::path& Path, FOverlayFile& OutFile)
+	static bool OpenOverlayFile(const std::filesystem::path& Path, FOverlayFile& OutFile)
 	{
 		OutFile = FOverlayFile{};
 		OutFile.Path = Path;
@@ -222,6 +223,94 @@ namespace AcCore
 		OutFile.Writer.open(Path, std::ios::binary | std::ios::app);
 		OutFile.bWritable = static_cast<bool>(OutFile.Writer);
 		return OutFile.bWritable;
+	}
+
+	// Copies the readable, valid prefix of an overlay this account cannot write (an administrator run left
+	// it, #9060) into a fresh file under the same name. Record offsets are unchanged, so the patches it held
+	// are kept; an unreadable file starts empty and the server patches it again.
+	static bool RebuildOverlayFile(const std::filesystem::path& Path)
+	{
+		FOverlayFile Scanned;
+		Scanned.Path = Path;
+		const uint64_t Good = ScanOverlayFile(Path, Scanned);
+		static uint32_t Counter = 0;
+		const std::string Suffix = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+			"." + std::to_string(++Counter);
+		std::filesystem::path Temporary = Path;
+		Temporary += "." + Suffix + ".tmp";
+		bool bCopied = false;
+		if (Good == 0)
+		{
+			bCopied = WriteOverlayHeader(Temporary);
+		}
+		else
+		{
+			std::ifstream Input(Path, std::ios::binary);
+			std::ofstream Output(Temporary, std::ios::binary | std::ios::trunc);
+			std::vector<char> Buffer(64 * 1024);
+			uint64_t Remaining = Good;
+			while (Input && Output && Remaining > 0)
+			{
+				const std::streamsize Chunk = static_cast<std::streamsize>(std::min<uint64_t>(Remaining, Buffer.size()));
+				if (!Input.read(Buffer.data(), Chunk))
+				{
+					break;
+				}
+				Output.write(Buffer.data(), Chunk);
+				Remaining -= static_cast<uint64_t>(Chunk);
+			}
+			Output.flush();
+			bCopied = Remaining == 0 && static_cast<bool>(Output);
+		}
+		std::error_code Error;
+		if (bCopied)
+		{
+			std::filesystem::rename(Temporary, Path, Error);
+			if (Error)
+			{
+				// Replacing the name was refused; move the unwritable file aside, then take its name.
+				std::filesystem::path Aside = Path;
+				Aside += ".denied." + Suffix;
+				std::error_code AsideError;
+				std::filesystem::rename(Path, Aside, AsideError);
+				Error.clear();
+				if (!AsideError)
+				{
+					std::filesystem::rename(Temporary, Path, Error);
+					if (!Error)
+					{
+						std::filesystem::remove(Aside, AsideError);
+					}
+					else
+					{
+						// Another game sharing this install may have created the name meanwhile: put the original
+						// back if it can go, and otherwise keep it aside rather than lose the patches it holds.
+						std::filesystem::rename(Aside, Path, AsideError);
+					}
+				}
+				else
+				{
+					Error = AsideError;
+				}
+			}
+		}
+		if (!bCopied || Error)
+		{
+			std::error_code Ignored;
+			std::filesystem::remove(Temporary, Ignored);
+			return false;
+		}
+		return true;
+	}
+
+	static bool LoadOverlayFile(const std::filesystem::path& Path, FOverlayFile& OutFile)
+	{
+		if (OpenOverlayFile(Path, OutFile))
+		{
+			return true;
+		}
+		OutFile = FOverlayFile{};
+		return RebuildOverlayFile(Path) && OpenOverlayFile(Path, OutFile);
 	}
 
 	static void LoadBaseIterations(const std::filesystem::path& DatPath, FOverlayFile& InOutFile)

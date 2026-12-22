@@ -70,6 +70,8 @@ public:
 	uint32 GetContextAction() const;
 	/** A Buy or maintenance payment is in flight. */
 	bool IsActionPending() const { return PendingRequestId != 0u; }
+	/** The most items one payment takes: the bridge's request is a fixed array, a native session's has no limit. */
+	int32 GetMaxStagedItems() const;
 	/** The items the payment in flight sent, as they were when it went (empty with none in flight). */
 	const TArray<FAcUiInventoryItem>& GetSubmittedItems() const { return SubmittedItems; }
 	/**

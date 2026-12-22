@@ -12,10 +12,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeClientRuleProfileTest,
 
 bool FAcNativeClientRuleProfileTest::RunTest(const FString&)
 {
-	const auto CheckLogon = [&](std::string_view Host, uint16 Port, std::string_view Expected, uint32 PortalIteration = 0)
+	const auto CheckLogon = [&](std::string_view Host, uint16 Port, std::string_view Expected, bool bDarkDestinyDats = false)
 	{
 		AcCore::FTransportLogon Auth;
-		Auth.Version = AcCore::FindClientRuleProfile(Host, Port, PortalIteration).LogonVersion;
+		Auth.Version = AcCore::FindClientRuleProfile(Host, Port, bDarkDestinyDats).LogonVersion;
 		AcCore::FTransportConnection Connection;
 		const AcCore::FTransportStep Login = Connection.BeginLogin({{127, 0, 0, 1}, Port}, Auth, 0.0);
 		if (TestTrue(TEXT("Native writes a logon datagram"), Login.bAccepted && Login.Datagrams.size() == 1))
@@ -38,10 +38,8 @@ bool FAcNativeClientRuleProfileTest::RunTest(const FString&)
 	CheckLogon("darkdestiny.xyz.example", 9000, "1802");
 	CheckLogon("127.0.0.1", 9000, "1802");
 	// A Dark Destiny server reached by address is recognized by the player's Dark Destiny DATs (#7832).
-	CheckLogon("10.0.0.5", 9000, "i104", 10086);
-	CheckLogon("10.0.0.5", 9000, "i104", AcCore::DarkDestinyFirstPortalIteration);
-	CheckLogon("10.0.0.5", 9000, "1802", AcCore::DarkDestinyFirstPortalIteration - 1);
-	CheckLogon("10.0.0.5", 9000, "1802", 2072);
+	CheckLogon("10.0.0.5", 9000, "i104", true);
+	CheckLogon("10.0.0.5", 9000, "1802", false);
 
 	const AcCore::FClientRuleProfile& Rules = AcCore::FindClientRuleProfile("darkdestiny.xyz", 9000);
 	const AcCore::FClientRuleProfile& Stock = AcCore::FindClientRuleProfile("example.com", 9000);

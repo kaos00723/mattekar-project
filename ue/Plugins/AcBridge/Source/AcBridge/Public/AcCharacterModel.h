@@ -108,6 +108,15 @@ struct FAcCharacterSkillValue
 	/** #5697: retail's InqSkillLevel (trained start and ranks, no attribute part), when the source knows it. */
 	int32 Level = 0;
 	bool bLevelKnown = false;
+	/** #9101: untrained, and the skill table says it must be trained before it can be used. It stays trainable. */
+	bool bNeedsTraining = false;
+
+	/** The group the skill lists under: an untrained skill that must be trained first is Unusable Untrained. */
+	EAcCharacterAdvancementClass GetListedClass() const
+	{
+		return AdvancementClass == EAcCharacterAdvancementClass::Untrained && bNeedsTraining
+			? EAcCharacterAdvancementClass::Unavailable : AdvancementClass;
+	}
 };
 
 USTRUCT(BlueprintType)

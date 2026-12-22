@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -78,6 +79,12 @@ namespace AcCore
 
 	static bool ReadArchiveStringInfo(FByteReader& Reader, uint32_t Depth, FPlayerDescriptionStringInfo& OutString);
 
+	// The formatted number types (3, 5 and 7) end with their digit grouping and base.
+	static bool ReadArchiveNumberFormat(FByteReader& Reader, FPlayerDescriptionStringVariable& OutVariable)
+	{
+		return Reader.ReadU8(OutVariable.WireGrouping) && Reader.ReadU16(OutVariable.Base);
+	}
+
 	static bool ReadArchiveVariable(FByteReader& Reader, uint32_t Depth, FPlayerDescriptionStringVariable& OutVariable)
 	{
 		if (!Reader.ReadU16(OutVariable.AllocationType) || !Reader.ReadU16(OutVariable.WireType)
@@ -92,12 +99,13 @@ namespace AcCore
 		case 2: case 3:
 			return Reader.ReadF64(OutVariable.Value.emplace<double>())
 				&& Reader.ReadU16(OutVariable.Precision)
-				&& (OutVariable.AllocationType != 3
-					|| (Reader.ReadU8(OutVariable.WireGrouping) && Reader.ReadU16(OutVariable.Base)));
+				&& (OutVariable.AllocationType != 3 || ReadArchiveNumberFormat(Reader, OutVariable));
 		case 4: case 5:
-			return ReadPackableScalar(Reader, OutVariable.Value.emplace<int64_t>());
+			return ReadPackableScalar(Reader, OutVariable.Value.emplace<int64_t>())
+				&& (OutVariable.AllocationType != 5 || ReadArchiveNumberFormat(Reader, OutVariable));
 		case 6: case 7:
-			return ReadPackableScalar(Reader, OutVariable.Value.emplace<uint64_t>());
+			return ReadPackableScalar(Reader, OutVariable.Value.emplace<uint64_t>())
+				&& (OutVariable.AllocationType != 7 || ReadArchiveNumberFormat(Reader, OutVariable));
 		default:
 			return false;
 		}
@@ -157,21 +165,89 @@ namespace AcCore
 		return true;
 	}
 
-	static bool ReadGameplayProperties(FByteReader& Reader, uint32_t Depth,
+	struct FGameplayPropertyContext
+	{
+		const FUiPropertyTypes* Types = nullptr;
+		// A property neither this client nor the DAT types. The wire holds no size for it, so nothing after it in
+		// the collection can be read.
+		bool bUntyped = false;
+	};
+
+	static bool ReadGameplayProperties(FByteReader& Reader, uint32_t Depth, FGameplayPropertyContext& Context,
 		FPlayerDescriptionGameplayProperties& OutProperties);
 
-	static bool ReadGameplayProperty(FByteReader& Reader, uint32_t Depth, FPlayerDescriptionGameplayProperty& OutProperty)
+	// The names in the gameplay options group, which the chat and window code reads by these types; any other by the
+	// DAT's MasterProperty, as retail types them all (BaseProperty::SetPropertyName).
+	static std::optional<EUiPropertyType> FindGameplayPropertyType(uint32_t Name, const FUiPropertyTypes* Types)
+	{
+		switch (Name)
+		{
+		case 0x000000d2u: case 0x1000008cu:
+			return EUiPropertyType::Array;
+		case 0x000000d3u: case 0x1000008bu:
+			return EUiPropertyType::Struct;
+		case 0x000000d4u: case 0x000000d5u: case 0x1000008du:
+			return EUiPropertyType::StringInfo;
+		case 0x000000d6u:
+			return EUiPropertyType::Enum;
+		case 0x000000d7u: case 0x000000d8u: case 0x000000d9u: case 0x000000dau:
+		case 0x10000080u: case 0x10000081u:
+			return EUiPropertyType::Float;
+		case 0x000000dbu: case 0x10000086u: case 0x10000087u: case 0x10000088u: case 0x10000089u:
+			return EUiPropertyType::Integer;
+		case 0x1000007fu:
+			return EUiPropertyType::Bitfield64;
+		case 0x1000008au:
+			return EUiPropertyType::TriState;
+		default:
+			break;
+		}
+		if (Types)
+		{
+			if (const auto Found = Types->find(Name); Found != Types->end())
+			{
+				return Found->second;
+			}
+		}
+		return std::nullopt;
+	}
+
+	static bool ReadRawValue(FByteReader& Reader, size_t Size, std::vector<uint8_t>& OutBytes)
+	{
+		const uint8_t* Bytes = nullptr;
+		if (!Reader.ReadBytes(Size, Bytes))
+		{
+			return false;
+		}
+		OutBytes.insert(OutBytes.end(), Bytes, Bytes + Size);
+		return true;
+	}
+
+	static bool ReadRawString(FByteReader& Reader, std::vector<uint8_t>& OutBytes)
+	{
+		FByteReader Counter = Reader;
+		uint32_t Count = 0;
+		uint8_t Width = 0;
+		return ReadArchiveCount(Counter, Count, Width) && Count <= Counter.GetRemaining()
+			&& ReadRawValue(Reader, size_t{Width} + Count, OutBytes);
+	}
+
+	static bool ReadGameplayProperty(FByteReader& Reader, uint32_t Depth, FGameplayPropertyContext& Context,
+		FPlayerDescriptionGameplayProperty& OutProperty)
 	{
 		if (Depth >= MaximumArchiveDepth || !Reader.ReadU32(OutProperty.Name))
 		{
 			return false;
 		}
-		// The wire omits types. These names belong to the gameplay options group in MasterProperty.
-		switch (OutProperty.Name)
+		if (OutProperty.Name == 0)
 		{
-		case 0:
 			return true;
-		case 0x000000d2u: case 0x1000008cu:
+		}
+		// The wire omits types.
+		const std::optional<EUiPropertyType> Type = FindGameplayPropertyType(OutProperty.Name, Context.Types);
+		switch (Type.value_or(static_cast<EUiPropertyType>(0)))
+		{
+		case EUiPropertyType::Array:
 		{
 			uint32_t Count = 0;
 			if (!Reader.ReadU32(Count) || Count > Reader.GetRemaining() / sizeof(uint32_t))
@@ -182,7 +258,7 @@ namespace AcCore
 			for (uint32_t Index = 0; Index < Count; ++Index)
 			{
 				FPlayerDescriptionGameplayProperty Item{};
-				if (!ReadGameplayProperty(Reader, Depth + 1, Item))
+				if (!ReadGameplayProperty(Reader, Depth + 1, Context, Item))
 				{
 					return false;
 				}
@@ -190,27 +266,40 @@ namespace AcCore
 			}
 			return true;
 		}
-		case 0x000000d3u: case 0x1000008bu:
-			return ReadGameplayProperties(Reader, Depth + 1, OutProperty.Value.emplace<FPlayerDescriptionGameplayProperties>());
-		case 0x000000d4u: case 0x000000d5u: case 0x1000008du:
+		case EUiPropertyType::Struct:
+			return ReadGameplayProperties(Reader, Depth + 1, Context,
+				OutProperty.Value.emplace<FPlayerDescriptionGameplayProperties>());
+		case EUiPropertyType::StringInfo:
 			return ReadArchiveStringInfo(Reader, Depth, OutProperty.Value.emplace<FPlayerDescriptionStringInfo>());
-		case 0x000000d6u:
+		case EUiPropertyType::Color:
+		case EUiPropertyType::Enum:
+		case EUiPropertyType::DataFile:
+		case EUiPropertyType::InstanceId:
+		case EUiPropertyType::Bitfield32:
+		case EUiPropertyType::PropertyName:
 			return Reader.ReadU32(OutProperty.Value.emplace<uint32_t>());
-		case 0x000000d7u: case 0x000000d8u: case 0x000000d9u: case 0x000000dau:
-		case 0x10000080u: case 0x10000081u:
+		case EUiPropertyType::Float:
 			return Reader.ReadF32(OutProperty.Value.emplace<float>());
-		case 0x000000dbu: case 0x10000086u: case 0x10000087u: case 0x10000088u: case 0x10000089u:
+		case EUiPropertyType::Integer:
 			return Reader.ReadI32(OutProperty.Value.emplace<int32_t>());
-		case 0x1000007fu:
+		case EUiPropertyType::LongInteger:
+		case EUiPropertyType::TimeStamp:
+		case EUiPropertyType::Bitfield64:
 			return ReadPackableScalar(Reader, OutProperty.Value.emplace<uint64_t>());
-		case 0x1000008au:
+		case EUiPropertyType::Bool:
+		case EUiPropertyType::TriState:
 			return Reader.ReadU8(OutProperty.Value.emplace<uint8_t>());
+		case EUiPropertyType::Vector:
+			return ReadRawValue(Reader, 3u * sizeof(float), OutProperty.Value.emplace<std::vector<uint8_t>>());
+		case EUiPropertyType::String:
+			return ReadRawString(Reader, OutProperty.Value.emplace<std::vector<uint8_t>>());
 		default:
+			Context.bUntyped = true;
 			return false;
 		}
 	}
 
-	static bool ReadGameplayProperties(FByteReader& Reader, uint32_t Depth,
+	static bool ReadGameplayProperties(FByteReader& Reader, uint32_t Depth, FGameplayPropertyContext& Context,
 		FPlayerDescriptionGameplayProperties& OutProperties)
 	{
 		uint32_t Count = 0;
@@ -223,7 +312,8 @@ namespace AcCore
 		{
 			FPlayerDescriptionGameplayProperty Property{};
 			uint32_t& Key = Property.Key.emplace();
-			if (!Reader.ReadU32(Key) || !Keys.insert(Key).second || !ReadGameplayProperty(Reader, Depth, Property))
+			if (!Reader.ReadU32(Key) || !Keys.insert(Key).second
+				|| !ReadGameplayProperty(Reader, Depth, Context, Property))
 			{
 				return false;
 			}
@@ -232,8 +322,10 @@ namespace AcCore
 		return true;
 	}
 
-	bool ReadGameplayOptionsArchive(FByteReader& Reader, FPlayerDescriptionGameplayOptions& OutOptions)
+	bool ReadGameplayOptionsArchive(FByteReader& Reader, FPlayerDescriptionGameplayOptions& OutOptions,
+		const FUiPropertyTypes* PropertyTypes, bool* bOutUntyped)
 	{
+		FGameplayPropertyContext Context{PropertyTypes};
 		constexpr uint32_t CoreToken = 0x436f7265u;
 		constexpr uint32_t VersionValueMask = 0x3fffffffu;
 		constexpr uint32_t HasVersionFooter = 0x80000000u;
@@ -245,7 +337,12 @@ namespace AcCore
 		if ((OutOptions.WireVersionHeader & HasVersionFooter) == 0)
 		{
 			OutOptions.Versions.push_back({CoreToken, Value});
-			return ReadGameplayProperties(Reader, 0, OutOptions.Properties);
+			const bool bRead = ReadGameplayProperties(Reader, 0, Context, OutOptions.Properties);
+			if (bOutUntyped)
+			{
+				*bOutUntyped = Context.bUntyped;
+			}
+			return bRead;
 		}
 
 		const uint8_t* PropertyBytes = nullptr;
@@ -254,7 +351,9 @@ namespace AcCore
 			return false;
 		}
 		FByteReader Properties(PropertyBytes, Value - sizeof(uint32_t));
-		if (!ReadGameplayProperties(Properties, 0, OutOptions.Properties) || Properties.GetRemaining() != 0)
+		// The header gives this form's length, so an untyped property costs only the options from it on.
+		const bool bRead = ReadGameplayProperties(Properties, 0, Context, OutOptions.Properties);
+		if (!Context.bUntyped && (!bRead || Properties.GetRemaining() != 0))
 		{
 			return false;
 		}
@@ -365,6 +464,12 @@ namespace AcCore
 		return Ordered;
 	}
 
+	static void AppendArchiveNumberFormat(std::vector<uint8_t>& Bytes, const FPlayerDescriptionStringVariable& Variable)
+	{
+		AppendPackedValue(Bytes, Variable.WireGrouping);
+		AppendPackedValue(Bytes, Variable.Base);
+	}
+
 	static bool AppendArchiveVariable(std::vector<uint8_t>& Bytes, const FPlayerDescriptionStringVariable& Variable,
 		uint32_t Depth, bool bPreserveWire)
 	{
@@ -388,14 +493,29 @@ namespace AcCore
 			AppendPackedValue(Bytes, Variable.Precision);
 			if (Variable.AllocationType == 3)
 			{
-				AppendPackedValue(Bytes, Variable.WireGrouping);
-				AppendPackedValue(Bytes, Variable.Base);
+				AppendArchiveNumberFormat(Bytes, Variable);
 			}
 			return true;
 		case 4: case 5:
-			return AppendArchiveValue<int64_t>(Bytes, Variable.Value);
+			if (!AppendArchiveValue<int64_t>(Bytes, Variable.Value))
+			{
+				return false;
+			}
+			if (Variable.AllocationType == 5)
+			{
+				AppendArchiveNumberFormat(Bytes, Variable);
+			}
+			return true;
 		case 6: case 7:
-			return AppendArchiveValue<uint64_t>(Bytes, Variable.Value);
+			if (!AppendArchiveValue<uint64_t>(Bytes, Variable.Value))
+			{
+				return false;
+			}
+			if (Variable.AllocationType == 7)
+			{
+				AppendArchiveNumberFormat(Bytes, Variable);
+			}
+			return true;
 		default:
 			return false;
 		}
@@ -453,22 +573,48 @@ namespace AcCore
 	static bool AppendGameplayProperties(std::vector<uint8_t>& Bytes, const FPlayerDescriptionGameplayProperties& Properties,
 		uint32_t Depth, bool bPreserveWire);
 
+	// Whether a value is the kind this client's own name for a property takes; any other name takes what was read.
+	static bool IsGameplayValueTyped(const FPlayerDescriptionGameplayProperty& Property)
+	{
+		const std::optional<EUiPropertyType> Type = FindGameplayPropertyType(Property.Name, nullptr);
+		if (!Type)
+		{
+			return std::holds_alternative<std::monostate>(Property.Value) == (Property.Name == 0);
+		}
+		switch (*Type)
+		{
+		case EUiPropertyType::Array:
+			return std::holds_alternative<std::vector<FPlayerDescriptionGameplayProperty>>(Property.Value);
+		case EUiPropertyType::Struct:
+			return std::holds_alternative<FPlayerDescriptionGameplayProperties>(Property.Value);
+		case EUiPropertyType::StringInfo:
+			return std::holds_alternative<FPlayerDescriptionStringInfo>(Property.Value);
+		case EUiPropertyType::Enum:
+			return std::holds_alternative<uint32_t>(Property.Value);
+		case EUiPropertyType::Float:
+			return std::holds_alternative<float>(Property.Value);
+		case EUiPropertyType::Integer:
+			return std::holds_alternative<int32_t>(Property.Value);
+		case EUiPropertyType::Bitfield64:
+			return std::holds_alternative<uint64_t>(Property.Value);
+		case EUiPropertyType::TriState:
+			return std::holds_alternative<uint8_t>(Property.Value);
+		default:
+			return false;
+		}
+	}
+
 	static bool AppendGameplayProperty(std::vector<uint8_t>& Bytes, const FPlayerDescriptionGameplayProperty& Property,
 		uint32_t Depth, bool bPreserveWire)
 	{
-		if (Depth >= MaximumArchiveDepth)
+		if (Depth >= MaximumArchiveDepth || !IsGameplayValueTyped(Property))
 		{
 			return false;
 		}
 		AppendPackedValue(Bytes, Property.Name);
-		switch (Property.Name)
+		if (const auto* Items = std::get_if<std::vector<FPlayerDescriptionGameplayProperty>>(&Property.Value))
 		{
-		case 0:
-			return std::holds_alternative<std::monostate>(Property.Value);
-		case 0x000000d2u: case 0x1000008cu:
-		{
-			const auto* Items = std::get_if<std::vector<FPlayerDescriptionGameplayProperty>>(&Property.Value);
-			if (!Items || Items->size() > (std::numeric_limits<uint32_t>::max)())
+			if (Items->size() > (std::numeric_limits<uint32_t>::max)())
 			{
 				return false;
 			}
@@ -482,32 +628,23 @@ namespace AcCore
 			}
 			return true;
 		}
-		case 0x000000d3u: case 0x1000008bu:
-			if (const auto* Properties = std::get_if<FPlayerDescriptionGameplayProperties>(&Property.Value))
-			{
-				return AppendGameplayProperties(Bytes, *Properties, Depth + 1, bPreserveWire);
-			}
-			return false;
-		case 0x000000d4u: case 0x000000d5u: case 0x1000008du:
-			if (const auto* Text = std::get_if<FPlayerDescriptionStringInfo>(&Property.Value))
-			{
-				return AppendArchiveStringInfo(Bytes, *Text, Depth, bPreserveWire);
-			}
-			return false;
-		case 0x000000d6u:
-			return AppendArchiveValue<uint32_t>(Bytes, Property.Value);
-		case 0x000000d7u: case 0x000000d8u: case 0x000000d9u: case 0x000000dau:
-		case 0x10000080u: case 0x10000081u:
-			return AppendArchiveValue<float>(Bytes, Property.Value);
-		case 0x000000dbu: case 0x10000086u: case 0x10000087u: case 0x10000088u: case 0x10000089u:
-			return AppendArchiveValue<int32_t>(Bytes, Property.Value);
-		case 0x1000007fu:
-			return AppendArchiveValue<uint64_t>(Bytes, Property.Value);
-		case 0x1000008au:
-			return AppendArchiveValue<uint8_t>(Bytes, Property.Value);
-		default:
-			return false;
+		if (const auto* Properties = std::get_if<FPlayerDescriptionGameplayProperties>(&Property.Value))
+		{
+			return AppendGameplayProperties(Bytes, *Properties, Depth + 1, bPreserveWire);
 		}
+		if (const auto* Text = std::get_if<FPlayerDescriptionStringInfo>(&Property.Value))
+		{
+			return AppendArchiveStringInfo(Bytes, *Text, Depth, bPreserveWire);
+		}
+		if (const auto* Raw = std::get_if<std::vector<uint8_t>>(&Property.Value))
+		{
+			Bytes.insert(Bytes.end(), Raw->begin(), Raw->end());
+			return true;
+		}
+		return std::holds_alternative<std::monostate>(Property.Value)
+			|| AppendArchiveValue<uint8_t>(Bytes, Property.Value) || AppendArchiveValue<int32_t>(Bytes, Property.Value)
+			|| AppendArchiveValue<uint32_t>(Bytes, Property.Value) || AppendArchiveValue<float>(Bytes, Property.Value)
+			|| AppendArchiveValue<uint64_t>(Bytes, Property.Value);
 	}
 
 	static bool AppendGameplayProperties(std::vector<uint8_t>& Bytes, const FPlayerDescriptionGameplayProperties& Properties,

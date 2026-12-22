@@ -266,6 +266,32 @@ static void TestActionDecoding()
 	PutU32(NoAmount, 0);
 	assert(!Decodes(ActionType::MergeStacks, NoAmount, Action));
 
+	// Raises (0x0044-0x0046) and train (0x0047): the target's id, then the XP or credits.
+	for (uint32_t Type = ActionType::RaiseVital; Type <= ActionType::TrainSkill; ++Type)
+	{
+		std::vector<uint8_t> Advance;
+		PutU32(Advance, 5);
+		assert(!Decodes(Type, Advance, Action));
+		PutU32(Advance, 13200000);
+		assert(Decodes(Type, Advance, Action) && Action.Object == 5 && Action.Second == 13200000);
+		Advance.push_back(0);
+		assert(!Decodes(Type, Advance, Action));
+		std::vector<uint8_t> NoTarget;
+		PutU32(NoTarget, 0);
+		PutU32(NoTarget, 100);
+		assert(!Decodes(Type, NoTarget, Action));
+		// XP amounts are signed.
+		std::vector<uint8_t> Negative;
+		PutU32(Negative, 5);
+		PutU32(Negative, 0x80000000u);
+		assert(Decodes(Type, Negative, Action) == (Type == ActionType::TrainSkill));
+		// Only a train may cost nothing.
+		std::vector<uint8_t> Free;
+		PutU32(Free, 5);
+		PutU32(Free, 0);
+		assert(Decodes(Type, Free, Action) == (Type == ActionType::TrainSkill));
+	}
+
 	std::vector<uint8_t> Mode;
 	PutU32(Mode, 3);
 	assert(!Decodes(ActionType::ChangeCombatMode, Mode, Action));
@@ -285,11 +311,25 @@ static void TestActionDecoding()
 	PutU32(HugeSalvage, MaxSalvageItems + 1);
 	assert(!Decodes(ActionType::Salvage, HugeSalvage, Action));
 
-	// Drop (0x001B) and lifestone recall (0x0063) are not Rynth's: refused like any other unknown type.
+	// Drop (0x001B): the item alone.
 	std::vector<uint8_t> Drop;
+	assert(!Decodes(ActionType::Drop, Drop, Action));
 	PutU32(Drop, 0x80000010u);
-	assert(!Decodes(0x001B, Drop, Action));
-	assert(!Decodes(0x0063, {}, Action));
+	assert(Decodes(ActionType::Drop, Drop, Action) && Action.Object == 0x80000010u);
+	PutU32(Drop, 1);
+	assert(!Decodes(ActionType::Drop, Drop, Action));
+	assert(!Decodes(ActionType::Drop, {0, 0, 0, 0}, Action));
+
+	// Recalls (#9234): the type alone.
+	for (const uint32_t Type : {0x0063u, 0x0262u, 0x0278u, 0x028Du, 0x02ABu})
+	{
+		assert(Decodes(Type, {}, Action) && Action.Type == Type);
+		assert(!Decodes(Type, {0}, Action));
+		assert(!Decodes(Type, {0, 0, 0, 0}, Action));
+	}
+
+	// Ping (0x01E9) is not Rynth's: refused like any other unknown type.
+	assert(!Decodes(0x01E9, {}, Action));
 }
 
 static void TestSendActionAndResult()

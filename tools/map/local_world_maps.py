@@ -120,10 +120,11 @@ def _prepare_map(game: Path, cache: Path, slot: Path, source: dict, generator: s
     if _current_map_ready(map_root, active.content_id, generator, hashes):
         return "already current"
 
-    dat_source_v1._reject_redirect(cache)
-    cache.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="build-", dir=cache) as temporary:
-        work = Path(temporary)
+    usable_cache = _usable_cache(cache)
+    # Without a usable cache the map is built uncached in the system temporary folder (#9056).
+    work = (dat_source_v1.new_unique_directory(usable_cache, "build-") if usable_cache is not None
+            else Path(tempfile.mkdtemp(prefix="mattekar-map-build-")))
+    try:
         for name in EXPORTED:
             dat_source_v1._reject_redirect(loose / name)
             if _digest(loose / name) != hashes[name]:
@@ -133,7 +134,7 @@ def _prepare_map(game: Path, cache: Path, slot: Path, source: dict, generator: s
         hashes[FOOTPRINTS] = _digest(work / FOOTPRINTS)
         key = hashlib.sha256(strict_json.canonical_bytes({"generator": generator, "inputs": hashes},
                                                          label="local map cache key")).hexdigest()
-        pair = cache / key
+        pair = usable_cache / key if usable_cache is not None else work / "pair"
         dat_source_v1._reject_redirect(pair)
         try:
             digest = _identity_digest(pair / IDENTITY, hashes)
@@ -141,14 +142,25 @@ def _prepare_map(game: Path, cache: Path, slot: Path, source: dict, generator: s
                 raise ValueError("cached map pack checksum mismatch")
             disposition = "reused cached pack"
         except (OSError, ValueError, KeyError, TypeError):
-            built = map_pack.build_pack(work, pair / PACK, pair / IDENTITY)
+            try:
+                built = map_pack.build_pack(work, pair / PACK, pair / IDENTITY)
+            except OSError as error:
+                if pair.parent == work:
+                    raise
+                # A cached pair this account cannot replace is a miss: build beside the inputs.
+                print(f"[local-map] cached map {pair} cannot be written ({error}); building uncached",
+                      flush=True)
+                dat_source_v1.set_aside(pair)
+                pair = work / "pair"
+                built = map_pack.build_pack(work, pair / PACK, pair / IDENTITY)
             digest = built["pack"]["sha256"]
             disposition = "built"
 
         map_root = activation_v1._ensure_directory(slot, "world-map")
         generation = uuid.uuid4().hex
-        with tempfile.TemporaryDirectory(prefix="stage-", dir=map_root) as staging:
-            staged = Path(staging) / "pair"
+        staging = dat_source_v1.new_unique_directory(map_root, "stage-")
+        try:
+            staged = staging / "pair"
             staged.mkdir()
             dat_source_v1._link_or_copy(pair / PACK, staged / PACK)
             dat_source_v1._link_or_copy(pair / IDENTITY, staged / IDENTITY)
@@ -161,7 +173,33 @@ def _prepare_map(game: Path, cache: Path, slot: Path, source: dict, generator: s
                                  "local_content_id": active.content_id, "pack_sha256": digest,
                                  "generator": generator},
                                 label="local world map pointer")
+        finally:
+            # A scanner still holding a staged file must not fail a map already published.
+            shutil.rmtree(staging, ignore_errors=True)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     return disposition
+
+
+def _usable_cache(cache: Path) -> Path | None:
+    """The local map cache, set aside and recreated when an elevated run left it unwritable to
+    this account; None when it cannot be (#9056). A redirect stays a ValueError."""
+    try:
+        if dat_source_v1._reject_redirect(cache):
+            dat_source_v1.require_writable_directory(cache)
+        else:
+            cache.mkdir(parents=True, exist_ok=True)
+        dat_source_v1.sweep_set_aside(cache)
+        return cache
+    except OSError as error:
+        print(f"[local-map] map cache {cache} cannot be used ({error}); rebuilding it", flush=True)
+    try:
+        if dat_source_v1.set_aside(cache):
+            cache.mkdir()
+            return cache
+    except OSError:
+        pass
+    return None
 
 
 def prepare_local_maps(game: Path, cache: Path) -> None:

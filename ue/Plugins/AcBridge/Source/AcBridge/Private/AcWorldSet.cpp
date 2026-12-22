@@ -5,6 +5,7 @@
 #include "AcBiomeFamilyDressingArtifact.h"
 #include "AcBiomeGroundFields.h"
 #include "AcBridgeLog.h"
+#include "AcCore/AcClientRuleProfile.h"
 #include "AcCore/AcDatContainer.h"
 #include "AcCore/AcDatOverlay.h"
 #include "AcNativeDatDirectory.h"
@@ -14,12 +15,12 @@
 #include "Math/UnrealMathUtility.h"
 #include "MattekarContentBootstrap.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Serialization/JsonSerializer.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Misc/Guid.h"
-#include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #endif
 
@@ -31,6 +32,7 @@ struct FAcWorldSetSelection
 	FString Source;
 	FString TierRoot;
 	bool bRetail = false;
+	bool bDarkDestiny = false;
 };
 
 }
@@ -43,7 +45,17 @@ static uint32 ReadInstalledDatIteration(const FString& Path)
 	return AcCore::ReadInstalledDatIteration(std::filesystem::path(*Path));
 }
 
-static FString ReadWorldSourceIdentity(const FString& SessionDatDirectory = {})
+static FString ResolveWorldDatDirectory(const FString& SessionDatDirectory)
+{
+	if (!SessionDatDirectory.IsEmpty())
+	{
+		return SessionDatDirectory;
+	}
+	const FString Directory = FPlatformMisc::GetEnvironmentVariable(TEXT("MATTEKAR_RETAIL_DAT_DIRECTORY"));
+	return Directory.IsEmpty() ? AcResolveNativeDatDirectory() : Directory;
+}
+
+static FString ReadWorldSourceIdentity(const FString& Directory)
 {
 	if (AcCore::IsDatOverlayActive())
 	{
@@ -52,15 +64,6 @@ static FString ReadWorldSourceIdentity(const FString& SessionDatDirectory = {})
 		const uint32 Cell = AcCore::GetEffectiveDatIteration(EDatOverlayFile::Cell);
 		const uint32 Language = AcCore::GetEffectiveDatIteration(EDatOverlayFile::Language);
 		return Portal && Cell ? FString::Printf(TEXT("%u-%u-%u"), Portal, Cell, Language) : FString();
-	}
-	FString Directory = SessionDatDirectory;
-	if (Directory.IsEmpty())
-	{
-		Directory = FPlatformMisc::GetEnvironmentVariable(TEXT("MATTEKAR_RETAIL_DAT_DIRECTORY"));
-		if (Directory.IsEmpty())
-		{
-			Directory = AcResolveNativeDatDirectory();
-		}
 	}
 	const uint32 Portal = ReadInstalledDatIteration(Directory / TEXT("client_portal.dat"));
 	const uint32 Cell = ReadInstalledDatIteration(Directory / TEXT("client_cell_1.dat"));
@@ -153,7 +156,7 @@ static FString ReadSelectedTierRoot(const FString& WorldSets, const FString& Obs
 	return Directory;
 }
 
-static FAcWorldSetSelection SelectWorldSet(FString Source)
+static FAcWorldSetSelection SelectWorldSet(FString Source, bool bDarkDestiny)
 {
 	const bool bRetail = Source == TEXT("2072-982-994");
 	const FString Rendition = FMattekarContentBootstrap::GetInstalledContentRoot() /
@@ -173,12 +176,22 @@ static FAcWorldSetSelection SelectWorldSet(FString Source)
 	{
 		UE_LOG(LogAcWorldStream, Display, TEXT("[world set] %s uses %s"), *Source, *TierRoot);
 	}
-	return {MoveTemp(Source), MoveTemp(TierRoot), bRetail};
+	return {MoveTemp(Source), MoveTemp(TierRoot), bRetail, bDarkDestiny};
+}
+
+static bool IsDarkDestinyDirectory(const FString& Directory)
+{
+	return AcCore::IsDarkDestinyPortalDat(
+		std::filesystem::path(*(Directory / TEXT("client_portal.dat"))), /*bWithOverlay=*/true);
 }
 
 static FAcWorldSetSelection& WorldSetSelection()
 {
-	static FAcWorldSetSelection Selection = SelectWorldSet(ReadWorldSourceIdentity());
+	static FAcWorldSetSelection Selection = []
+	{
+		const FString Directory = ResolveWorldDatDirectory({});
+		return SelectWorldSet(ReadWorldSourceIdentity(Directory), IsDarkDestinyDirectory(Directory));
+	}();
 	return Selection;
 }
 
@@ -212,6 +225,11 @@ bool AcWorldSet::IsRetailWorld()
 	return WorldSetSelection().bRetail;
 }
 
+bool AcWorldSet::IsDarkDestinyWorld()
+{
+	return WorldSetSelection().bDarkDestiny;
+}
+
 FSimpleMulticastDelegate& AcWorldSet::OnSourceChanged()
 {
 	static FSimpleMulticastDelegate Changed;
@@ -221,13 +239,42 @@ FSimpleMulticastDelegate& AcWorldSet::OnSourceChanged()
 void AcWorldSet::RefreshSource(const FString& SessionDatDirectory)
 {
 	FAcWorldSetSelection& Selection = WorldSetSelection();
-	FString Source = ReadWorldSourceIdentity(SessionDatDirectory);
-	if (Source != Selection.Source)
+	const FString Directory = ResolveWorldDatDirectory(SessionDatDirectory);
+	FString Source = ReadWorldSourceIdentity(Directory);
+	const bool bDarkDestiny = IsDarkDestinyDirectory(Directory);
+	if (Source != Selection.Source || bDarkDestiny != Selection.bDarkDestiny)
 	{
-		Selection = SelectWorldSet(MoveTemp(Source));
+		Selection = SelectWorldSet(MoveTemp(Source), bDarkDestiny);
 		OnSourceChanged().Broadcast();
 	}
 }
+
+#if WITH_EDITOR
+// What to warn when a custom world runs on the editor's own Local set, whose scenery is retail; empty when
+// the session's scenery matches its world. Slots sit below that set's root (Local/<slot key>).
+static FString DescribeRetailSceneryInCustomWorld(bool bRetailWorld, const FString& Source,
+	const FString& LocalRoot, const FString& DatDirectory)
+{
+	if (bRetailWorld || FPaths::GetCleanFilename(LocalRoot) != TEXT("Local"))
+	{
+		return FString();
+	}
+	return FString::Printf(TEXT("[world set] this session runs DAT iterations %s (%s), but the editor has no prepared ")
+		TEXT("content slot for that folder: it draws RETAIL scenery. Close the editor, run ")
+		TEXT("tools\\dev_custom_world.py prepare for that folder and launch again."),
+		Source.IsEmpty() ? TEXT("unknown") : *Source, *DatDirectory);
+}
+
+void AcWorldSet::WarnIfCustomWorldDrawsRetailScenery(const FString& SessionDatDirectory)
+{
+	const FString Warning = DescribeRetailSceneryInCustomWorld(IsRetailWorld(), GetSourceIdentity(),
+		FMattekarContentBootstrap::GetSnapshot().LocalRoot, ResolveWorldDatDirectory(SessionDatDirectory));
+	if (!Warning.IsEmpty())
+	{
+		UE_LOG(LogAcWorldStream, Warning, TEXT("%s"), *Warning);
+	}
+}
+#endif
 
 AcWorldSet::FBiomeTiers AcWorldSet::LoadBiomeTiers(const FString& TierRoot)
 {
@@ -290,6 +337,16 @@ bool FAcWorldSetSelectionTest::RunTest(const FString& Parameters)
 		ReadSelectedTierRoot(WorldSets, TEXT("2072-982-994")).IsEmpty());
 	TestTrue(TEXT("damage the installed manifest"), FFileHelper::SaveStringToFile(Manifest + TEXT(" "), *ManifestPath));
 	TestTrue(TEXT("a modified manifest is refused"), ReadSelectedTierRoot(WorldSets, TEXT("3000-1000-994")).IsEmpty());
+#if WITH_EDITOR
+	const FString LocalRoot = TEXT("C:/Content/Mattekar/Rendition/Local");
+	const FString SlotRoot = LocalRoot / TEXT("3000-1000-994-") + SetId;
+	TestTrue(TEXT("a custom world on the retail Local set is reported"), DescribeRetailSceneryInCustomWorld(
+		false, TEXT("3000-1000-994"), LocalRoot, TEXT("D:/Custom")).Contains(TEXT("D:/Custom")));
+	TestTrue(TEXT("a custom world on its own slot is not"), DescribeRetailSceneryInCustomWorld(
+		false, TEXT("3000-1000-994"), SlotRoot, TEXT("D:/Custom")).IsEmpty());
+	TestTrue(TEXT("a retail world on the retail Local set is not"), DescribeRetailSceneryInCustomWorld(
+		true, TEXT("2072-982-994"), LocalRoot, TEXT("D:/Retail")).IsEmpty());
+#endif
 	return true;
 }
 #endif

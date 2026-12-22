@@ -436,6 +436,9 @@ bool FAcFeedbackDecalFailureLineTest::RunTest(const FString& Parameters)
 struct FAcNativeDecalReportTestAccess
 {
 	static void Line(FAcNativeDecalSidecar& Host, const FString& Text) { Host.LogLine(Text); }
+	static void Output(FAcNativeDecalSidecar& Host, const FString& Text, const double Now) { Host.ConsumeOutput(Text, Now); }
+	static int32 PartialLength(const FAcNativeDecalSidecar& Host) { return Host.PartialLine.Len(); }
+	static int32 LeftOut(const FAcNativeDecalSidecar& Host) { return Host.LinesLeftOut; }
 	static void Exited(FAcNativeDecalSidecar& Host, const int32 Code)
 	{
 		Host.Exit = FAcNativeDecalSidecar::EExit::Exited;
@@ -445,6 +448,47 @@ struct FAcNativeDecalReportTestAccess
 	// As BeginLogin leaves it while the earlier login's host is still exiting (a live process this test has none of).
 	static void EarlierLoginHostExiting(FAcNativeDecalSidecar& Host) { Host.bEarlierLoginHost = true; }
 };
+
+// #9033: a plugin that floods the host's output costs the game thread a bounded number of lines and characters.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcFeedbackDecalHostFloodTest,
+	"Mattekar.Feedback.BoundsDecalHostOutput",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcFeedbackDecalHostFloodTest::RunTest(const FString& Parameters)
+{
+	using FAccess = FAcNativeDecalReportTestAccess;
+	FAcNativeDecalSidecar Host;
+	FAccess::Output(Host, TEXT("plugin Mag-T"), 10.0);
+	FAccess::Output(Host, TEXT("ools: Initialize\r\nplugin GoArrow: Initialize\n"), 10.1);
+	TestEqual(TEXT("a line split across reads is whole"), Host.GetReportLines().Num(), 2);
+
+	FAccess::Output(Host, FString::ChrN(2 * 1024 * 1024, TEXT('x')), 10.2);
+	FAccess::Output(Host, FString::ChrN(1024, TEXT('x')), 10.3);
+	TestEqual(TEXT("output with no line break is cut"), FAccess::PartialLength(Host), FAcNativeDecalSidecar::MaximumLineCharacters);
+
+	FString Flood = TEXT("\n");
+	for (int32 Index = 0; Index < 50000; ++Index)
+	{
+		Flood += TEXT("plugin spam\n");
+	}
+	Flood += TEXT("plugin Late {AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}: failed to start (0x80131534); skipped\n")
+		TEXT("Decal plugin host crashed: exception 0xC0000005 at a.dll+0x10; crash dump DecalHost-20261221-101112-7.dmp\n");
+	FAccess::Output(Host, Flood, 10.4);
+	TestEqual(TEXT("the lines past the limit are left out"), FAccess::LeftOut(Host),
+		50005 - FAcNativeDecalSidecar::MaximumLinesPerSecond - 1); // The crash line is one more.
+	TestEqual(TEXT("a failed component is still noticed"), Host.GetFailedComponents(), TArray<FString>{TEXT("Late")});
+	TestTrue(TEXT("the crash line is still kept"), Host.GetReportLines().Last().Contains(TEXT("Decal plugin host crashed")));
+	for (int32 Index = 0; Index < 50; ++Index)
+	{
+		FAccess::Output(Host, TEXT("Decal plugin host says a plugin\n"), 10.5);
+	}
+	TestEqual(TEXT("a plugin that copies the host's words is held to the reserve"), FAccess::LeftOut(Host),
+		50005 + 50 - FAcNativeDecalSidecar::MaximumLinesPerSecond - FAcNativeDecalSidecar::ReservedLinesPerSecond);
+	FAccess::Output(Host, TEXT("plugin Next: Initialize\n"), 11.5);
+	TestEqual(TEXT("the next second starts over"), FAccess::LeftOut(Host), 0);
+	TestTrue(TEXT("and logs again"), Host.GetReportLines().Last().Contains(TEXT("plugin Next: Initialize")));
+	return true;
+}
 
 // #7498: a report carries the plugin host's lines from the whole login and how the host ended, not only the log's tail.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcFeedbackDecalHostReportTest,
@@ -576,8 +620,16 @@ bool FAcFeedbackDecalHostReportTest::RunTest(const FString& Parameters)
 	FAcNativeDecalReportTestAccess::Line(PumpHost, TEXT("Decal pump waiting for filter ACManager"));
 	FAcNativeDecalReportTestAccess::Line(PumpHost, TEXT("Decal filter ACManager exceeded callback budget: elapsed=320 ms"));
 	FAcNativeDecalReportTestAccess::Line(PumpHost, TEXT("Decal overlay received mouse message 0x0201 x=20 y=42"));
+	FAcNativeDecalReportTestAccess::Line(PumpHost, TEXT("plugin event sink failed: IWorldEvents event 1 sink 15 (0x80131509) x1; ")
+		TEXT("skipped, the others still hear it. MyPlugin: Friend"));
+	FAcNativeDecalReportTestAccess::Line(PumpHost, TEXT("Decal pump waiting for IWorldEvents event 1 sink 2"));
+	FAcNativeDecalReportTestAccess::Line(PumpHost, TEXT("Decal pump waiting for native action 12"));
+	FAcNativeDecalReportTestAccess::Line(PumpHost, TEXT("plugin limit reached: HUD surface memory x10"));
+	FAcNativeDecalReportTestAccess::Line(PumpHost, TEXT("Decal pump resumed: elapsed=12500 ms"));
+	FAcNativeDecalReportTestAccess::Line(PumpHost, TEXT("Decal plugin host hung: a plugin did not return; ending the host"));
+	FAcNativeDecalReportTestAccess::Line(PumpHost, TEXT("Decal host step failed: UtilityBelt frame (0x80004005) x10; skipped"));
 	const TArray<FString> PumpLines = PumpHost.GetReportLines();
-	TestEqual(TEXT("keep only the typed pump lines"), PumpLines.Num(), 10);
+	TestEqual(TEXT("keep only the typed pump lines"), PumpLines.Num(), 17);
 	const TArray<uint8> PumpBytes = AcFeedback::BuildLineExcerpt(Redactor, PumpLines);
 	const FString PumpExcerpt(FUTF8ToTCHAR(reinterpret_cast<const ANSICHAR*>(PumpBytes.GetData()), PumpBytes.Num()));
 	TestTrue(TEXT("distinguish completed readbacks from published changes and input"), PumpExcerpt.Contains(

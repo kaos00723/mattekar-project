@@ -190,8 +190,13 @@ bool FMattekarSettingsBootstrap::ValidateConfigCachePaths(
 	return true;
 }
 
+// A commit failed on I/O after it may have started (#9058): its journal is resolved through recovery
+// before the next commit, which would otherwise refuse to run over it.
+static bool bSettingsRecoveryPending = false;
+
 void FMattekarSettingsBootstrap::RecoverBeforeConfigConsumers()
 {
+	bSettingsRecoveryPending = false;
 	BootstrapStatus = {};
 	BootstrapStatus.bRecoveryAttempted = true;
 	if (!ResolveGeneratedConfigRoot(BootstrapStatus.RootDirectory, BootstrapStatus.Error))
@@ -263,6 +268,44 @@ bool FMattekarSettingsBootstrap::CommitPair(
 			: BootstrapStatus.Error;
 		return false;
 	}
+	if (bSettingsRecoveryPending)
+	{
+		// The candidate is serialized from the live config, so restoring a consistent pair first loses
+		// nothing: the commit below then publishes the newest settings over it.
+		FMattekarSettingsRecoveryResult Recovery;
+		if (!FMattekarSettingsApplyTransaction::Recover(
+			BootstrapStatus.RootDirectory,
+			Utf8Bytes(FString(DefaultGameUserIni)),
+			Utf8Bytes(ConservativeRepairMattekarUserIni()),
+			Recovery,
+			OutError,
+			&OutFailure))
+		{
+			if (OutFailure == EMattekarSettingsApplyFailure::CorruptState)
+			{
+				BootstrapStatus.bAvailable = false;
+				BootstrapStatus.Failure = OutFailure;
+				BootstrapStatus.Error = OutError;
+			}
+			UE_LOG(LogMattekarSettingsBootstrapOwner, Warning,
+				TEXT("Settings recovery before saving failed: %s"), *OutError);
+			return false;
+		}
+		bSettingsRecoveryPending = false;
+		// Record the recovery as startup does, so the process still owns the journal it left.
+		BootstrapStatus.RecoveryOutcome = Recovery.Outcome;
+		BootstrapStatus.bReportedCorruption |= Recovery.bReportedCorruption;
+		if (Recovery.Record.IsSet() &&
+			Recovery.Record->Phase == EMattekarSettingsApplyPhase::Committed)
+		{
+			BootstrapStatus.LastCommittedPair = Recovery.Record;
+		}
+		const TOptional<uint64> Next = FMattekarSettingsApplyTransaction::NextCommitGeneration(Recovery);
+		if (Next.IsSet() && Next.GetValue() > BootstrapStatus.NextCommitGeneration.GetValue())
+		{
+			BootstrapStatus.NextCommitGeneration = Next;
+		}
+	}
 	uint64 Generation = BootstrapStatus.NextCommitGeneration.GetValue();
 	auto TryCommit = [&]()
 	{
@@ -294,13 +337,23 @@ bool FMattekarSettingsBootstrap::CommitPair(
 	}
 	if (!bCommitted)
 	{
-		if (OutFailure != EMattekarSettingsApplyFailure::LockContention)
+		// An I/O failure (Unavailable: a file held or denied past the retries) may leave an unresolved
+		// journal; the next commit runs recovery first, so only corrupt state stops saving for the
+		// session (#9058).
+		if (OutFailure != EMattekarSettingsApplyFailure::LockContention &&
+			OutFailure != EMattekarSettingsApplyFailure::Unavailable)
 		{
 			BootstrapStatus.bAvailable = false;
 			BootstrapStatus.Failure = OutFailure;
 			BootstrapStatus.Error = OutError.IsEmpty()
 				? TEXT("settings persistence is unavailable until restart")
 				: OutError;
+		}
+		else if (OutFailure == EMattekarSettingsApplyFailure::Unavailable)
+		{
+			bSettingsRecoveryPending = true;
+			UE_LOG(LogMattekarSettingsBootstrapOwner, Warning,
+				TEXT("Settings were not saved this time; the next change tries again: %s"), *OutError);
 		}
 		return false;
 	}

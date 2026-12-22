@@ -102,12 +102,13 @@ CharacterList.
 
 ## Actions
 
-Each of the 22 types in SPEC.md "Action types" is decoded and checked in `AcCore::RynthLink::DecodeAction`
+Each of the 22 types in SPEC.md "Action types", and the ten that Rynth sends and draft 0.5
+does not list (drop `0x001B`, the advancement actions `0x0044`-`0x0047` and the five recalls), is decoded and checked in `AcCore::RynthLink::DecodeAction`
 (exact payload size, values in range); any other type or a bad payload is refused, never sent raw.
 Only in the world, and not while logging off. Each maps onto what the player's own input does, and
 runs at once on the transport thread: its game action, if any, is sent inside the call, so accepted
-means sent to the server, as the spec says. Chat is the exception: it joins the gameplay queue in
-order behind the player's lines and is answered when queued (it is sent unless the session closes).
+means sent to the server, as the spec says. Chat and the recalls are the exception: they join the gameplay queue in
+order behind the player's lines and are answered when queued (they are sent unless the session closes; a full queue is busy).
 The combat bar holds an attack or a stance change until the character is ready for it: a tracked
 one is answered when it is sent, or refused when the bar drops it unsent (it allows 8 s for a stance
 and 15 s for an attack). A Talk starting with `@` is an ACE admin command, which the server runs from Talk, as it does the
@@ -115,14 +116,16 @@ player's typed one.
 
 | Actions | Native operation |
 |---|---|
-| Use, use with target, put in container, split to container, get and wield, merge, give, stop viewing contents | The inventory route: held as `RequestInventory` holds the player's (one item action at a time, so one behind another is busy), then planned and sent by `SendInventory`. A use or move the plan refuses is refused; one that is not ready (attacking, the use pacing) is busy. A craft that would ask the player locally is refused, as a Decal plugin's is. |
+| Use, use with target, put in container, split to container, get and wield, merge, give, drop, stop viewing contents | The inventory route: held as `RequestInventory` holds the player's (one item action at a time, so one behind another is busy), then planned and sent by `SendInventory`. A use or move the plan refuses is refused; one that is not ready (attacking, the use pacing) is busy. A craft that would ask the player locally is refused, as a Decal plugin's is. A drop (`0x001B`, the item id) drops the whole stack. |
 | Cast, targeted or not | `SendSpellCast`: the spell table checks, then the cast. |
 | Melee and missile attack | The combat bar: Rynth's power, then a press and release at its height, and the bar's step at once. Refused outside the matching stance and with the advanced combat interface on. The target becomes the selection (the ordinary interface attacks what is selected). |
 | Cancel attack, change combat mode | The combat bar's cancel (refused when there is nothing to cancel); the stance request (busy while a change is pending, refused when already in it). |
 | Talk, tell, emote, soul emote | A chat command straight into the gameplay queue (Latin-1 text): not parsed as a typed line, nor offered to Rynth or Decal. |
+| Recall to the lifestone (`0x0063`), house (`0x0262`), mansion (`0x0278`), marketplace (`0x028D`) or allegiance hometown (`0x02AB`) | No payload. The player's own command (`/lifestone`, `/marketplace`, `/house recall`, `/house mansion_recall`, `/allegiance hometown`) through `SubmitChatCommand`. Accepted means asked: the server decides whether the recall starts, and its refusal comes as its usual message. |
 | Identify | An appraisal (`SendAppraise`). |
 | Query health | Accepted for the selection, which the session already queries; refused for anything else, which would take the server's one health target from it. |
 | Answer a confirmation | The same answer path as a Decal plugin's (social, crafting, then the server's question). |
+| Raise vital, attribute or skill (`0x0044`-`0x0046`), train skill (`0x0047`) | `RunRynthAdvance`: target id, then XP or skill credits ([character-advancement.md](character-advancement.md)). It takes the character sheet's one pending slot, so either one is busy while the other's is in flight, until the target advances or 10 s pass. Any XP amount goes as sent, not only one point's cost. Refused for an unknown target, an untrained skill's raise, a stat at its cap, a trained skill's train, or more than the character has. |
 | Salvage | Sends `0x027D` with an owned UST and owned, suitable items. An empty panel is optional. A panel open for that UST keeps its material rule and slot order. A direct request keeps Rynth's item order. Player-staged items block the request. Rynth receives an action acknowledgment and the usual server inventory and salvage messages. |
 
 ## Movement
@@ -225,6 +228,6 @@ rings, and RynthVision's unclimbable slopes and water.
 `py tools/rynthlink/stand_in_host.py` writes the discovery file and answers as a minimal Rynth
 with the prefixes `/ra` and `/rynth`, and the plugin lists a RynthHost 0.5 answers (it runs no plugin
 code; `/rynth` lists and switches them): `/ra status` reports what it has received (message kinds, pose, selection,
-server time, own actions, cameras, coordinate clicks), `/ra select <hex id>` selects, `/ra draw` sends a ring at the player and a line north of it (`/ra draw off` clears them), `/ra panel [x y w h|off]` (or `--panel`) draws a clickable test panel and logs clicks, `/ra say <text>` and `/ra use <hex id>` send tracked actions
-(their results show in chat), `/ra action` sends one Mattekar refuses, `/ra bye`
+server time, own actions, cameras, coordinate clicks), `/ra select <hex id>` selects, `/ra draw` sends a ring at the player and a line north of it (`/ra draw off` clears them), `/ra panel [x y w h|off]` (or `--panel`) draws a clickable test panel and logs clicks, `/ra say <text>` and `/ra use|drop <hex id>` send tracked actions
+(their results show in chat), as does `/ra raise vital|attribute|skill|train <id> <xp or credits>`, `/ra action` sends one Mattekar refuses, `/ra bye`
 drops the connection to exercise the retry. A `COORDINATE_CLICK` is logged and echoed to chat.

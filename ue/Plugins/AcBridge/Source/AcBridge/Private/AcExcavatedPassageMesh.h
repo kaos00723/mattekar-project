@@ -57,9 +57,9 @@ void AddStone(FProcMeshSection& Section, const FVector& Center, double Radius, u
 bool FindMouthFrames(uint32 ChamberId, const FAcEnvCell& Chamber, const FAcEnvCellPortal& Portal,
 	const FAcEnvCell& Passage, FTransform& OutChamber, FTransform& OutPassage);
 
-/** Only the selected opening returns the other cells that share its light. */
-bool FindSmallChamberLight(const FAcEnvCell& Entry, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
-	TArray<uint16>& OutMembers);
+/** Fit the two banks and the cap, each counting lights in the entire small chamber. */
+bool FindSmallChamberLight(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
+	FTransform& OutMount, bool& bOutCeiling, bool& bOutRecessed, TArray<uint16>& OutMembers);
 
 struct FRoofTile
 {

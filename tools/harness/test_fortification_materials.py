@@ -288,6 +288,32 @@ class FortificationMaterialTests(unittest.TestCase):
         combined = material.outputs["MP_NORMAL"].links[""]
         self.assertEqual(self.read(combined.links["Dry"], ""), (body, "SurfaceNormal"))
 
+    def test_a_surface_takes_its_full_snow_unless_it_keeps_some_off(self):
+        # The garden's stepping stone keeps a share of the snow off. Every other authored finish
+        # composes without that option and must keep the graph it had.
+        roof = importlib.import_module("authored_roof_weather")
+
+        def graph(**options):
+            material = FakeMaterial()
+            body = FakeEditing.create_material_expression(material, self.engine.MaterialExpressionCustom)
+            for pin, prop in (("", "MP_BASE_COLOR"), ("Roughness", "MP_ROUGHNESS"),
+                              ("Specular", "MP_SPECULAR"), ("Normal", "MP_NORMAL")):
+                FakeEditing.connect_material_property(body, pin, prop)
+            worn = FakeEditing.create_material_expression(material, self.engine.MaterialExpressionConstant)
+            roof.compose(material, roof.OAK, walls=True, allow_snow=True,
+                         **{name: worn for name in options})
+            place = {id(node): i for i, node in enumerate(material.expressions)}
+            wires = [(type(node).__name__, {pin: (place[id(source)], node.link_pins[pin])
+                                            for pin, source in node.links.items()})
+                     for node in material.expressions]
+            return wires, [name for name, links in wires if any(at == place[id(worn)] for at, _ in links.values())]
+
+        plain, unread = graph()
+        kept, read = graph(snow_override_weight=True)
+        self.assertEqual(unread, [])
+        self.assertEqual(read, ["MaterialExpressionOneMinus"])
+        self.assertEqual(len(kept), len(plain)+2)
+
     def test_shared_weather_graph_keeps_the_base_colour_pin_when_its_tier_is_off(self):
         material = FakeMaterial()
         texture = FakeEditing.create_material_expression(

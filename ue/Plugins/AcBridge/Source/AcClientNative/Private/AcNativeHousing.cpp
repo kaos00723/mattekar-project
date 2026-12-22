@@ -309,8 +309,7 @@ bool FAcNativeHousing::BeginPayment(const AcCore::FShadowState& World, const FAc
 		(Profile->HouseType == 4 || Payment.bConfirmed);
 	const bool bRent = Payment.Action == AC_HOUSING_ACTION_MAINTENANCE && Profile->OwnerId &&
 		(Profile->OwnerId == Payment.PlayerId || Payment.bConfirmed);
-	if ((!bBuy && !bRent) || Payment.Items.IsEmpty() ||
-		Payment.Items.Num() > static_cast<int32>(AC_HOUSING_MAX_STAGED_ITEMS))
+	if ((!bBuy && !bRent) || Payment.Items.IsEmpty())
 	{
 		FinishPayment(AC_HOUSING_ACTION_STATE_FAILED, AC_HOUSING_ACTION_ERROR_INVALID_REQUEST);
 		return false;

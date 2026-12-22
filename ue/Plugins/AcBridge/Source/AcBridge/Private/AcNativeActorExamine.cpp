@@ -3,6 +3,7 @@
 #include "AcBookCodePage.h"
 #include "AcBridgeReaderUiEvents.h"
 #include "AcCharacterTitleCatalog.h"
+#include "AcItemTooltipText.h"
 #include "AcNativeUiEvent.h"
 #include "AcOriginalViewUiAppearance.h"
 #include "AcRetailCharacterText.h"
@@ -200,10 +201,11 @@ void AcProjectNativeActorExamine(const FAcNativeAppraisal& Source, int32 ViewerS
 	if (!Out.bCharacterTitle)
 	{
 		constexpr uint32 CreatureTypeProperty = 2;
-		constexpr int32 GolemCreatureType = 13;
-		if (NativeActorQuality(Profile, CreatureTypeProperty) == GolemCreatureType)
+		const FString Species = Profile.Integers.Entries.contains(CreatureTypeProperty)
+			? AcItemTooltipText::CreatureTypeName(NativeActorQuality(Profile, CreatureTypeProperty)).ToString() : FString();
+		if (!Species.IsEmpty())
 		{
-			AddNativeActorHeadline(Out, AC_UI_EXAMINE_SPECIES, TEXT("Golem"));
+			AddNativeActorHeadline(Out, AC_UI_EXAMINE_SPECIES, Species);
 		}
 	}
 	if (Profile.WireSuccess)

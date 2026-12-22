@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -95,16 +96,47 @@ public static class PlayerLayout
     public static void WriteReleaseManifest(string root, string version, byte[] bytes) =>
         WriteAtomically(ReleaseManifestPath(root, version), bytes);
 
-    /// <summary>Hold the root for one setup run; a second setup on the same root fails fast.</summary>
+    internal static string? TryWriteReleaseManifest(string root, string version, byte[] bytes) =>
+        CacheAccess.TryWriteFile(ReleaseManifestPath(root, version), bytes, out string? error) ? null : error;
+
+    /// <summary>Hold the root for one setup run; a second setup on the same root fails fast. A
+    /// setup.lock this account may not open -- left by a run as an administrator or another account
+    /// that did not exit cleanly (#9054) -- is set aside once and the lock taken again. A running
+    /// setup's lock is a sharing violation instead, and its open handle keeps it from being moved.</summary>
     public static FileStream Lock(string root)
     {
         Directory.CreateDirectory(root);
+        string path = Path.Combine(root, LockFileName);
         try
         {
-            return new FileStream(Path.Combine(root, LockFileName), FileMode.OpenOrCreate,
-                                  FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+            return OpenLock(path);
         }
-        catch (IOException exception)
+        catch (Exception denied) when (CacheAccess.IsAccessDenied(denied))
+        {
+            if (CacheAccess.SetAsideFile(path))
+            {
+                try
+                {
+                    return OpenLock(path);
+                }
+                catch (Exception again) when (CacheAccess.IsAccessDenied(again))
+                {
+                }
+            }
+            throw new SetupRefusalException(
+                $"Setup cannot open {path}, which a run as an administrator or another account left behind "
+                + $"({denied.Message}). Delete that file, then try again.");
+        }
+    }
+
+    private static FileStream OpenLock(string path)
+    {
+        try
+        {
+            return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1,
+                                  FileOptions.DeleteOnClose);
+        }
+        catch (IOException exception) when (!CacheAccess.IsAccessDenied(exception))
         {
             throw new IOException("another copy of Mattekar setup is already installing here", exception);
         }
@@ -153,11 +185,14 @@ public static class PlayerLayout
     /// <summary>Copy the version's front door to the root. An existing one is renamed aside to
     /// Mattekar.exe.old first (Windows allows renaming a running image), so a running front door
     /// never blocks setup. The old copy stays until the install commits: CommitFrontDoor deletes
-    /// it once current.json is written, RestoreFrontDoor puts it back if that fails.</summary>
+    /// it once current.json is written, RestoreFrontDoor puts it back if that fails. The new copy
+    /// lands under a fresh Mattekar.exe.new-&lt;guid&gt; name, so a leftover from an interrupted run
+    /// this account cannot overwrite never blocks it, and a front door that cannot be read
+    /// (another account's, or one antivirus holds) is replaced rather than compared (#9054).</summary>
     /// <returns>Where the previous front door was set aside (Mattekar.exe.old-&lt;guid&gt;: a
     /// fresh name each time, because front doors of games still running from an earlier update
     /// keep their own set-aside images locked), or null when nothing was replaced.</returns>
-    public static string? PlaceFrontDoor(string root, string versionDirectory)
+    public static string? PlaceFrontDoor(string root, string versionDirectory, Action<string>? log = null)
     {
         string source = Path.Combine(versionDirectory, "setup", FrontDoorName);
         string target = Path.Combine(root, FrontDoorName);
@@ -169,42 +204,86 @@ public static class PlayerLayout
         {
             return null;
         }
-        string incoming = target + ".new";
+        string incoming = $"{target}.new-{Guid.NewGuid():N}";
         string? aside = null;
-        File.Copy(source, incoming, overwrite: true);
-        if (File.Exists(target))
-        {
-            aside = $"{target}.old-{Guid.NewGuid():N}";
-            File.Move(target, aside);
-        }
+        bool keepIncoming = false;
         try
         {
-            File.Move(incoming, target);
+            File.Copy(source, incoming);
+            if (File.Exists(target))
+            {
+                aside = $"{target}.old-{Guid.NewGuid():N}";
+                MoveFile(target, aside);
+            }
+            try
+            {
+                MoveFile(incoming, target);
+            }
+            catch (Exception) when (aside is not null && !File.Exists(target))
+            {
+                // Never leave the root without its launcher; if nothing could be put back, the new copy
+                // stays beside it rather than be deleted too.
+                keepIncoming = !RestoreLauncher(aside, incoming, target, log);
+                throw;
+            }
         }
-        catch (Exception) when (aside is not null && !File.Exists(target))
+        finally
         {
-            File.Move(aside, target);   // never leave the root without its launcher
-            throw;
+            if (!keepIncoming)
+            {
+                TryDelete(incoming);
+            }
         }
         return aside;
     }
 
-    /// <summary>The install committed: earlier front doors are no longer needed (a running one
-    /// stays until its game exits; the front door deletes leftovers when it starts).</summary>
+    /// <summary>Put a launcher back at target after the new front door could not be moved there: the
+    /// set-aside one moved back, else copied back, else a copy of the new one, each retried briefly.
+    /// Each failure is logged, so the caller still reports the original one.</summary>
+    /// <returns>Whether a launcher is at target again.</returns>
+    private static bool RestoreLauncher(string aside, string incoming, string target, Action<string>? log)
+    {
+        foreach ((string from, bool move) in new[] { (aside, true), (aside, false), (incoming, false) })
+        {
+            Exception? refused = RetryRename(() =>
+            {
+                if (move)
+                {
+                    File.Move(from, target);
+                }
+                else
+                {
+                    File.Copy(from, target);
+                }
+            });
+            if (refused is null)
+            {
+                return true;
+            }
+            log?.Invoke($"[wizard] could not put {Path.GetFileName(from)} back as {target}: {refused.Message}");
+        }
+        return false;
+    }
+
+    /// <summary>The install committed: earlier front doors (and new copies an interrupted run left)
+    /// are no longer needed (a running one stays until its game exits; the front door deletes
+    /// leftovers when it starts).</summary>
     public static void CommitFrontDoor(string root)
     {
-        foreach (string old in Directory.EnumerateFiles(root, FrontDoorName + ".old*"))
+        foreach (string old in Directory.EnumerateFiles(root, FrontDoorName + ".old*")
+                     .Concat(Directory.EnumerateFiles(root, FrontDoorName + ".new*")))
         {
             TryDelete(old);
         }
     }
 
-    /// <summary>The install did not commit: the previous front door goes back in place.</summary>
+    /// <summary>The install did not commit: the previous front door goes back in place, retried
+    /// briefly while antivirus or the indexer holds either file.</summary>
     public static void RestoreFrontDoor(string root, string? aside)
     {
         if (aside is not null && File.Exists(aside))
         {
-            File.Move(aside, Path.Combine(root, FrontDoorName), overwrite: true);
+            MoveFile(aside, Path.Combine(root, FrontDoorName), overwrite: true);
         }
     }
 
@@ -231,8 +310,14 @@ public static class PlayerLayout
                                         string? TrustKey, string? DatDirectory = null, bool Mods = true,
                                         IReadOnlyList<PlayerDatFolder>? DatFolders = null);
 
-    public static UpdateSettings? ReadUpdateSettings(string root)
+    public static UpdateSettings? ReadUpdateSettings(string root) => ReadUpdateSettings(root, out _);
+
+    /// <param name="unreadable">update.json is there but could not be read (another account's, or
+    /// held): what it says is unknown, so it must not be replaced (#9054). A missing or damaged file
+    /// is not unreadable.</param>
+    internal static UpdateSettings? ReadUpdateSettings(string root, out bool unreadable)
     {
+        unreadable = false;
         try
         {
             using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root, UpdateFileName)));
@@ -256,6 +341,9 @@ public static class PlayerLayout
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException
                                                      or JsonException or InvalidOperationException)
         {
+            unreadable = exception is UnauthorizedAccessException
+                         || (exception is IOException
+                             && exception is not (FileNotFoundException or DirectoryNotFoundException or InvalidDataException));
             return null;
         }
     }
@@ -290,19 +378,35 @@ public static class PlayerLayout
     /// <summary>Record where this install came from and the DAT folder it was built from (an
     /// update rebuilds the Local set from it), keeping the player's own choices (checks on or
     /// off, a skipped version, mods on or off) from an earlier update.json. The trust key is recorded only for a
-    /// loopback channel (the rehearsal), where setup accepts one at all.</summary>
-    public static void RecordChannel(string root, Uri baseUri, string channel, byte[]? trustKey,
-                                     string? datDirectory = null, string? unpatchedWorldSource = null)
+    /// loopback channel (the rehearsal), where setup accepts one at all. An update.json that cannot be
+    /// read is left as it is, never replaced with defaults.</summary>
+    /// <returns>Why nothing was recorded, or null.</returns>
+    public static string? RecordChannel(string root, Uri baseUri, string channel, byte[]? trustKey,
+                                        string? datDirectory = null, string? unpatchedWorldSource = null)
     {
-        UpdateSettings? earlier = ReadUpdateSettings(root);
+        UpdateSettings? earlier = ReadUpdateSettings(root, out bool unreadable);
+        if (unreadable)
+        {
+            return $"{Path.Combine(root, UpdateFileName)} could not be read, so it is left as it is";
+        }
         IReadOnlyList<PlayerDatFolder>? folders = datDirectory is null ? earlier?.DatFolders
             : PlayerDatFolders.RecordDefault(earlier?.DatFolders, datDirectory, unpatchedWorldSource);
-        WriteUpdateSettings(root, new UpdateSettings(
-            baseUri.AbsoluteUri, channel, earlier?.Checks ?? true,
-            earlier?.Channel == channel ? earlier.SkippedVersion : null,
-            trustKey is not null && ChannelInstaller.IsLoopback(baseUri) ? Convert.ToBase64String(trustKey) : null,
-            datDirectory is null ? earlier?.DatDirectory : Path.GetFullPath(datDirectory),
-            earlier?.Mods ?? true, folders));
+        try
+        {
+            WriteUpdateSettings(root, new UpdateSettings(
+                baseUri.AbsoluteUri, channel, earlier?.Checks ?? true,
+                earlier?.Channel == channel ? earlier.SkippedVersion : null,
+                trustKey is not null && ChannelInstaller.IsLoopback(baseUri) ? Convert.ToBase64String(trustKey) : null,
+                datDirectory is null ? earlier?.DatDirectory : Path.GetFullPath(datDirectory),
+                earlier?.Mods ?? true, folders));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // An update.json this account cannot replace (or one briefly held) keeps what it has; the
+            // install itself goes on.
+            return $"{Path.Combine(root, UpdateFileName)} could not be written ({exception.Message}), so it is left as it is";
+        }
+        return null;
     }
 
     /// <summary>The install root a setup runs in when it is a version's own copy
@@ -319,14 +423,24 @@ public static class PlayerLayout
     }
 
     /// <summary>Hold the root for one setup run, or null when another setup (an update another
-    /// launch started) holds it.</summary>
-    public static FileStream? TryLock(string root)
+    /// launch started) holds it, or the lock cannot be taken at all (see <see cref="Lock"/>).</summary>
+    public static FileStream? TryLock(string root) => TryLock(root, out _);
+
+    /// <param name="refusal">When the lock cannot be taken although no setup holds it, what
+    /// <see cref="Lock"/> tells the player to do; else null.</param>
+    internal static FileStream? TryLock(string root, out string? refusal)
     {
+        refusal = null;
         try
         {
             return Lock(root);
         }
-        catch (IOException)
+        catch (SetupRefusalException exception)
+        {
+            refusal = exception.Message;
+            return null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -341,11 +455,24 @@ public static class PlayerLayout
         {
             return 0;
         }
+        IEnumerable<string> stages;
+        try
+        {
+            stages = Directory.EnumerateDirectories(from, "*", new EnumerationOptions
+            {
+                AttributesToSkip = FileAttributes.ReparsePoint,
+                IgnoreInaccessible = true,
+            }).ToArray();
+        }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error))
+        {
+            return 0;
+        }
         int seeded = 0;
-        foreach (string stage in Directory.EnumerateDirectories(from))
+        string[] pair = { MapArtifactDownloader.PackFileName, MapArtifactDownloader.IdentityFileName };
+        foreach (string stage in stages)
         {
             string ready = Path.Combine(stage, "ready");
-            string[] pair = { MapArtifactDownloader.PackFileName, MapArtifactDownloader.IdentityFileName };
             if (!pair.All(name => File.Exists(Path.Combine(ready, name))))
             {
                 continue;
@@ -355,12 +482,19 @@ public static class PlayerLayout
             {
                 continue;
             }
-            Directory.CreateDirectory(target);
-            foreach (string name in pair)
+            try
             {
-                ChannelInstaller.LinkOrCopy(Path.Combine(ready, name), Path.Combine(target, name));
+                Directory.CreateDirectory(target);
+                foreach (string name in pair)
+                {
+                    ChannelInstaller.LinkOrCopy(Path.Combine(ready, name), Path.Combine(target, name));
+                }
+                seeded++;
             }
-            seeded++;
+            catch (Exception error) when (CacheAccess.IsAccessDenied(error))
+            {
+                CacheAccess.TryDeleteDirectory(target);
+            }
         }
         return seeded;
     }
@@ -409,7 +543,7 @@ public static class PlayerLayout
                 continue;
             }
             string aside = Path.Combine(versions, $"{RetiringPrefix}{name}-{Guid.NewGuid():N}");
-            if (MoveAside(folder, aside) is Exception held)
+            if (TryMoveDirectory(folder, aside) is Exception held)
             {
                 log?.Invoke($"[wizard] could not retire {name} yet: {held.Message} (the next run retries)");
                 continue;
@@ -417,9 +551,23 @@ public static class PlayerLayout
             TryDelete(folder + ".release.json");
             retired.Add(name);
         }
-        // Remove what was set aside, now or by an earlier run that could not finish.
-        foreach (string aside in Directory.EnumerateDirectories(versions, RetiringPrefix + "*"))
+        // Remove what was set aside, now or by an earlier run that could not finish -- except the
+        // installed version, which an uninstall whose rollback failed can leave set aside (#9054).
+        string? current = CurrentVersion(root);
+        foreach (string aside in Directory.EnumerateDirectories(versions, RetiringPrefix + "*").ToArray())
         {
+            if (RetiringVersion(aside) is string name
+                && (kept.Contains(name) || string.Equals(name, current, StringComparison.OrdinalIgnoreCase)))
+            {
+                string original = Path.Combine(versions, name);
+                Exception? stuck = Directory.Exists(original)
+                    ? new IOException($"{original} already exists")
+                    : TryMoveDirectory(aside, original);
+                log?.Invoke(stuck is null
+                    ? $"[wizard] moved the installed {name} back from {Path.GetFileName(aside)}"
+                    : $"[wizard] kept {aside}, which holds the installed {name}: {stuck.Message}");
+                continue;
+            }
             try
             {
                 Directory.Delete(aside, recursive: true);
@@ -432,47 +580,89 @@ public static class PlayerLayout
         return retired;
     }
 
-    // The waits between rename attempts while a version folder is held (about 1.5 s in all).
-    private static readonly int[] RetireRetryDelaysMs = [100, 200, 400, 800];
+    /// <summary>The version a .retiring-&lt;version&gt;-&lt;guid&gt; folder holds, or null.</summary>
+    private static string? RetiringVersion(string aside)
+    {
+        string name = Path.GetFileName(aside);
+        if (!name.StartsWith(RetiringPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+        name = name[RetiringPrefix.Length..];
+        int dash = name.LastIndexOf('-');
+        string version = dash > 0 ? name[..dash] : "";
+        return PlayerRelease.IsVersion(version) ? version : null;
+    }
 
-    /// <summary>Rename `folder` to `aside`, retrying a refusal briefly; null once moved, else the
-    /// last refusal.</summary>
-    private static Exception? MoveAside(string folder, string aside)
+    // The waits between rename attempts while a file or folder is held (about 1.5 s in all).
+    private static readonly int[] RenameRetryDelaysMs = [100, 200, 400, 800];
+
+    /// <summary>Rename the folder `from` to `to`, retrying a refusal briefly; null once moved, else
+    /// the last refusal.</summary>
+    internal static Exception? TryMoveDirectory(string from, string to) =>
+        RetryRename(() => Directory.Move(from, to));
+
+    /// <summary>File.Move, retrying a refusal briefly (antivirus or the indexer holding either file).</summary>
+    private static void MoveFile(string from, string to, bool overwrite = false)
+    {
+        if (RetryRename(() => File.Move(from, to, overwrite)) is Exception refused)
+        {
+            ExceptionDispatchInfo.Throw(refused);
+        }
+    }
+
+    private static Exception? RetryRename(Action rename)
     {
         for (int attempt = 0; ; attempt++)
         {
             try
             {
-                Directory.Move(folder, aside);
+                rename();
                 return null;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                if (attempt >= RetireRetryDelaysMs.Length)
+                if (attempt >= RenameRetryDelaysMs.Length)
                 {
                     return exception;
                 }
-                Thread.Sleep(RetireRetryDelaysMs[attempt]);
+                Thread.Sleep(RenameRetryDelaysMs[attempt]);
             }
         }
     }
 
     internal static void WriteAtomically(string path, byte[] bytes)
     {
-        string temporary = path + ".tmp";
-        using (FileStream stream = new(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+        string temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
         {
-            stream.Write(bytes);
-            stream.Flush(flushToDisk: true);
+            using (FileStream stream = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            CacheAccess.ReplaceFile(temporary, path, restoreOnFailure: true);
         }
-        File.Move(temporary, path, overwrite: true);
+        finally
+        {
+            CacheAccess.TryDeleteFile(temporary);
+        }
     }
 
+    /// <summary>Whether both files hold the same bytes; one that cannot be read counts as
+    /// different, so it is replaced.</summary>
     private static bool SameBytes(string left, string right)
     {
-        using FileStream a = File.OpenRead(left);
-        using FileStream b = File.OpenRead(right);
-        return a.Length == b.Length && SHA256.HashData(a).AsSpan().SequenceEqual(SHA256.HashData(b));
+        try
+        {
+            using FileStream a = File.OpenRead(left);
+            using FileStream b = File.OpenRead(right);
+            return a.Length == b.Length && SHA256.HashData(a).AsSpan().SequenceEqual(SHA256.HashData(b));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static void TryDelete(string path)

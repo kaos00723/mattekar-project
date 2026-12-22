@@ -396,7 +396,8 @@ TOptional<float> UAcMessageShadowDomain::ReadSkillRaiseProgress(uint32 PlayerId,
 	const auto& Thresholds = Skill.AdvancementClass == 3
 		? CharacterTables->Qualities.SpecializedExperience : CharacterTables->Qualities.TrainedExperience;
 	const uint64 Experience = uint64{Skill.WireExperienceSpent} + (Skill.WireVersion ? 0 : Skill.WireInitialLevel);
-	const auto Next = std::upper_bound(Thresholds.begin(), Thresholds.end(), Experience);
+	const auto Next = std::find_if(Thresholds.begin(), Thresholds.end(),
+		[Experience](uint32 Threshold) { return Threshold > Experience; });
 	if (Next == Thresholds.begin() || Next == Thresholds.end() || *Next == *(Next - 1))
 	{
 		return 0.0f;

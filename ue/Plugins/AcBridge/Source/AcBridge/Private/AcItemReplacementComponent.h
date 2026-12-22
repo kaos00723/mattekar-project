@@ -20,12 +20,16 @@ public:
 	UAcItemReplacementComponent();
 
 	/** Called by the object mirror every frame for a static item actor (bHeldByPlayer while the player wields or
-	 *  holds it), and by the world streamer once for a static standing on an item's world Setup (a smith's wall, a
-	 *  weapon rack: #4291, variant 0, no draw false, not held); a no-op for unregistered Setups. A new overlay
+	 *  holds it), and by AttachStatic; a no-op for unregistered Setups. A new overlay
 	 *  presents in this call, so the frame the item appears never draws it Classic (#7413). WeenieClassId (0 for a
 	 *  static) picks a weenie variant payload over the Setup's own (AcItemReplacement::FindWeeniePayload). */
 	static void Attach(UStaticMeshComponent& Source, uint32 SetupId, uint32 PlacementVariant, bool bNoDraw,
 		bool bHeldByPlayer, bool bMatchesSetupGeometry = true, uint32 WeenieClassId = 0);
+
+	/** Called by the world streamer once for a static: one standing on an item's world Setup (a smith's wall, a weapon
+	 *  rack: #4291), at rest and not held, or one that is a weapon's or shield's bare GfxObj (a dungeon wall: #9069)
+	 *  with a reviewed equivalent (AcItemReplacement::FindPlacedItemSetup). A no-op for any other model. */
+	static void AttachStatic(UStaticMeshComponent& Source, uint32 ModelId);
 
 	/** Called by the character domain every frame for a recolored item: the payload its texture overrides draw
 	 *  (AcItemReplacement::FindMaterialPayload; empty draws Classic, as for a material it has no payload for), and
@@ -51,6 +55,7 @@ public:
 
 private:
 	friend class FAcItemReplacementStaticOwnersTest;
+	friend class FAcItemReplacementPlacedGfxObjTest;
 	friend class FAcItemReplacementMaterialSwitchTest;
 	friend class FAcItemReplacementRetainedLookTest;
 	void Present();
@@ -89,6 +94,8 @@ private:
 	FString Directory;
 	FTransform Pose = FTransform::Identity;
 	uint32 SetupId = 0;
+	/** The bare GfxObj the static places, whose frame the payload stands in (FindPlacedPose); 0 for a Setup. */
+	uint32 PlacedGfxObjId = 0;
 	uint32 PlacementVariant = 0;
 	uint32 PosedVariant = MAX_uint32;
 	bool bPoseValid = false;

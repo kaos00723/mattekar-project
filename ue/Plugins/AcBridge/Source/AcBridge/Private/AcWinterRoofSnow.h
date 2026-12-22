@@ -59,6 +59,12 @@ public:
 	 */
 	static float SeasonCover(float WinterWeight) { return FMath::SmoothStep(0.3f, 0.9f, WinterWeight); }
 
+	/**
+	 * Whether a finish can carry a slab. Hidden shell slots, leaf cards, transparent effects and the ground
+	 * surround cannot. A clipped hedge can: it is one solid, one-sided body of leaves.
+	 */
+	static bool HoldsSlab(const UMaterialInterface& Finish);
+
 	static constexpr const TCHAR* SlabTag = TEXT("MattekarWinterRoofSnow");
 
 private:

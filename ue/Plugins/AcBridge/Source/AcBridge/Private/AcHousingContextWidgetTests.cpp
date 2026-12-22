@@ -113,7 +113,7 @@ namespace AcHousingContextWidgetTests
 			MakePayment(MorePyrealsIid, TEXT("Pyreal"), PlayerIid, 2, 273, 100),
 			MakePayment(SwordIid, TEXT("Sword"), PlayerIid, 3, 100),
 			Worn,
-			MakePayment(LargeNoteIid, TEXT("Trade Note (250,000)"), PlayerIid, 5, 2626, 1, 250000),
+			MakePayment(LargeNoteIid, TEXT("Trade Note (250,000)"), PlayerIid, 5, 20630, 1, 250000),
 			MakePayment(SmallNoteIid, TEXT("Trade Note (100)"), PlayerIid, 6, 2621, 1, 100),
 			MakePayment(ShardIid, TEXT("Shard"), PlayerIid, 7, ShardWcid),
 			MakePayment(PackPyreralsIid, TEXT("Pyreal"), PackIid, 0, 273, 60),

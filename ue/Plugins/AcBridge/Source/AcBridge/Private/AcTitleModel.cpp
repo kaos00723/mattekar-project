@@ -8,7 +8,9 @@ FString UAcTitleModel::GetCurrentTitleName() const
 	{
 		return Found->Name;
 	}
-	return FString();
+	// A server may display a title that is not among those it says are earned.
+	return CurrentTitleId > 0 && OwnerDomain.IsValid() ? OwnerDomain->ResolveName(static_cast<uint32>(CurrentTitleId))
+		: FString();
 }
 
 bool UAcTitleModel::CanSelectTitle(int32 TitleId, FString& OutReason) const

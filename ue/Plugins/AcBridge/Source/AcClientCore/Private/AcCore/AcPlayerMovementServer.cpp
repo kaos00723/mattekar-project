@@ -56,9 +56,10 @@ namespace AcCore
 			bStandingJump = false;
 		}
 		const FQualityDelta* QualityDelta = std::get_if<FQualityDelta>(&Message.Payload);
+		const FPrivateQualityUpdate* PrivateQuality = std::get_if<FPrivateQualityUpdate>(&Message.Payload);
 		// Private quality messages apply to the local player even without a GameEvent envelope.
 		const bool bPrivatePlayerQuality = ObjectId == World.GetPlayerId() &&
-			(std::holds_alternative<FPrivateQualityUpdate>(Message.Payload) || (QualityDelta && !QualityDelta->ObjectId));
+			((PrivateQuality && !PrivateQuality->ObjectId) || (QualityDelta && !QualityDelta->ObjectId));
 		if (Message.ObjectId != ObjectId && !bPrivatePlayerQuality)
 		{
 			if (Message.DeletedObject)

@@ -187,33 +187,34 @@ internal static class WaterReconstructionSource
         byte[] extractorHash,
         byte[] payload)
     {
-        string temporary = path + ".tmp";
-        using (var stream = new FileStream(
-            temporary, FileMode.Create, FileAccess.Write, FileShare.None))
-        using (var writer = new BinaryWriter(stream, Encoding.ASCII))
+        FileReplace.WriteAtomic(path, temporary =>
         {
-            writer.Write(Magic);
-            writer.Write(Major);
-            writer.Write(Minor);
-            writer.Write(HeaderBytes);
-            writer.Write(checked((ulong)(HeaderBytes + payload.Length)));
-            writer.Write(ControlResolution);
-            writer.Write(blockCount);
-            writer.Write(BlockRecordBytes);
-            writer.Write(0u);
-            writer.Write(landblockHash);
-            writer.Write(regionHash);
-            writer.Write(payloadHash);
-            writer.Write(extractorHash);
-            writer.Write(0u);
-            if (stream.Position != HeaderBytes)
+            using (var stream = new FileStream(
+                temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new BinaryWriter(stream, Encoding.ASCII))
             {
-                throw new InvalidDataException("ACWS header length is not canonical");
+                writer.Write(Magic);
+                writer.Write(Major);
+                writer.Write(Minor);
+                writer.Write(HeaderBytes);
+                writer.Write(checked((ulong)(HeaderBytes + payload.Length)));
+                writer.Write(ControlResolution);
+                writer.Write(blockCount);
+                writer.Write(BlockRecordBytes);
+                writer.Write(0u);
+                writer.Write(landblockHash);
+                writer.Write(regionHash);
+                writer.Write(payloadHash);
+                writer.Write(extractorHash);
+                writer.Write(0u);
+                if (stream.Position != HeaderBytes)
+                {
+                    throw new InvalidDataException("ACWS header length is not canonical");
+                }
+                writer.Write(payload);
+                stream.Flush(flushToDisk: true);
             }
-            writer.Write(payload);
-            stream.Flush(flushToDisk: true);
-        }
-        File.Move(temporary, path, overwrite: true);
+        });
     }
 
     private static string HashRecords(

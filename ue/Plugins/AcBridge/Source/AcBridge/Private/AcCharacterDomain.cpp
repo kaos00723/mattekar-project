@@ -510,6 +510,16 @@ void UAcCharacterDomain::ApplySnapshot(
 			Definition.Name =
 				FString::Printf(TEXT("Skill %u"), Source.Id);
 		}
+		// #9039: the session's own skill table names and describes its skills, as retail reads them.
+		if (Source.bInSkillTable)
+		{
+			Definition.Name = Source.Name;
+			Definition.Description = Source.Description;
+			Definition.Category = Source.Category;
+			Definition.Attribute1 = Source.Attribute1;
+			Definition.Attribute2 = Source.Attribute2;
+			Definition.FormulaDivisor = Source.FormulaDivisor;
+		}
 		FAcCharacterSkillValue& Value = Skills.AddDefaulted_GetRef();
 		Value.Id = static_cast<int32>(Source.Id);
 		Value.Name = Definition.Name;
@@ -535,6 +545,7 @@ void UAcCharacterDomain::ApplySnapshot(
 		Value.CostToRaise10 = ToInt64(Source.CostToRaise10);
 		Value.Level = static_cast<int32>(Source.Level);
 		Value.bLevelKnown = Source.bLevelKnown;
+		Value.bNeedsTraining = Source.bNeedsTraining;
 	}
 
 	TMap<uint32, uint32> RankByCatalogId;

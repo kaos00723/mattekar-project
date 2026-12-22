@@ -5,6 +5,7 @@
 #include "AcMapCoordinates.h"
 #include "Containers/StringConv.h"
 #include "Dom/JsonObject.h"
+#include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
 #include "Interfaces/IPluginManager.h"
 #include "MattekarMapRuntimeShared.h"
@@ -252,21 +253,19 @@ bool FAcMapPoiStore::ReadBoundedDocument(const FString& Path, TArray<uint8>& Out
 	FString& OutError)
 {
 	OutBytes.Reset();
-	TUniquePtr<IFileHandle> Handle(FPlatformFileManager::Get().GetPlatformFile().OpenRead(*Path));
-	if (!Handle)
+	if (!FPaths::FileExists(Path))
 	{
 		OutError = FString::Printf(TEXT("POI file unavailable: %s"), *Path);
 		return false;
 	}
-	const int64 Size = Handle->Size();
-	if (Size <= 0 || Size > MaximumDocumentBytes)
+	const int64 Size = IFileManager::Get().FileSize(*Path);
+	if (Size == 0 || Size > MaximumDocumentBytes)
 	{
 		OutError = FString::Printf(TEXT("POI file size %lld is outside 1..%lld bytes: %s"),
 			Size, MaximumDocumentBytes, *Path);
 		return false;
 	}
-	OutBytes.SetNumUninitialized(static_cast<int32>(Size));
-	if (!Handle->Read(OutBytes.GetData(), Size))
+	if (!AcUtil::AcReadFileWithRetry(Path, OutBytes, MaximumDocumentBytes) || OutBytes.IsEmpty())
 	{
 		OutBytes.Reset();
 		OutError = FString::Printf(TEXT("POI file read failed: %s"), *Path);
@@ -463,6 +462,7 @@ bool FAcMapPoiStore::Load(FString& OutDiagnostic, const FAcMapPoiSource& Source)
 	EffectiveRecords.Reset();
 	const FAcLocalAccountScope Scope = AcLocalSettingsScope::ResolveAccountScope();
 	bUserWritable = Scope.bWritable && !Scope.Token.IsEmpty();
+	bUserUnreadable = false;
 	UserPath = bUserWritable ? FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Mattekar"),
 		TEXT("Accounts"), Scope.Token, TEXT("user_pois.json")) : FString();
 	FString Error;
@@ -512,8 +512,11 @@ bool FAcMapPoiStore::Load(FString& OutDiagnostic, const FAcMapPoiSource& Source)
 			}
 			else
 			{
+				// The overlay exists but neither it nor its recovery copy loaded: the player's entries are
+				// unknown, not absent, so an edit must not publish over them until a reload reads them (#9059).
+				bUserUnreadable = true;
 				Diagnostic = FString::Printf(
-					TEXT("User POIs rejected; canonical catalog retained: %s; recovery unavailable: %s"),
+					TEXT("User POIs rejected; canonical catalog retained and saving is off: %s; recovery unavailable: %s"),
 					*Error, *BackupError);
 			}
 		}
@@ -540,6 +543,7 @@ bool FAcMapPoiStore::ReloadUser(FString& OutDiagnostic)
 	if (!FPaths::FileExists(UserPath))
 	{
 		UserEntries.Reset();
+		bUserUnreadable = false;
 		FPlatformFileManager::Get().GetPlatformFile().DeleteFile(
 			*(UserPath + TEXT(".lkg")));
 		RebuildEffective();
@@ -558,6 +562,7 @@ bool FAcMapPoiStore::ReloadUser(FString& OutDiagnostic)
 		return false;
 	}
 	UserEntries = MoveTemp(Candidate);
+	bUserUnreadable = false;
 	RebuildEffective();
 	Diagnostic = FString::Printf(TEXT("User POI overlay reloaded: %d entries, %d visible records"),
 		UserEntries.Num(), EffectiveRecords.Num());
@@ -612,9 +617,10 @@ bool FAcMapPoiStore::WriteUserDocument(const TArray<FAcMapPoiOverlayEntry>& Entr
 	FString& OutError) const
 {
 	OutError.Reset();
-	if (!bUserWritable || UserPath.IsEmpty())
+	if (!IsUserWritable() || UserPath.IsEmpty())
 	{
-		OutError = TEXT("User POI path is not writable");
+		OutError = bUserUnreadable ? TEXT("User POI file could not be read; saving is off so it is not overwritten")
+			: TEXT("User POI path is not writable");
 		return false;
 	}
 	// The externally visible current file is the commit point. Publishing it first

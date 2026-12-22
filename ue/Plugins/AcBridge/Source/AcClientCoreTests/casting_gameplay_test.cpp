@@ -35,31 +35,36 @@ int main()
 	Apply({0xF745, Player, 0x11, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0x10, 8, 4});
 	Apply({0xF7B0, Player, 1, 0x13, 0, 1, 0x100, Player, 0x00010001, SpellId,
 		0x40000000, 0, 0, 0, 0, 0});
-	assert(AcCore::PlanKnownSpellCast(Dat, World, SpellId + 1, 0, "test").Outcome ==
+	assert(AcCore::PlanSpellCast(Dat, World, SpellId + 1, 0, "test").Outcome ==
 		ESpellCastOutcome::UnknownSpell);
-	assert(AcCore::PlanKnownSpellCast(Dat, World, SpellId, 0, "test").Outcome ==
+	// A spell the installed tables know but the spellbook does not is the server's to refuse (#9043).
+	Dat.Spells[SpellId + 2] = Dat.Spells[SpellId];
+	Dat.Spells[SpellId + 2].Formula.fill(0);
+	assert(AcCore::PlanSpellCast(Dat, World, SpellId, 0, "test").Outcome ==
 		ESpellCastOutcome::MissingComponents);
 	Apply({0xF7B0, Player, 2, 0x13, 2, 1, 0x00010001, 0x44, 0, 0x100, Player,
 		0x00010001, SpellId, 0x40000000, 0, 0, 0, 0, 0});
-	const auto Decision = AcCore::PlanKnownSpellCast(Dat, World, SpellId, 0, "test");
+	const auto Decision = AcCore::PlanSpellCast(Dat, World, SpellId, 0, "test");
 	assert(Decision.Outcome == ESpellCastOutcome::SendTargeted && Decision.TargetId == Player);
+	const auto Unlearned = AcCore::PlanSpellCast(Dat, World, SpellId + 2, 0, "test");
+	assert(Unlearned.Outcome == ESpellCastOutcome::SendTargeted && Unlearned.TargetId == Player);
 
 	Dat.Spells[SpellId].Flags = 0;
 	Dat.Spells[SpellId].Formula = {1, 2, 3, 4, 0x31};
 	Apply({0xF745, OtherPlayer, 0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x08});
 	Apply({0xF745, SelectableCreature, 0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x14});
 	Apply({0xF745, UnattackableCreature, 0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x04});
-	assert(AcCore::PlanKnownSpellCast(Dat, World, SpellId, OtherPlayer, "test").Outcome ==
+	assert(AcCore::PlanSpellCast(Dat, World, SpellId, OtherPlayer, "test").Outcome ==
 		ESpellCastOutcome::SendTargeted);
-	assert(AcCore::PlanKnownSpellCast(Dat, World, SpellId, UnattackableCreature, "test").Outcome ==
+	assert(AcCore::PlanSpellCast(Dat, World, SpellId, UnattackableCreature, "test").Outcome ==
 		ESpellCastOutcome::IncompatibleTarget);
-	const auto Targeted = AcCore::PlanKnownSpellCast(Dat, World, SpellId, SelectableCreature, "test");
+	const auto Targeted = AcCore::PlanSpellCast(Dat, World, SpellId, SelectableCreature, "test");
 	assert(Targeted.Outcome == ESpellCastOutcome::SendTargeted && Targeted.TargetId == SelectableCreature);
 	Apply({0xF7B0, Player, 3, 0x197, 1, SelectableCreature, 2, 0});
-	assert(AcCore::PlanKnownSpellCast(Dat, World, SpellId, SelectableCreature, "test").Outcome ==
+	assert(AcCore::PlanSpellCast(Dat, World, SpellId, SelectableCreature, "test").Outcome ==
 		ESpellCastOutcome::CannotTargetStack);
 	Apply({0xF7B0, Player, 4, 0x197, 2, SelectableCreature, 1, 0});
-	assert(AcCore::PlanKnownSpellCast(Dat, World, SpellId, SelectableCreature, "test").Outcome ==
+	assert(AcCore::PlanSpellCast(Dat, World, SpellId, SelectableCreature, "test").Outcome ==
 		ESpellCastOutcome::SendTargeted);
 
 	using AcCore::EInventoryActionType;

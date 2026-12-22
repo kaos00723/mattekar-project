@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "crash_report.h"
+#include "file_access.h"
 
 #pragma comment(lib, "winhttp.lib")
 
@@ -183,7 +184,17 @@ void OfferPendingCrashReports(const std::wstring& Channel, const LogFunction& Lo
 	do {
 		if ((Entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
 			if (const std::optional<PendingDump> Dump = ParseDumpName(Entry.cFileName)) {
-				Dumps.push_back({Directory + L"\\" + Entry.cFileName, *Dump});
+				const std::wstring Path = Directory + L"\\" + Entry.cFileName;
+				// Each dump is offered once because it is deleted after its decision. One this account
+				// cannot delete (written by an elevated run, or held by another program) would be
+				// offered, and sent, on every launch, so it waits until it can be removed (#9057).
+				DWORD Error = ERROR_SUCCESS;
+				if (file_access::CanDelete(Path, Error)) {
+					Dumps.push_back({Path, *Dump});
+				} else {
+					Log("[front door] crash dump " + AsciiOf(Entry.cFileName) +
+						" skipped: this account cannot remove it (error " + std::to_string(Error) + ")");
+				}
 			}
 		}
 	} while (FindNextFileW(Find, &Entry));
@@ -213,7 +224,11 @@ void OfferPendingCrashReports(const std::wstring& Channel, const LogFunction& Lo
 					" (HTTP " + std::to_string(Status) + ")");
 			}
 		}
-		DeleteFileW(Path.c_str());
+		DWORD DeleteError = ERROR_SUCCESS;
+		if (!file_access::Delete(Path, DeleteError)) {
+			Log("[front door] crash dump " + Name + " could not be removed (error " +
+				std::to_string(DeleteError) + ")");
+		}
 	}
 }
 

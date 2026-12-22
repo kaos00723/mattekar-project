@@ -253,6 +253,32 @@ internal static partial class Program
     }
 
     // A version held only for a moment (antivirus scanning a fresh install; #8147) still retires.
+    // #9054: an uninstall whose rollback could not move the installed version back leaves it as
+    // .retiring-<version>-<guid>; retirement puts it back instead of deleting it.
+    private static Task RetirementRestoresTheInstalledVersionSetAside()
+    {
+        using TestDirectory root = new();
+        const string A = "2026.09.26.2", B = "2026.09.26.3";
+        string versions = Path.Combine(root.Path, "versions");
+        string stranded = Path.Combine(versions, $".retiring-{B}-x");
+        Directory.CreateDirectory(Path.Combine(stranded, "game"));
+        File.WriteAllBytes(Path.Combine(stranded, "game", "file.bin"), [1]);
+        Directory.CreateDirectory(Path.Combine(versions, $".retiring-{A}-y"));
+        PlayerLayout.WriteCurrent(root.Path, "stable", B, A);
+        List<string> log = new();
+        Equal(0, PlayerLayout.RetireOlderVersions(root.Path, log.Add).Count, "nothing else to retire");
+        True(File.Exists(Path.Combine(PlayerLayout.VersionDirectory(root.Path, B), "game", "file.bin")),
+             "the installed B is moved back");
+        False(Directory.EnumerateDirectories(versions, ".retiring-*").Any(), "a set-aside A is still removed");
+
+        // With B already in place, another set-aside copy of it is kept, never deleted.
+        Directory.CreateDirectory(stranded);
+        PlayerLayout.RetireOlderVersions(root.Path, log.Add);
+        True(Directory.Exists(stranded), "kept while B's name is taken");
+        Equal(2, log.Count, "both are logged");
+        return Task.CompletedTask;
+    }
+
     private static async Task RetirementWaitsOutABriefHold()
     {
         using TestDirectory root = new();

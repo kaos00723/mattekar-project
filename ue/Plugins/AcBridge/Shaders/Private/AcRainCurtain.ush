@@ -1,0 +1,213 @@
+// Distant horizon rain curtains & virga (issue #8998).
+// Evaluates per-card vertical-billboard rain-curtain sheets placed on a cloud-advected world grid
+// and locked to AcCloudField.ush's exact AcCloudSampleMacro StormCell field.
+// Every sheet faces the viewer perpendicularly (zero horizontal stretching at any heading),
+// feathers smoothly to zero on all four quad edges (zero hard lines), terminates cleanly at sea
+// level (Z = 0, never drawing over foreground translucent ocean waves), and layers delicate,
+// atmospheric falling rain veils under isolated distant storm cores. Rendered in MTP_AfterMotionBlur
+// (display-referred, matching #8959) for zero TSR/DLSS volumetric cloud shimmer.
+#pragma once
+
+#include "/Plugin/AcBridge/Private/AcCloudField.ush"
+
+// Y-periodic 2D value noise (PeriodY must be a positive power-of-two integer so floor(I.y / PeriodY) is exact).
+// Keeps downward-scrolling rain layers C2-continuous across FallPhase wrapping at [0, 1024).
+float AcRainPeriodicNoise2D(float2 P, float PeriodY)
+{
+	float2 I = floor(P);
+	float2 F = frac(P);
+	float2 U = F * F * F * (F * (F * 6.0f - 15.0f) + 10.0f);
+	float Y0 = I.y - PeriodY * floor(I.y / PeriodY);
+	float Y1 = (I.y + 1.0f) - PeriodY * floor((I.y + 1.0f) / PeriodY);
+	float A = AcCloudHash12(float2(I.x, Y0));
+	float B = AcCloudHash12(float2(I.x + 1.0f, Y0));
+	float C = AcCloudHash12(float2(I.x, Y1));
+	float D = AcCloudHash12(float2(I.x + 1.0f, Y1));
+	return lerp(lerp(A, B, U.x), lerp(C, D, U.x), U.y);
+}
+
+float AcRainPeriodicFbm2(float2 P, float PeriodY)
+{
+	float Sum = 0.64f * AcRainPeriodicNoise2D(P, PeriodY);
+	// Scale Y by exactly 2 so the second octave stays seamlessly periodic at 2 * PeriodY.
+	float2 P2 = float2(P.x * 2.13f + 13.7f, P.y * 2.0f + 7.1f);
+	Sum += 0.36f * AcRainPeriodicNoise2D(P2, PeriodY * 2.0f);
+	return Sum;
+}
+
+// Evaluate display-referred RGB (OutDisplayColor) and alpha (OutOpacity) for one rain-curtain card pixel.
+// CardInfo: r = DistFade (0..1), g = WindSkew01 (0..1 -> -1..+1), b = Seed01 (0..1), a = DepthT (0..1)
+// CloudTravel: xy = MacroTravelUV, z = MacroScaleCm
+// WindDirection: xy = normalized WindDir, z = WindStrength (0..1)
+// CloudParams: x = Coverage, y = CloudType, z = LayerBottomCm, w = RainIntensity (0..1)
+// CurtainParams: x = StormBlend (0 = rain virga, 1 = heavy storm wall), y = OpacityScale,
+//                z = NightBlend (0..1), w = FallPhase (monotonically integrated modulo 1024)
+void AcRainCurtainEvaluate(
+	float3 WorldPosCm,
+	float3 CameraPosCm,
+	float3 CameraVector,
+	float2 CurtainUV,
+	float4 CardInfo,
+	float3 CloudTravel,
+	float3 WindDirection,
+	float4 CloudParams,
+	float4 CurtainParams,
+	float3 SunDirection,
+	float3 FogTint,
+	float3 LightningPosKm,
+	float LightningIntensity,
+	out float3 OutDisplayColor,
+	out float OutOpacity)
+{
+	OutDisplayColor = float3(0.0f, 0.0f, 0.0f);
+	OutOpacity = 0.0f;
+
+	float RainIntensity = saturate(CloudParams.w);
+	float OpacityScale = max(CurtainParams.y, 0.0f);
+	float CardFade = saturate(CardInfo.r);
+	if (RainIntensity <= 0.005f || OpacityScale <= 0.001f || CardFade <= 0.002f)
+	{
+		return;
+	}
+
+	float DistCm = length(WorldPosCm.xy - CameraPosCm.xy);
+	float DistFade = CardFade;
+	float URaw = saturate(CurtainUV.x);
+	float V = saturate(CurtainUV.y); // 0 = sea level (Z = 0), 1 = tucked into cloud underside
+	float StormBlend = saturate(CurtainParams.x);
+	float NightBlend = saturate(CurtainParams.z);
+	// Monotonically integrated downward scroll phase (never scaled by spatially varying DepthT or
+	// quantized 8-bit vertex attributes, preventing phase jumps or apparent upward reversal).
+	float FallPhase = CurtainParams.w;
+	float DepthT = saturate((DistCm - 360000.0f) / 1160000.0f);
+	float Seed = CardInfo.b * 97.3f;
+
+	// Soft 4-edge card envelope (all ascending smoothsteps for DXC safety): zero hard quad edges ever.
+	float SideFade = smoothstep(0.04f, 0.30f, URaw) * (1.0f - smoothstep(0.70f, 0.96f, URaw));
+	SideFade *= SideFade;
+	float TopFade = 1.0f - smoothstep(0.50f, 0.94f, V);
+	TopFade *= TopFade;
+	float BottomFade = smoothstep(0.0f, 0.06f, V);
+	float EdgeEnvelope = SideFade * TopFade * BottomFade;
+	if (EdgeEnvelope <= 0.002f)
+	{
+		return;
+	}
+
+	float2 WindDir = length(WindDirection.xy) > 0.001f ? normalize(WindDirection.xy) : float2(0.819f, 0.574f);
+	float WindStrength = saturate(WindDirection.z);
+
+	// Lock each shower to the exact volumetric cloud macro field directly above it.
+	// Keep the storm-core gate selective so isolated distant showers hang under the heaviest cloud
+	// bellies with breathing room between them rather than blanketing the entire 360-degree horizon.
+	float LowerMacro = 0.0f;
+	float LocalTopScale = 0.7f;
+	float CirrusMask = 0.0f;
+	float StormCell = 0.0f;
+	AcCloudSampleMacro(
+		WorldPosCm.xy,
+		CloudTravel.xy,
+		CloudTravel.z,
+		CloudParams.x,
+		CloudParams.y,
+		0.0f,
+		WindDir,
+		LowerMacro,
+		LocalTopScale,
+		CirrusMask,
+		StormCell);
+
+	float CoreSignal = StormCell * 0.74f + LowerMacro * 0.36f;
+	float CoreLo = lerp(0.46f, 0.28f, StormBlend);
+	float CoreHi = lerp(0.84f, 0.68f, StormBlend);
+	float CloudGate = smoothstep(CoreLo, CoreHi, CoreSignal) * smoothstep(0.22f, 0.50f, LowerMacro);
+	if (CloudGate <= 0.002f)
+	{
+		return;
+	}
+
+	// Project storm wind cleanly onto this camera-facing card's horizontal axis for natural shower slant.
+	float WindProj = CardInfo.g * 2.0f - 1.0f;
+	float WindShear = WindProj * lerp(0.06f, 0.18f, max(WindStrength, StormBlend * 0.45f));
+	float U = URaw - (1.0f - V) * WindShear;
+
+	// Layer 1: Soft billowing shower core (1-2 coherent rain-shaft bellies per sheet).
+	// Rates (1/32, 1/4, 1/2, 1) * 1024 match each layer's power-of-two PeriodY so wrapping is invisible.
+	float LobeNoise = AcRainPeriodicFbm2(float2(U * 2.4f + Seed, V * 0.40f + FallPhase * 0.03125f), 32.0f);
+	float CurtainBody = smoothstep(0.28f, 0.80f, LobeNoise);
+
+	// Layer 2: Soft sweeping rain-sheet curtains drifting gently downward.
+	float SheetFall = V * 2.6f + FallPhase * 0.25f;
+	float Sheets = AcRainPeriodicFbm2(float2(U * 14.0f + Seed * 1.7f, SheetFall), 256.0f);
+	float SheetBands = smoothstep(0.22f, 0.82f, Sheets);
+
+	// Layer 3: Delicate fine atmospheric rain striations (high density, soft contrast -- misty rain texture
+	// rather than stark bright bars). Constant phase rates keep downward motion silky every frame.
+	float FineFallA = V * 5.2f + FallPhase * 0.50f;
+	float FineFallB = V * 8.4f + FallPhase;
+	float StreakA = AcRainPeriodicNoise2D(float2(U * 76.0f + Seed * 2.9f, FineFallA), 512.0f);
+	float StreakB = AcRainPeriodicNoise2D(float2(U * 148.0f + Seed * 4.3f, FineFallB), 1024.0f);
+	float RawFilaments = saturate(StreakA * 0.56f + StreakB * 0.44f);
+	float Filaments = smoothstep(0.30f, 0.86f, RawFilaments);
+	// Distant showers soften further into atmospheric mist with distance.
+	float FilamentPresence = lerp(0.65f, 0.25f, DepthT);
+
+	// Heavy shower cores reach sea/ridge level; outer flanks and lighter rain evaporate mid-air as virga.
+	float GroundReach = saturate(CurtainBody * 1.35f + StormBlend * 0.45f);
+	float VirgaFloor = lerp(0.46f, -0.14f, GroundReach);
+	float VirgaMask = smoothstep(VirgaFloor, VirgaFloor + 0.28f, V);
+
+	// Subtle hazy mist foot where distant rain touches the sea or valley floor.
+	float SprayFoot = (1.0f - smoothstep(0.02f, 0.14f, V)) * CurtainBody * StormBlend * 0.16f;
+
+	// Restrict showers to the distant lower sky / horizon band (never creeping overhead).
+	float HorizonGate = 1.0f - smoothstep(0.18f, 0.44f, abs(CameraVector.z));
+
+	// Lead with the soft misty shower veil, subtly textured by fine falling filaments.
+	float VeilDensity = CurtainBody * lerp(0.42f, 0.86f, SheetBands) * VirgaMask;
+	float StreakDensity = CurtainBody * lerp(0.30f, 0.90f, SheetBands) * Filaments * FilamentPresence * VirgaMask;
+
+	float Combined = (VeilDensity * 0.62f + StreakDensity * 0.38f + SprayFoot) * EdgeEnvelope * CloudGate * HorizonGate;
+	float Strength = lerp(0.48f, 0.86f, StormBlend) * RainIntensity * DistFade * OpacityScale;
+	float Alpha = min(saturate(Combined * Strength), 0.72f);
+	if (Alpha <= 0.002f)
+	{
+		return;
+	}
+
+	// Restrained atmospheric grey-slate shower palette that blends naturally with distant haze and cloud bellies.
+	float3 MistHue = normalize(max(FogTint, float3(0.06f, 0.07f, 0.08f)));
+	float MistLuma = clamp(dot(FogTint, float3(0.299f, 0.587f, 0.114f)), 0.07f, 0.30f);
+	float3 BaseMist = MistHue * (MistLuma * 0.60f);
+
+	float3 VeilColor = BaseMist * lerp(float3(0.84f, 0.87f, 0.92f), float3(0.62f, 0.66f, 0.72f), saturate(V * 0.65f + StormBlend * 0.35f));
+	float3 FilamentColor = BaseMist * float3(1.04f, 1.06f, 1.10f);
+	float FilamentShare = saturate(StreakDensity / max(VeilDensity + StreakDensity, 0.001f));
+	float3 LinearColor = lerp(VeilColor, FilamentColor, FilamentShare * 0.45f);
+
+	// Gentle backlit silver sheen toward the sun (subtle, never chalky).
+	float3 ViewDir = normalize(WorldPosCm - CameraPosCm);
+	float SunCos = saturate(dot(ViewDir, normalize(SunDirection)));
+	float RimScatter = pow(SunCos, 5.0f) * (1.0f - NightBlend * 0.85f);
+	LinearColor += float3(0.10f, 0.11f, 0.12f) * RimScatter * (0.45f + 0.55f * FilamentShare);
+
+	// Night attenuation so distant night showers stay dark brooding mist.
+	LinearColor *= lerp(1.0f, 0.15f, NightBlend);
+
+	// Localized lightning flash illumination when a nearby bolt strikes above/beside the shower.
+	if (LightningIntensity > 0.005f)
+	{
+		float3 WorldKm = WorldPosCm * 0.00001f;
+		float BoltDistKm = length(WorldKm - LightningPosKm);
+		float FlashFalloff = exp(-BoltDistKm * BoltDistKm / 42.0f);
+		float FlashBoost = LightningIntensity * FlashFalloff * lerp(0.45f, 0.22f, NightBlend);
+		LinearColor += float3(0.56f, 0.68f, 1.04f) * FlashBoost * (0.60f + 0.40f * FilamentShare);
+	}
+
+	// Display-referred ACES filmic + sRGB + PreExposure cancel for MTP_AfterMotionBlur
+	// (r.Translucency.AfterMotionBlur.Display=1), matching M_AcWeatherDustSprite (#8959).
+	float3 X = max(0.0f, LinearColor);
+	float3 Filmic = (X * (2.51f * X + 0.03f)) / (X * (2.43f * X + 0.59f) + 0.14f);
+	OutDisplayColor = pow(saturate(Filmic), 1.0f / 2.2f) * View.OneOverPreExposure;
+	OutOpacity = Alpha;
+}

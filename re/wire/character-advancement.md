@@ -28,7 +28,10 @@ XP balance (long integer key 2, `0x02CF`) arrived before the full attribute
 (`0x02E3`), vital (`0x02E7`), or skill (`0x02DD`) update for each raise.
 Training sent the skill update first and then the credit balance (integer
 key 24, `0x02CD`). The client must accept either order. The durable values
-and currency remain server-owned. Receipt of only one update leaves the
+and currency remain server-owned. A custom server may charge its own cost, or
+none, so the native session ends its wait when the target's update shows an
+advance (a higher class for a train, more ranks or invested XP for a raise)
+and does not wait for the balance. An update of the balance alone leaves the
 operation unresolved.
 
 ## Decal exact XP requests
@@ -60,6 +63,6 @@ balance or quality update in this run. The observed base aliases, current
 vital selectors, and untrained skill likewise sent requests without a
 balance or quality update. Native dispatch preserves the selector and
 amount bits and relies on the server's ordinary advancement validation.
-The rank-based UI quote and completion contract above still applies to
+The rank-based UI quote and the wait above still apply to
 the rank controls. The Decal calls are fire-and-forget and have no local
 spend, prediction, or wait for a quality update.

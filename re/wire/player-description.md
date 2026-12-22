@@ -325,8 +325,21 @@ length tag on the wire. For the gameplay option group, the descriptors are:
 | 0x1000007f | u64 text-type bitfield |
 | 0x1000008a | u8 visibility word |
 
-Name zero is an empty BaseProperty with no value. Other unknown names are
-rejected because the decoder has no way to determine their value size. The
+Name zero is an empty BaseProperty with no value. A server can store any other
+property its DAT defines, so the native session reads the installed DAT's
+descriptors (with the server's patches) before it enters the world and types
+other names by them, as retail does (`0x42A2D0`). Beyond the types above, a
+long integer or timestamp is 8 bytes, a color, data file, instance id, 32-bit
+bitfield or property name is a u32, a bool is a u8, a vector is three f32, and
+a string is an archive narrow string. The type of a name in the table above is
+fixed, because the chat and window code reads it by that type.
+
+A name with no descriptor, or of a type with no known layout (waveform,
+position, string token), has no size on the wire. The core keeps the options
+before it. An archive with a version footer carries its length, so reading goes
+on after it. Otherwise nothing after that option can be read: the inventory and
+equipment lists are left empty and marked unread, and each item's create message
+places it instead, without its order in the pack. The
 placement array (0x1000008c) holds per-chat-window structs (0x1000008b).
 
 Compressed unsigned integers use 1 byte for a first byte below 0x80.
@@ -351,12 +364,14 @@ The allocation type determines the size, including when the stored type differs.
 | 1 | nested StringInfo |
 | 2 | f64 value, u16 precision |
 | 3 | f64 value, u16 precision, u8 grouping, u16 base |
-| 4, 5, 6, 7 | one 64-bit integer |
+| 4, 6 | one 64-bit integer |
+| 5, 7 | one 64-bit integer, u8 grouping, u16 base |
 
-The allocator jump table (`0x42ED90`) groups 5 with 4 and 7 with 6, so it
-uses the unformatted integer reader for those tags. Other allocation types
-produce a null value in retail. The core rejects them, and bounds recursion
-through options and localized strings.
+The allocator (`0x42ED90`, jump table `0x42EE28`) makes 5 and 7 a formatted
+integer (`0x42ECD0`), whose reader (`0x42F2F0`) takes the grouping and base
+too. Other allocation types produce a null value in retail and no more bytes.
+The options archive rejects those other types; the UI layout reader follows
+retail. Both bound recursion.
 
 ## Inventory contents and equipment
 

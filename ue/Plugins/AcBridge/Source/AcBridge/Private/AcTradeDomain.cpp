@@ -503,6 +503,12 @@ void UAcTradeDomain::ReportPartialOffer(const FText& Text)
 	}
 }
 
+int32 UAcTradeDomain::GetMaxItems() const
+{
+	const UAcBridgeInput* Input = Subsystem ? Subsystem->GetInputSource() : nullptr;
+	return static_cast<int32>(Input && Input->UsesNativeGameplayInput() ? AcCore::MaxTradeItems : AC_TRADE_MAX_ITEMS);
+}
+
 void UAcTradeDomain::Accept()
 {
 	if (!IsTradeOpen() || Session.bAccepted || PartialOffer.IsSet())

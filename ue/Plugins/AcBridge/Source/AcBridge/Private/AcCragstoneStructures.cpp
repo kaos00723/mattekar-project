@@ -124,6 +124,10 @@ bool AcCragstoneStructures::HasWeather(uint32 Identity)
 		(FamilyFor(Identity) == EFamily::Shelter && (Identity >> 24) == 0x02);
 }
 
+/** The hilltop hall whose end wall carries a mural (#9189): its copy of the hall leaves the relief off that wall. */
+static constexpr uint32 MuralHallCell = 0x482E013B;
+static const TCHAR* const MuralHallPath = TEXT("Hilltop/SM_hall_mural");
+
 TArray<FSoftObjectPath> AcCragstoneStructures::AssetPaths(EFamily Family)
 {
 	if (Family == EFamily::CourtyardPaving) { return AcSanctuaryCourtyardPaving::AssetPaths(); }
@@ -150,6 +154,10 @@ TArray<FSoftObjectPath> AcCragstoneStructures::AssetPaths(EFamily Family)
 	{
 		Result.Add(AcTownDecorationAssets::ObjectPath(FString(CragstoneRoot) + TEXT("Windmill/M_Millstone")));
 	}
+	if (Family == EFamily::Hilltop)
+	{
+		Result.Add(AcTownDecorationAssets::ObjectPath(FString(CragstoneRoot) + MuralHallPath));
+	}
 	if (Family == EFamily::LowShrine)
 	{
 		Result.Add(AcTownDecorationAssets::ObjectPath(FString(CragstoneRoot) + TEXT("Hilltop/M_2")));
@@ -168,12 +176,13 @@ TArray<FSoftObjectPath> AcCragstoneStructures::AssetPaths(EFamily Family)
 
 /** The source's authored parts, each prepared with every finish; false (Attach keeps the source native)
  *  when one is missing. */
-static bool ResolveParts(uint32 Identity, TArray<UStaticMesh*>& OutMeshes)
+static bool ResolveParts(uint32 Identity, uint32 FullCellId, TArray<UStaticMesh*>& OutMeshes)
 {
 	for (const FCragstonePart& Part : CragstoneParts)
 	{
 		if (Part.Identity != Identity) { continue; }
-		UStaticMesh* Mesh = AcTownDecorationAssets::Resolve<UStaticMesh>(FString(CragstoneRoot) + Part.Path);
+		const TCHAR* const Path = Identity == 0x03F40000 && FullCellId == MuralHallCell ? MuralHallPath : Part.Path;
+		UStaticMesh* Mesh = AcTownDecorationAssets::Resolve<UStaticMesh>(FString(CragstoneRoot) + Path);
 		if (!Mesh || Mesh->GetStaticMaterials().IsEmpty() ||
 			Mesh->GetStaticMaterials().ContainsByPredicate([](const FStaticMaterial& Finish) { return !Finish.MaterialInterface; }))
 		{
@@ -184,7 +193,7 @@ static bool ResolveParts(uint32 Identity, TArray<UStaticMesh*>& OutMeshes)
 	return true;
 }
 
-TArray<UStaticMeshComponent*> AcCragstoneStructures::Attach(UMeshComponent& Source, uint32 Identity, const TArray<uint32>* CellSurfaces)
+TArray<UStaticMeshComponent*> AcCragstoneStructures::Attach(UMeshComponent& Source, uint32 Identity, const TArray<uint32>* CellSurfaces, uint32 FullCellId)
 {
 	if (FamilyFor(Identity) == EFamily::CourtyardPaving) { return AcSanctuaryCourtyardPaving::Attach(Source, Identity); }
 	if (FamilyFor(Identity) == EFamily::InlandFortress) { return AcSanctuaryInlandFortress::Attach(Source, Identity, CellSurfaces); }
@@ -244,7 +253,7 @@ TArray<UStaticMeshComponent*> AcCragstoneStructures::Attach(UMeshComponent& Sour
 		if (!CellSurfaces || *CellSurfaces != ExpectedSurfaces) { return Result; }
 	}
 	TArray<UStaticMesh*> Meshes;
-	if (!ResolveParts(Identity, Meshes)) { return Result; }
+	if (!ResolveParts(Identity, FullCellId, Meshes)) { return Result; }
 	// These shelter cells, the low shrine reveal and stair transition reuse the projected native
 	// stone finish. Other room styles retain their own presentation owners.
 	const bool bNativeStone = ((Family == EFamily::Hilltop || Family == EFamily::Tower || Family == EFamily::LeaningTower) && Meshes.IsEmpty()) ||
@@ -336,7 +345,7 @@ TArray<FTransform> AcCragstoneStructures::ShownTorchMounts(uint32 Identity)
 {
 	// The room's torches mount only with its parts, and only with the torch's own meshes.
 	TArray<UStaticMesh*> Meshes;
-	return ResolveParts(CragstonePartIdentity(Identity), Meshes) &&
+	return ResolveParts(CragstonePartIdentity(Identity), 0, Meshes) &&
 		UAcHoltburgPresentationComponent::HasWallTorch(Identity == 0x03E20015)
 		? TorchMounts(Identity) : TArray<FTransform>();
 }

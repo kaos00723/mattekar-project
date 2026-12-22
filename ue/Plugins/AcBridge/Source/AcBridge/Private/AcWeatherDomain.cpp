@@ -8,6 +8,9 @@
 #include "AcAssetLibrary.h"
 #include "AcFrameContext.h"
 #include "AcHorizonFill.h"
+#include "AcRainCurtains.h"
+#include "AcRainbow.h"
+#include "AcGroundWindWisps.h"
 #include "AcLightingController.h"
 #include "AcBridgeLog.h"
 #include "AcDomainProfile.h"
@@ -130,7 +133,15 @@ namespace
 		TEXT("ac.weather.LightningBoltBrightness"),
 		TEXT("ac.weather.LightningCloudGlow"),
 		TEXT("ac.weather.LightningSceneIntensity"),
+		TEXT("ac.weather.RainCurtains"),
+		TEXT("ac.weather.RainCurtainOpacity"),
+		TEXT("ac.weather.Rainbow"),
+		TEXT("ac.weather.ForceRainbow"),
+		TEXT("ac.weather.RainbowOpacity"),
 		TEXT("ac.weather.ThunderVolume"),
+		TEXT("ac.weather.WindVolume"),
+		TEXT("ac.weather.WindGround"),
+		TEXT("ac.weather.WindGroundOpacity"),
 		TEXT("ac.weather.DebugThunder"),
 		TEXT("ac.weather.PrecipNightEmissive"),
 		TEXT("ac.weather.ForceState"),
@@ -392,6 +403,17 @@ void UAcWeatherDomain::Deinitialize()
 	ThunderTriggerSeq = 0;
 	bLightningActive = false;
 	LastForcedLightningSeconds = -1000.0f;
+	if (Rainbow)
+	{
+		Rainbow->Reset();
+		Rainbow = nullptr;
+	}
+	if (GroundWindWisps)
+	{
+		GroundWindWisps->Reset();
+		GroundWindWisps = nullptr;
+	}
+	RecentRainTail = 0.0f;
 }
 
 void UAcWeatherDomain::SetHiddenFromDepthCaptures(AActor& Actor, bool bHidden)
@@ -439,10 +461,23 @@ void UAcWeatherDomain::OnBridgeLost()
 	{
 		HorizonFill->Hide();
 	}
+	if (RainCurtains)
+	{
+		RainCurtains->Hide();
+	}
+	if (Rainbow)
+	{
+		Rainbow->Hide();
+	}
+	if (GroundWindWisps)
+	{
+		GroundWindWisps->Hide();
+	}
 	LastWeatherEpoch = 0;
 	CurrentPrecipitation = EAcEnvironmentPrecipitationFamilyV1::None;
 	CurrentPrecipitationIntensity = 0.0f;
 	SurfaceRainIntensity = 0.0f;
+	RecentRainTail = 0.0f;
 	SurfaceSnowIntensity = 0.0f;
 	CurrentSnowStormAtmosphere = 0.0f;
 	CurrentDustHaze = 0.0f;
@@ -474,6 +509,7 @@ void UAcWeatherDomain::OnBridgeLost()
 	LightningScheduleIndex = 0;
 	NextLightningSeconds = 0.0f;
 	bStormActiveLastFrame = false;
+	bProfileStormCapable = false;
 	WeatherClock = 0.0f;
 	bForceLightningConsumed = false;
 	CaptureMotionFrameIndex = 0;
@@ -521,6 +557,19 @@ void UAcWeatherDomain::OnWorldPresentationHibernated()
 	LightningBoltMID = nullptr;
 	bLightningBoltVisible = false;
 	CloudMID = nullptr;
+	if (RainCurtains)
+	{
+		RainCurtains->Reset();
+	}
+	if (Rainbow)
+	{
+		Rainbow->Reset();
+	}
+	if (GroundWindWisps)
+	{
+		GroundWindWisps->Reset();
+	}
+	RecentRainTail = 0.0f;
 	bConfigured = false;
 }
 
@@ -557,6 +606,18 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		ResetDesertHeat();
 		ResetVolcanicSteam();
 		ApplyClouds(0.0f, false);
+		if (RainCurtains)
+		{
+			RainCurtains->Hide();
+		}
+		if (Rainbow)
+		{
+			Rainbow->Hide();
+		}
+		if (GroundWindWisps)
+		{
+			GroundWindWisps->Hide();
+		}
 		FAcWeatherProfile Clear;
 		UpdateWind(Ctx, Clear, false, false, Dt);
 		ApplyFog(Ctx, Clear, false, Dt);
@@ -565,6 +626,7 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		CurrentPrecipitation = EAcEnvironmentPrecipitationFamilyV1::None;
 		CurrentPrecipitationIntensity = 0.0f;
 		SurfaceRainIntensity = 0.0f; // rain audio (Audio domain) follows this seam to silence
+		RecentRainTail = 0.0f;
 		SurfaceSnowIntensity = 0.0f;
 		CurrentSnowStormAtmosphere = 0.0f;
 		CurrentDustHaze = 0.0f;
@@ -581,6 +643,7 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		bManualLightningRequested = false;
 		bLightningCapturePending = false;
 		bLightningActive = false; // PR-F: audio owner cancels in-flight thunder while weather is invalid
+		bProfileStormCapable = false;
 		ThunderTriggers.Reset(); // PR-F: no thunder while weather data is invalid
 		EasedLightingOverlay = FAcWeatherLightingOverlay();
 		LightingOverlay = FAcWeatherLightingOverlay();
@@ -605,6 +668,7 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	const double ResolveStart = bProfile ? FPlatformTime::Seconds() : 0.0;
 	const FAcWeatherProfile Profile = ResolveRenderedProfile(Weather,
 		(Lighting.flags & AC_LIGHTING_STATE_VALID) != 0 ? Lighting.game_time : -1.0);
+	bProfileStormCapable = Profile.bStormCapable;
 	if (bProfile) { MsResolve = (FPlatformTime::Seconds() - ResolveStart) * 1000.0; }
 	const float Seconds = FMath::Max(0.01f, AcWeatherDomainInternal::CVarTransitionSeconds.GetValueOnGameThread());
 	const float Speed = 1.0f / Seconds;
@@ -674,8 +738,8 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	if (CloudMID && Subsystem && Subsystem->GetWorld())
 	{
 		AcDomainProfile::FScopedMs Scope(bProfile, MsClouds);
-		// Accepted 400 m/s storm pace, with a quadratic falloff for lighter wind. Integrating
-		// displacement avoids the time * current-velocity jump during heading changes.
+		// 200 m/s storm pace at realistic 2.2-2.7 km cloud altitudes, with a quadratic falloff for
+		// lighter wind. Integrating displacement avoids the time * current-velocity jump during heading changes.
 		const float WindStrength = WeatherWind.Size();
 		const float TravelScale = AcWeatherMath::CloudTravelScale(WindStrength);
 		const FVector2D CloudWindVelCmPerSec = WeatherWind * TravelScale;
@@ -780,7 +844,15 @@ void UAcWeatherDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		? AcSurfaceMath::SnowfallRate(Profile.RainIntensity, CurrentCloudCoverage, Profile.bStormCapable,
 			bPlayerRegionSnowClimate)
 		: 0.0f;
-	{ AcDomainProfile::FScopedMs Scope(bProfile, MsLightning); UpdateLightning(Ctx, Profile, Dt); ApplyCloudLightning(Ctx); }
+	{
+		AcDomainProfile::FScopedMs Scope(bProfile, MsLightning);
+		UpdateLightning(Ctx, Profile, Dt);
+		ApplyCloudLightning(Ctx);
+		UpdateRainCurtains(Ctx, Profile, bMaster && !Ctx.WorldPresentation().bSuppressOverworld && bUsingCustomCloudMaterial);
+		UpdateRainbow(Ctx, Profile, bMaster && !Ctx.WorldPresentation().bSuppressOverworld && bUsingCustomCloudMaterial, Dt);
+		UpdateGroundWindWisps(Ctx, bMaster && EffectiveQuality() > 0 && !Ctx.WorldPresentation().bSuppressOverworld &&
+			!Ctx.WorldPresentation().bInEnvCell, Dt);
+	}
 	{
 		AcDomainProfile::FScopedMs Scope(bProfile, MsOverlay);
 		UpdateLightingOverlay(Profile, bMaster, bVolcanicAtmosphere, Dt);

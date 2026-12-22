@@ -75,8 +75,8 @@ public:
 	/** True when the native emitter is drawn by this domain instead: its Setup and emitter name a projectile look whose
 	 *  system for that phase loaded, or a creature effect look whose system loaded (or that hides only), or its
 	 *  creating script an aura look whose system loaded. Reads nothing computed per frame, so the Effects domain,
-	 *  ticking first, agrees. */
-	bool ReplacesEmitter(const FAcNativeParticleEmitter& Emitter) const;
+	 *  ticking first, agrees. OwnerObjectId resolves pilot-scoped creature effect looks when non-zero. */
+	bool ReplacesEmitter(const FAcNativeParticleEmitter& Emitter, uint32 OwnerObjectId = 0) const;
 
 	/** True while a claimed emitter runs on ObjectId, or once its impact has played (the spent bolt lingers with its
 	 *  light on where it struck): its own light stays dark, as the look carries its own. Read by the Effects domain a
@@ -250,7 +250,9 @@ private:
 	/** ObjectId's spell level from its scripts' speed, else Fallback (its claim's script tier). */
 	float GetProjectileLevel(uint32 ObjectId, float Fallback) const;
 	/** The emitter's Setup and emitter name a creature effect look that draws (its system loaded) or hides only. */
-	bool ClaimsCreatureEmitter(const AcParticleEmitterState& Emitter) const;
+	bool ClaimsCreatureEmitter(const AcParticleEmitterState& Emitter, uint32 OwnerObjectId = 0) const;
+	/** Presenting pilot payload directory name for ObjectId, or empty if none (or not needed). */
+	FString ActivePilotNameForObject(uint32 ObjectId) const;
 	/** The emitter's creating script names a directional creature breath/spit look whose system loaded. */
 	bool ClaimsCreatureBreathEmitter(const FAcNativeParticleEmitter& Emitter) const;
 	/** Effects requested Remastered in the Remastered view; each kind's own switch is checked on top. */

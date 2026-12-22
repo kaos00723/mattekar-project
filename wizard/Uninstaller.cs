@@ -241,12 +241,12 @@ public static class Uninstaller
         List<string> left = new();
         string? channel;
         bool keepLegacyChannel;
-        using (FileStream? held = PlayerLayout.TryLock(root))
+        using (FileStream? held = PlayerLayout.TryLock(root, out string? lockRefusal))
         {
             if (held is null)
             {
-                return new UninstallResult("Mattekar setup is running (an install or an update). Let it finish, "
-                                           + "then try again.", [], [], false, null);
+                return new UninstallResult(lockRefusal ?? "Mattekar setup is running (an install or an update). "
+                                           + "Let it finish, then try again.", [], [], false, null);
             }
             // Checked again under the lock: nothing can have started an update since.
             if (WhyNot(root) is string refusal)
@@ -427,9 +427,13 @@ public static class Uninstaller
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 log($"{folder} is in use: {exception.Message}");
+                // Best effort: one folder that cannot go back must not strand the others.
                 foreach ((string from, string to) in Enumerable.Reverse(moved))
                 {
-                    Directory.Move(to, from);
+                    if (PlayerLayout.TryMoveDirectory(to, from) is Exception stuck)
+                    {
+                        log($"{to} could not be moved back to {from}: {stuck.Message}");
+                    }
                 }
                 return $"Mattekar {name} is in use (a game or host running from it, or a file open in it). "
                        + "Close Mattekar first, then try again.";

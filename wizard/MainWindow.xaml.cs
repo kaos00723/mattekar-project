@@ -187,6 +187,10 @@ public partial class MainWindow : Window
             _installRoot = root;
             // A handed-over run adds to the log of the check that handed it over.
             OpenCheckLog(root, append: _opts.ApplyUpdate is not null);
+            if (_opts.RunningElevated)
+            {
+                NoteCheck(ElevationWarning.LogLine);
+            }
             rc = await CheckUpdateAsync(root, NoteCheck);
         }
         catch (Exception exception)
@@ -250,7 +254,13 @@ public partial class MainWindow : Window
 
     private async Task<int> CheckUpdateAsync(string root, Action<string> note)
     {
-        using FileStream? held = PlayerLayout.TryLock(root);
+        using FileStream? held = PlayerLayout.TryLock(root, out string? lockRefusal);
+        if (held is null && lockRefusal is not null)
+        {
+            note($"cannot take the install lock: {lockRefusal}; playing the installed version");
+            ReportRequestedCheck(CheckRequestedDialog(lockRefusal));
+            return UpdateCheck.PlayCurrentExitCode;
+        }
         if (held is null)
         {
             note("another setup is updating this install; playing the installed version");
@@ -265,7 +275,15 @@ public partial class MainWindow : Window
         if (_opts.CheckRequested)
         {
             note("the player asked to check for updates; any skipped version is offered again");
-            UpdateCheck.ForgetSkippedVersion(root);
+            try
+            {
+                UpdateCheck.ForgetSkippedVersion(root);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // This check offers it anyway; only later launch-time checks still skip it.
+                note($"the skipped version was not forgotten: {exception.Message}");
+            }
         }
         // The player is waiting on a check they asked for, or on the update they accepted (the
         // handed-over run re-checks for itself): neither is the short launch-time check.
@@ -313,7 +331,14 @@ public partial class MainWindow : Window
         note($"answer: {answer}");
         if (answer == UpdateAnswer.Skip)
         {
-            PlayerLayout.WriteUpdateSettings(root, offer.Settings with { SkippedVersion = offer.Pointer.Version });
+            try
+            {
+                PlayerLayout.WriteUpdateSettings(root, offer.Settings with { SkippedVersion = offer.Pointer.Version });
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                note($"the skipped version was not saved: {exception.Message} (it is offered again next launch)");
+            }
         }
         if (answer != UpdateAnswer.Update)
         {
@@ -572,7 +597,19 @@ public partial class MainWindow : Window
         {
             return;
         }
-        PlayerLayout.WriteUpdateSettings(Root, settings with { Mods = LoadModsBox.IsChecked == true });
+        try
+        {
+            PlayerLayout.WriteUpdateSettings(Root, settings with { Mods = LoadModsBox.IsChecked == true });
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // The box shows what the host will do: the saved choice.
+            _showingMods = true;
+            LoadModsBox.IsChecked = settings.Mods;
+            _showingMods = false;
+            CodexDialog.Message("Mattekar Setup", "Setup could not save the mods setting",
+                                $"{Path.Combine(Root, PlayerLayout.UpdateFileName)}: {exception.Message}").ShowOver(this);
+        }
     }
 
     // ---- step 0: Typical vs Custom ----
@@ -711,7 +748,7 @@ public partial class MainWindow : Window
     /// <summary>The whole install; returns the exit code (0 ok, 1 a step failed, 2 bad or
     /// untrusted input, -1 cancelled). Nothing before the last step touches current.json, so a
     /// failed or cancelled run leaves any earlier install exactly as it was.</summary>
-    private async Task<int> InstallAsync(CancellationToken ct, FileStream? heldLock = null)
+    internal async Task<int> InstallAsync(CancellationToken ct, FileStream? heldLock = null)
     {
         _refusal = null;
         _securityBlocked = false;
@@ -795,7 +832,10 @@ public partial class MainWindow : Window
             + $"{summary.Fetched:N0} downloaded, {summary.FetchedBytes / 1e6:N0} MB) in "
             + $"{summary.Elapsed.TotalSeconds:N0} s, {summary.Rate}"
             + (summary.PiecesReused > 0 ? $"; {summary.PiecesReused:N0} pieces copied from {seed?.Version}" : ""));
-        PlayerLayout.WriteReleaseManifest(root, version, plan.ReleaseBytes);
+        if (PlayerLayout.TryWriteReleaseManifest(root, version, plan.ReleaseBytes) is string manifestError)
+        {
+            Log($"[wizard] could not cache release manifest for {version}: {manifestError}");
+        }
 
         string tools = Path.Combine(versionDir, "tools");
         string processor = PackRunner.ProcessorScript(tools);
@@ -883,17 +923,29 @@ public partial class MainWindow : Window
                 Log($"[wizard] keeping the existing DAT folder as the default: {exception.Message}");
             }
         }
-        PlayerLayout.RecordChannel(root, baseUri, plan.Pointer.Channel, trustKey, DatBox.Text, unpatchedSource);
+        if (PlayerLayout.RecordChannel(root, baseUri, plan.Pointer.Channel, trustKey, DatBox.Text, unpatchedSource)
+            is string unrecorded)
+        {
+            Log($"[wizard] the update settings were not recorded: {unrecorded}");
+        }
         // current.json names the version this one replaces; its folder is retired once this commits.
         string? previous = current is not null && current != version ? current : PlayerLayout.PreviousVersion(root);
-        string? earlierFrontDoor = PlayerLayout.PlaceFrontDoor(root, versionDir);
+        string? earlierFrontDoor = PlayerLayout.PlaceFrontDoor(root, versionDir, Log);
         try
         {
             PlayerLayout.WriteCurrent(root, plan.Pointer.Channel, version, previous);
         }
         catch (Exception)
         {
-            PlayerLayout.RestoreFrontDoor(root, earlierFrontDoor);   // the earlier install stays as it was
+            try
+            {
+                PlayerLayout.RestoreFrontDoor(root, earlierFrontDoor);   // the earlier install stays as it was
+            }
+            catch (Exception restoreError) when (restoreError is IOException or UnauthorizedAccessException)
+            {
+                // Report the commit's own failure, not this one.
+                Log($"[wizard] the earlier front door was not put back from {earlierFrontDoor}: {restoreError.Message}");
+            }
             throw;
         }
         Log($"[wizard] installed {version}; launchers start "
@@ -1100,6 +1152,10 @@ public partial class MainWindow : Window
             {
                 AutoFlush = true,
             };
+            if (_opts.RunningElevated)
+            {
+                _runLog.WriteLine(ElevationWarning.LogLine);   // every run that writes this log (#9053)
+            }
         }
         catch (IOException) { _runLog = null; }        // the log is best-effort
         catch (UnauthorizedAccessException) { _runLog = null; }

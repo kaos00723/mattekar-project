@@ -113,8 +113,6 @@ static constexpr uint32 AcSpellLaunchScriptType = 4;
 static constexpr uint32 AcSpellExplodeScriptType = 5;
 // How long a script's speed is kept for an object the census has not shown as a projectile (seconds).
 static constexpr double AcSpellScriptSpeedSeconds = 10.0;
-// ACE corpse weenie class id: corpses inherit their creature's defaultScript, so idle auras retire on death.
-static constexpr uint32 AcCorpseWeenieClassId = 21;
 
 void UAcSpellEffectDomain::Initialize(UAcBridgeSubsystem& Owner)
 {
@@ -161,26 +159,6 @@ bool UAcSpellEffectDomain::IsActive() const
 	return AreSpellEffectsOn() || AreCreatureEffectsOn();
 }
 
-bool UAcSpellEffectDomain::ClaimsCreatureEmitter(const AcParticleEmitterState& Emitter) const
-{
-	const FAcCreatureEffectTable& Table = FAcCreatureEffectTable::Shipped();
-	const int32 Look = Table.Classify(Emitter.pose.setup_id, Emitter.info_id);
-	if (Look == INDEX_NONE)
-	{
-		return false;
-	}
-	// A look whose system did not load leaves its emitters retail; a hide-only look has none by design.
-	if (Table.GetLook(Look)->IsHideOnly())
-	{
-		return true;
-	}
-	if (CreatureLoaded.IsValidIndex(Look) && !CreatureLoaded[Look])
-	{
-		const_cast<UAcSpellEffectDomain*>(this)->EnsureCreatureLookLoaded(Look);
-	}
-	return CreatureSystems.IsValidIndex(Look) && CreatureSystems[Look];
-}
-
 bool UAcSpellEffectDomain::HasProjectileSystem(const FAcSpellProjectileClaim& Claim) const
 {
 	if (!Claim.IsClaimed())
@@ -198,14 +176,14 @@ bool UAcSpellEffectDomain::HasProjectileSystem(const FAcSpellProjectileClaim& Cl
 	return Systems.IsValidIndex(Claim.Look) && Systems[Claim.Look] != nullptr;
 }
 
-bool UAcSpellEffectDomain::ReplacesEmitter(const FAcNativeParticleEmitter& Emitter) const
+bool UAcSpellEffectDomain::ReplacesEmitter(const FAcNativeParticleEmitter& Emitter, uint32 OwnerObjectId) const
 {
 	if (HasProjectileSystem(FAcSpellProjectileTable::Shipped().Classify(Emitter.Census.pose.setup_id,
 		Emitter.Census.info_id)))
 	{
 		return AreSpellEffectsOn();
 	}
-	if (ClaimsCreatureEmitter(Emitter.Census))
+	if (ClaimsCreatureEmitter(Emitter.Census, OwnerObjectId))
 	{
 		return AreCreatureEffectsOn();
 	}
@@ -1085,79 +1063,6 @@ void UAcSpellEffectDomain::PresentAuras(uint32 ObjectId, const FAcNativeParticle
 	{
 		PresentAuraSheen(*Newest, *Actor, *AuraSheens[NewestClaim.Look], NewestClaim.Tint, NewestClaim.Level,
 			NewestClaim.bLaidOver, static_cast<float>(Now - Newest->StartedSeconds));
-	}
-}
-
-void UAcSpellEffectDomain::RetireCreatureEffect(FCreatureEffect& Effect)
-{
-	AcRetireLook(Effect.Component);
-}
-
-void UAcSpellEffectDomain::PresentCreatureEffects(uint32 ObjectId, const FAcNativeParticleOwner& Owner,
-	const FAcFrameContextV2& Ctx, TSet<uint64>& OutSeen)
-{
-	// A dead or dying creature's corpse still carries its setup's defaultScript emitters on ACE (class_id 21),
-	// so its claimed retail emitters stay hidden while the standing Niagara creature aura retires on death.
-	const TSharedPtr<const FAcCoherentPresentationFrameV1, ESPMode::ThreadSafe> Frame =
-		Ctx.PresentationProvider.GetPresentationFrame();
-	if (Frame)
-	{
-		if (Frame->DyingCreatures.Contains(ObjectId))
-		{
-			return;
-		}
-		if (const FAcAnimatedObjectPresentationFrameV1* Animated = Frame->FindObject(ObjectId);
-			Animated && Animated->Object.weenie_class_id == AcCorpseWeenieClassId)
-		{
-			return;
-		}
-	}
-	const FAcCreatureEffectTable& Table = FAcCreatureEffectTable::Shipped();
-	TSet<int32, DefaultKeyFuncs<int32>, TInlineSetAllocator<4>> Looks;
-	for (const TPair<uint32, FAcNativeParticleEmitter>& EmitterPair : Owner.Emitters)
-	{
-		const AcParticleEmitterState& Census = EmitterPair.Value.Census;
-		if (!(Census.flags & AC_PARTICLE_EMITTER_VALID) || !ClaimsCreatureEmitter(Census))
-		{
-			continue;
-		}
-		const int32 Look = Table.Classify(Census.pose.setup_id, Census.info_id);
-		// A hide-only look draws nothing: its retail emitters just stay hidden.
-		if (CreatureSystems.IsValidIndex(Look) && CreatureSystems[Look])
-		{
-			Looks.Add(Look);
-		}
-	}
-	if (Looks.IsEmpty())
-	{
-		return;
-	}
-	AActor* Actor = Mirror->FindMirroredActor(ObjectId);
-	if (!Actor)
-	{
-		// Nothing to play it on yet; the claimed retail emitters stay hidden.
-		return;
-	}
-	for (const int32 Look : Looks)
-	{
-		const uint64 Key = (static_cast<uint64>(ObjectId) << 32) | static_cast<uint32>(Look);
-		OutSeen.Add(Key);
-		FCreatureEffect& Effect = CreatureEffects.FindOrAdd(Key);
-		if (Effect.OwnerSerial != Owner.Serial)
-		{
-			// A new incarnation of the object id: nothing the old effect did carries over.
-			RetireCreatureEffect(Effect);
-			Effect = FCreatureEffect{};
-			Effect.OwnerSerial = Owner.Serial;
-		}
-		if (!Effect.Component.IsValid())
-		{
-			// Also when its actor was rebuilt (the component went with it): play it again on the new one. Sized to the
-			// creature the look was made for: the mirrored actor's bounds are its hidden Local rig's.
-			const FAcCreatureEffectLook& Entry = *Table.GetLook(Look);
-			const FVector2f SizeCm(Entry.HeightCm, Entry.RadiusCm);
-			Effect.Component = SpawnAura(*Actor, *CreatureSystems[Look], 1.0f, Entry.Tint, &SizeCm);
-		}
 	}
 }
 

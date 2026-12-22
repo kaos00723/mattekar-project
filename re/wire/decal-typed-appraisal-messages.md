@@ -51,7 +51,9 @@ subsequent `MessageProcessed` callback.
 
 A subsequent public SDK-only stock callback capture covered the creature and
 wielded caster. DWORDs are signed `VT_I4`, WORDs are signed `VT_I2`, doubles are
-`VT_R8`, and nested values are `VT_UNKNOWN` objects exposing `IMessageMember`.
+`VT_R8`, and nested values are `VT_UNKNOWN`; the nested object from `Struct`
+exposes `IMessageMember` (and `IMessageIterator`; see
+[nested structure interfaces](decal-typed-top-level.md#nested-structure-interfaces)).
 The string-table values are `VT_BSTR`. Unknown root names and out-of-range root
 indices return `S_OK`/`VT_EMPTY` from Value, `S_OK`/null from RawValue and
 `S_FALSE`/null from Struct. Nested missing Value and Struct return

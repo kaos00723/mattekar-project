@@ -77,6 +77,13 @@ struct FAcBridgeInputTestAccess
 		Input.BeginPhysicalReleaseGate(TEXT("a test"), Input.CommittedBindings);
 	}
 
+	/** Switch views with the same bindings on both sides, as a rebuild for the other view does. */
+	static void SwitchView(UAcBridgeInput& Input)
+	{
+		const TArray<UAcBridgeInput::FRuntimeBinding> NextBindings = Input.RuntimeBindings;
+		Input.BeginPhysicalReleaseGate(TEXT("a test"), Input.CommittedBindings, NextBindings);
+	}
+
 	static void SetCommittedBindings(UAcBridgeInput& Input, const FAcInputBindingSet& Bindings)
 	{
 		Input.CommittedBindings = Bindings;
@@ -229,6 +236,25 @@ struct FAcBridgeInputTestAccess
 	static void SetMouseLookActive(UAcBridgeInput& Input, bool bActive)
 	{
 		Input.bMouseLook = bActive;
+	}
+
+	/** Stand in for the system cursor a look holds and puts back (#9172). */
+	static void SetLookCursorCalls(UAcBridgeInput& Input, const FAcLookCursorHold::FCalls& Calls)
+	{
+		Input.LookCursorCallsForTest = Calls;
+	}
+
+	/** End a left drag's orbit whose captured viewport has been destroyed (bCaptured), or that never captured one. */
+	static void CancelOrbitWithoutViewport(UAcBridgeInput& Input, bool bCaptured)
+	{
+		Input.OrbitCapturedViewport.Reset();
+		Input.bOrbitCaptureTaken = bCaptured;
+		Input.CancelCameraOrbitGesture();
+	}
+
+	static void ReleaseLook(UAcBridgeInput& Input)
+	{
+		Input.OnLookReleased(FInputActionValue());
 	}
 
 	static void SetOriginalViewMouseInversion(UAcBridgeInput& Input, bool bEnabled)

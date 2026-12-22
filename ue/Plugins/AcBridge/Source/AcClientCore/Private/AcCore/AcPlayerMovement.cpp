@@ -220,6 +220,15 @@ namespace AcCore
 		return State && State->CopyResidentSoundPlacements(CellId, Out);
 	}
 
+	void FPlayerMovement::CopyHeldEthereal(std::vector<uint32_t>& Out) const
+	{
+		Out.clear();
+		if (State)
+		{
+			State->CopyHeldEthereal(Out);
+		}
+	}
+
 	bool FPlayerMovement::CopyEnclosedVisibleCells(uint32_t CellId, std::vector<uint16_t>& Out) const
 	{
 		Out.clear();
@@ -484,6 +493,26 @@ namespace AcCore
 			Object.SlidingNormal = Placement.SlidingNormal;
 			Object.bWalkable = Placement.bWalkable;
 		}
+	}
+
+	std::optional<FResidentOccupant> FPlayerMovement::FState::FindCollisionOccupant() const
+	{
+		if (!ObjectId || !Object.CellId)
+		{
+			return std::nullopt;
+		}
+		if (!Body.Sphere)
+		{
+			// Placed, with no body to stand in anything.
+			return FResidentOccupant{};
+		}
+		const auto Orient = [this](const FDatSphere& Sphere)
+		{
+			return FDatSphere{ObjectFrame::Rotate(Object.Frame, ObjectFrame::ScaleVector(Sphere.Center, Body.Scale)),
+				Sphere.Radius * Body.Scale};
+		};
+		return FResidentOccupant{ObjectId, {Object.CellId, Object.Frame.Origin}, Orient(*Body.Sphere),
+			Body.SecondarySphere ? std::optional<FDatSphere>(Orient(*Body.SecondarySphere)) : std::nullopt};
 	}
 
 	void FPlayerMovement::FState::UpdateQualities(const FShadowState& World)

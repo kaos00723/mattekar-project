@@ -53,10 +53,14 @@ namespace AcCore
 		AC_CORE_API bool HasBodyOption() const;
 		AC_CORE_API FBarberLook Resolve(const FBarberAppearance& Appearance) const;
 		AC_CORE_API bool Build(const FBarberLook& Look, FBarberAppearance& OutAppearance, FBarberPreview& OutPreview) const;
+		// What the DAT offers no choice of stays as the server sent it, rather than being cleared by Finish.
+		AC_CORE_API void KeepUnoffered(const FBarberLook& Look, const FBarberAppearance& Server, FBarberAppearance& InOutAppearance) const;
 		AC_CORE_API void ComposePalette(const FDatContainer& Portal, FBarberPreview& InOutPreview) const;
 		AC_CORE_API FBarberSwatches ReadSwatches(const FDatContainer& Portal) const;
 
 	private:
+		uint32_t SetBodyOption(uint32_t SetupId, bool bBodyOption) const;
+
 		FCreationGender Body;
 		std::vector<uint32_t> SkinPalettes;
 		std::vector<std::vector<uint32_t>> HairPalettes;

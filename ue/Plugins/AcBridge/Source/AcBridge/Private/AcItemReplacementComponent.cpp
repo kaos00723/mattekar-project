@@ -150,6 +150,33 @@ void UAcItemReplacementComponent::Attach(UStaticMeshComponent& Source, uint32 Se
 	}
 }
 
+void UAcItemReplacementComponent::AttachStatic(UStaticMeshComponent& Source, uint32 ModelId)
+{
+	if ((ModelId >> 24) != 0x01)
+	{
+		Attach(Source, ModelId, 0, false, false);
+		return;
+	}
+	const uint32 ItemSetupId = AcItemReplacement::FindPlacedItemSetup(ModelId);
+	FString Payload = ItemSetupId != 0 ? AcItemReplacement::FindPayload(ItemSetupId) : FString();
+	AActor* Owner = Source.GetOwner();
+	if (!Owner || Payload.IsEmpty())
+	{
+		return;
+	}
+	UAcItemReplacementComponent* Component = NewObject<UAcItemReplacementComponent>(Owner);
+	Component->Source = &Source;
+	Component->Directory = MoveTemp(Payload);
+	Component->SetupId = ItemSetupId;
+	Component->PlacedGfxObjId = ModelId;
+	Owner->AddInstanceComponent(Component);
+	Component->RegisterComponent();
+	if (Component->IsWanted())
+	{
+		Component->Present();
+	}
+}
+
 void UAcItemReplacementComponent::SetRecolor(const UStaticMeshComponent& Source, const FString& Payload,
 	TConstArrayView<UMaterialInterface*> Materials)
 {
@@ -358,7 +385,8 @@ void UAcItemReplacementComponent::Present()
 {
 	if (PosedVariant != PlacementVariant)
 	{
-		bPoseValid = AcItemReplacement::FindPoseTransform(SetupId, PlacementVariant, Pose);
+		bPoseValid = PlacedGfxObjId != 0 ? AcItemReplacement::FindPlacedPose(PlacedGfxObjId, Pose)
+			: AcItemReplacement::FindPoseTransform(SetupId, PlacementVariant, Pose);
 		PosedVariant = PlacementVariant;
 		if (Replacement)
 		{
@@ -412,6 +440,12 @@ void UAcItemReplacementComponent::Present()
 		Replacement->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		// Opted out of the camera (#2804): an item, wielded or dropped, never stops it.
 		AcUtil::OptOutOfCameraCollision(*Replacement);
+		if (PlacedGfxObjId != 0)
+		{
+			// The payload's master is the creature one, whose offsets (fur, magma) no item uses. Left on, they
+			// redraw a still item in the velocity pass every frame, which a room full of them pays for.
+			Replacement->SetEvaluateWorldPositionOffset(false);
+		}
 		Replacement->SetupAttachment(Source);
 		Replacement->SetRelativeTransform(Pose);
 		// At rest the item is lit as an authored prop; held, the occupant pass moves it with its holder (#4221).

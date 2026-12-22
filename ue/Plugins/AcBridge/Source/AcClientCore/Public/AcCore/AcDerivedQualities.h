@@ -29,6 +29,8 @@ namespace AcCore
 		FQualityFormula Formula;
 		std::string Name;
 		int32_t TrainingCreditCost = -1;
+		std::string Description;
+		uint32_t Category = 0;
 	};
 
 	struct FQualityTables
@@ -65,6 +67,9 @@ namespace AcCore
 		// IDs 1/3/5 are maximum health/stamina/mana. IDs 2/4/6 are current.
 		AC_CORE_API std::optional<uint32_t> GetVital(uint32_t Id, bool bRaw = false) const;
 		AC_CORE_API std::optional<uint32_t> GetSkill(uint32_t Id, bool bRaw = false) const;
+		// Whether the skill's advancement class reaches the skill table's minimum class, so its attribute formula
+		// counts: retail lists a skill that falls short as Unusable Untrained, whatever bonus it has (#9101).
+		AC_CORE_API bool IsSkillUsable(uint32_t Id) const;
 		// CACQualities::InqSkillLevel: the skill's trained start and the ranks bought, without the attribute part or any
 		// bonus (a spell's range reads it). Zero for a skill the character has no record of.
 		AC_CORE_API uint32_t GetSkillLevel(uint32_t Id) const;
@@ -72,6 +77,7 @@ namespace AcCore
 
 	private:
 		std::optional<uint32_t> Calculate(const FQualityFormula& Formula, bool bRaw) const;
+		uint32_t GetSkillClass(uint32_t Id) const;
 		int32_t GetInteger(uint32_t Key) const;
 		uint32_t GetPositiveInteger(uint32_t Key) const;
 

@@ -2,6 +2,7 @@
 
 #include "AcCore/AcDatOverlay.h"
 #include "AcDatReader.h"
+#include "AcObjectFrame.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,10 +25,12 @@ namespace AcCore
 			return false;
 		}
 		FDatReader Region(Bytes.data(), Bytes.size());
-		if (!ReadDatRegionHeights(Region, Heights) || !LoadQualityTables(Portal, Qualities))
+		if (!ReadDatRegionHeights(Region, Heights))
 		{
 			return false;
 		}
+		// Unreadable skill or experience tables leave the formulas empty; the world still loads, as in retail.
+		LoadQualityTables(Portal, Qualities);
 		std::vector<FDatAmbientProfile> AmbientProfiles;
 		ReadDatSceneryLookup(Region, SceneryLookup, AmbientProfiles);
 		TerrainAmbience.Load(std::move(AmbientProfiles));
@@ -335,20 +338,31 @@ namespace AcCore
 		}
 
 		uint32_t Model = Building.Id;
+		FDatFrame Position = Building.Position;
 		std::vector<uint8_t> Bytes;
 		if (Model >> 24 == 2)
 		{
 			FDatSetup Setup;
 			if (!Portal.ReadBytes(Model, Bytes) || !DecodeDatSetup(Bytes.data(), Bytes.size(), Setup) ||
-				Setup.Parts.size() != 1)
+				Setup.Parts.empty())
 			{
 				return;
 			}
+			// Retail collides with the first part alone (re/wire/transition-objects.md).
 			Model = Setup.Parts.front();
+			auto Placement = Setup.Placements.find(0x65);
+			if (Placement == Setup.Placements.end())
+			{
+				Placement = Setup.Placements.find(0);
+			}
+			if (Placement != Setup.Placements.end() && !Placement->second.empty())
+			{
+				Position = ObjectFrame::Combine(Position, Placement->second.front());
+			}
 		}
 		if (CollisionObjects.LoadModel(Model))
 		{
-			World->SetBuildingCollision(CellId, {Model, CellId, Building.Position, 1.0f});
+			World->SetBuildingCollision(CellId, {Model, CellId, Position, 1.0f});
 		}
 	}
 

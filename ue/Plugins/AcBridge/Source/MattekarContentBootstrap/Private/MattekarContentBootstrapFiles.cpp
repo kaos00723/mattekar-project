@@ -9,6 +9,8 @@
 #include "MattekarContentBootstrapTypes.h"
 
 #include "HAL/FileManager.h"
+#include "HAL/PlatformProcess.h"
+#include "Misc/Guid.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
@@ -207,11 +209,23 @@ namespace MattekarContentBootstrapPrivate
 	bool OpenContainedReadHandle(const FString& TrustRoot, const FString& Path,
 		HANDLE& OutHandle, FString& OutError)
 	{
-		OutHandle = CreateFileW(*ToWin32Path(Path), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-			FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+		// The artifact is opened deny-write so its bytes cannot change while they are hashed; a scanner
+		// that holds it a moment is waited out rather than failing the mount (#9058).
+		DWORD OpenError = ERROR_SUCCESS;
+		for (int32 Attempt = 0; Attempt < 5; ++Attempt)
+		{
+			if (Attempt > 0) { FPlatformProcess::Sleep(0.05f); }
+			OutHandle = CreateFileW(*ToWin32Path(Path), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+				FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+			if (OutHandle != INVALID_HANDLE_VALUE) { break; }
+			OpenError = GetLastError();
+			if (OpenError != ERROR_SHARING_VIOLATION && OpenError != ERROR_LOCK_VIOLATION) { break; }
+		}
 		if (OutHandle == INVALID_HANDLE_VALUE)
 		{
-			OutError = TEXT("contained artifact cannot open: ") + Path; return false;
+			OutError = FString::Printf(TEXT("contained artifact cannot open (error %u): %s"),
+				static_cast<uint32>(OpenError), *Path);
+			return false;
 		}
 		FILE_ATTRIBUTE_TAG_INFO Tag = {};
 		if (!GetFileInformationByHandleEx(OutHandle, FileAttributeTagInfo, &Tag, sizeof(Tag)) ||
@@ -365,21 +379,51 @@ namespace MattekarContentBootstrapPrivate
 	bool RestorePointer(const FString& ActivePath, const FString& BackupPath, FString& OutError)
 	{
 #if PLATFORM_WINDOWS
-		const FString Temporary = ActivePath + TEXT(".recovery.tmp");
-		if (!CopyFileW(*ToWin32Path(BackupPath), *ToWin32Path(Temporary), 0))
+		// Unique, so a temporary an earlier (perhaps elevated) run left behind cannot block the restore.
+		const FString Temporary = FString::Printf(TEXT("%s.recovery.%u.%s.tmp"), *ActivePath,
+			FPlatformProcess::GetCurrentProcessId(), *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+		if (!CopyFileW(*ToWin32Path(BackupPath), *ToWin32Path(Temporary), 1))
 		{
-			OutError = TEXT("last-known-good pointer copy failed");
+			OutError = FString::Printf(TEXT("last-known-good pointer copy failed (error %u)"),
+				static_cast<uint32>(GetLastError()));
 			return false;
 		}
 		HANDLE TemporaryHandle = CreateFileW(*ToWin32Path(Temporary), GENERIC_WRITE, FILE_SHARE_READ,
 			nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-		const bool bFlushed = TemporaryHandle != INVALID_HANDLE_VALUE && FlushFileBuffers(TemporaryHandle);
-		if (TemporaryHandle != INVALID_HANDLE_VALUE) { CloseHandle(TemporaryHandle); }
-		if (!bFlushed || !MoveFileExW(*ToWin32Path(Temporary), *ToWin32Path(ActivePath),
-				MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+		DWORD FlushError = ERROR_SUCCESS;
+		if (TemporaryHandle == INVALID_HANDLE_VALUE)
+		{
+			FlushError = GetLastError();
+		}
+		else
+		{
+			if (!FlushFileBuffers(TemporaryHandle)) { FlushError = GetLastError(); }
+			CloseHandle(TemporaryHandle);
+		}
+		if (FlushError != ERROR_SUCCESS)
 		{
 			DeleteFileW(*ToWin32Path(Temporary));
-			OutError = TEXT("last-known-good active pointer restore failed");
+			OutError = FString::Printf(TEXT("last-known-good pointer copy could not be flushed (error %u)"),
+				static_cast<uint32>(FlushError));
+			return false;
+		}
+		bool bMoved = false;
+		DWORD MoveError = ERROR_SUCCESS;
+		for (int32 Attempt = 0; Attempt < 5; ++Attempt)
+		{
+			if (Attempt > 0) { FPlatformProcess::Sleep(0.05f); }
+			bMoved = MoveFileExW(*ToWin32Path(Temporary), *ToWin32Path(ActivePath),
+				MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+			if (bMoved) { break; }
+			MoveError = GetLastError();
+			if (MoveError != ERROR_SHARING_VIOLATION && MoveError != ERROR_LOCK_VIOLATION &&
+				MoveError != ERROR_ACCESS_DENIED) { break; }
+		}
+		if (!bMoved)
+		{
+			DeleteFileW(*ToWin32Path(Temporary));
+			OutError = FString::Printf(TEXT("last-known-good active pointer restore failed (error %u)"),
+				static_cast<uint32>(MoveError));
 			return false;
 		}
 		return true;

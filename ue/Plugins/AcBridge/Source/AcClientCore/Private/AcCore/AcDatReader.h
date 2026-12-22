@@ -95,6 +95,8 @@ namespace AcCore
 		bool bInvalid = false;
 	};
 
+	// Reads past one animation hook; false when its type is unknown or it does not fit.
+	bool SkipDatAnimationHook(FDatReader& Reader);
 	bool ReadDatRegionHeights(FDatReader& Reader, std::array<float, 256>& OutHeights);
 	// The region record's game-time and sky parts, read past without keeping them.
 	void SkipDatRegionGameTime(FDatReader& Reader);

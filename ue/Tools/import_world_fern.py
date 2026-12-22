@@ -1,8 +1,8 @@
 """Rebuild the world fern and the fern beside the boulder from public SourceArt (#4298).
 
-Native setups 02001064 and 02001067 share the broad, six-frond world fern.
+Native setup 02001067 adds close detail to 02001064's six-frond spread.
 Setup 02001065 and GfxObj 010031AF keep three narrower clumps around a stone.
-Both use the forest fern's surface and wind (M_ForestTallFern). The stone
+All use the forest fern's wind. The giant adds relief to the tissue. The stone
 keeps M_BiomeStone. Run in the editor outside PIE.
 
     py "<repo>/ue/Tools/import_world_fern.py"
@@ -22,10 +22,12 @@ from temperate_conifer_authored_lods import install
 
 ROOT = '/Game/Mattekar/Rendition/WorldArt/TemperateCorner'
 FERN_MATERIAL = '/Game/Mattekar/Rendition/WorldArt/ForestTallFern/M_ForestTallFern'
+GIANT_MATERIAL = ROOT+'/M_GiantFern'
 STONE_MATERIAL = '/Game/Mattekar/Rendition/Biome/P2/M_BiomeStone'
 # Each asset's sections in slot order: (slot name, saved material).
 ASSETS = {
     'temperate-world-fern': (('Foliage', FERN_MATERIAL),),
+    'temperate-giant-fern': (('Foliage', GIANT_MATERIAL),),
     'temperate-fern-stones': (('Foliage', FERN_MATERIAL), ('Stone', STONE_MATERIAL)),
 }
 BRUSH_MASTER = ROOT + '/M_temperate_world_fern'
@@ -48,6 +50,41 @@ def rebuild_brush_master():
         'TREE_MATERIAL': 'M_temperate_world_fern', 'TREE_MATERIAL_ONLY': True,
     })
     return BRUSH_MASTER
+
+
+def giant_surface():
+    """Keep the forest wind and weather. Give the tall pinnae oblique ribs between folds."""
+    from material_graph_edit import batch, quiet
+    from seasonal_vegetation_material import winter_fern
+    material = unreal.load_asset(GIANT_MATERIAL) if unreal.EditorAssetLibrary.does_asset_exist(
+        GIANT_MATERIAL) else unreal.AssetToolsHelpers.get_asset_tools().duplicate_asset(
+            'M_GiantFern', ROOT, unreal.load_asset(FERN_MATERIAL))
+    nodes = [n for n in unreal.MaterialEditingLibrary.get_material_expressions(material)
+             if isinstance(n, unreal.MaterialExpressionCustom)]
+    tissue, = [n for n in nodes if 'float3 Tissue=' in n.get_editor_property('code')]
+    body = (source_folder().parent/'AcademyFern/leaf_surface.hlsl').read_text(encoding='ascii')
+    with batch(material) as change:
+        quiet(tissue, 'code', body + """
+float X=UV.x*2-1;
+float F=abs(X);
+float Phase=17*(1-UV.y)-.52*F-.18*F*F+.13*X+.12*sin(23*UV.y);
+float Fade=Leaf*(1-smoothstep(.09,.42,fwidth(Phase)));
+float P=frac(Phase+.5)-.5;
+float Rib=1-smoothstep(.012,.074,abs(P));
+float Spine=1-smoothstep(.012,.058,F);
+float Lift=(Rib*(1-F)*.42+Spine*.58)*Fade;
+DryColor=DryColor*(1+Lift)+Lift*float3(.072,.082,.013);
+float Slope=P*Rib*9+.114*sin(6.283185*Phase);
+float2 Curl=float2(X*.28+sign(X)*Slope*.36,Slope);
+MkOutDryNormal=normalize(DryNormal+float3(Curl*Fade,0));
+MkOutDryRoughness=DryRoughness-.14*Lift;
+MkOutTransmission=Transmission;
+return DryColor;
+""")
+        winter_fern(material)
+    if change.errors:
+        raise RuntimeError(str(change.errors))
+    assert unreal.EditorAssetLibrary.save_loaded_asset(material, only_if_is_dirty=False)
 
 
 def import_fern(asset, sections):
@@ -117,10 +154,11 @@ def import_fern(asset, sections):
 
 
 def build():
-    """Rebuild both ferns and the brush master."""
+    """Rebuild the three ferns and the brush master."""
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world():
         raise RuntimeError('Stop PIE before importing the world fern')
     rebuild_brush_master()
+    giant_surface()
     for asset, sections in ASSETS.items():
         import_fern(asset, sections)
 

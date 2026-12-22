@@ -28,7 +28,7 @@ namespace AcCore
 		explicit FDecalReplayLog(size_t InCapacity = SIZE_MAX) : Capacity(InCapacity) {}
 
 		// Every record the transport writes, in ring order. Direction is the ring's: 1 inbound, 2 outbound,
-		// 3 a local notice (only a vendor close is state).
+		// 3 a local notice (a vendor close and an object's simulated ethereal bit are state).
 		AC_CORE_API void Observe(uint32_t Sequence, uint8_t Direction, uint16_t Queue, const uint8_t* Bytes, size_t Size);
 		AC_CORE_API void Reset();
 		AC_CORE_API std::vector<const FReplayRecord*> GetRecords() const;
@@ -55,6 +55,7 @@ namespace AcCore
 			CloseContainer,
 			Remover,
 			Motion,
+			Ethereal,
 		};
 		using FKey = std::tuple<EKey, uint32_t, uint32_t, uint32_t>;
 

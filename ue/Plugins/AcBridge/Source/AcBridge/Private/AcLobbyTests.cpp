@@ -9,6 +9,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
+#include "Util/AcExclusiveFileLockForTests.h"
 
 THIRD_PARTY_INCLUDES_START
 #include "ac_lobby_link.h"
@@ -136,7 +137,8 @@ bool FAcLobbyStoreRoundTripTest::RunTest(const FString& Parameters)
 	const FString Path = AcLobbyStore::StatePath(Folder.Path);
 	FAcLobbyState Loaded;
 	FString Diagnostic;
-	TestTrue(TEXT("a missing file is an empty lobby"), AcLobbyStore::Load(Path, Loaded, Diagnostic));
+	TestTrue(TEXT("a missing file is an empty lobby"),
+		AcLobbyStore::Load(Path, Loaded, Diagnostic) == EAcLobbyLoadResult::Loaded);
 	TestTrue(TEXT("with nothing in it"), Loaded.Servers.IsEmpty() && Loaded.Accounts.IsEmpty());
 
 	FAcLobbyState State;
@@ -168,7 +170,7 @@ bool FAcLobbyStoreRoundTripTest::RunTest(const FString& Parameters)
 	FFileHelper::LoadFileToString(Written, *Path);
 	TestFalse(TEXT("no password field is written"), Written.Contains(TEXT("password")));
 
-	TestTrue(TEXT("and loads"), AcLobbyStore::Load(Path, Loaded, Diagnostic));
+	TestTrue(TEXT("and loads"), AcLobbyStore::Load(Path, Loaded, Diagnostic) == EAcLobbyLoadResult::Loaded);
 	if (TestEqual(TEXT("its server"), Loaded.Servers.Num(), 1) && TestEqual(TEXT("both accounts, one user name"),
 		Loaded.Accounts.Num(), 2))
 	{
@@ -196,7 +198,7 @@ bool FAcLobbyStoreRoundTripTest::RunTest(const FString& Parameters)
 		"{\"id\":\"%s\",\"name\":\"Bad port\",\"host\":\"c.example.org\",\"port\":0,\"emulator\":\"ACE\"}],"
 		"\"accounts\":[{\"id\":\"%s\",\"user_name\":\"\"}],\"last_server_id\":\"gone\"}"),
 		*AcLobbyStore::NewId(), *AcLobbyStore::NewId(), *AcLobbyStore::NewId()), *Path);
-	TestTrue(TEXT("a newer file loads"), AcLobbyStore::Load(Path, Loaded, Diagnostic));
+	TestTrue(TEXT("a newer file loads"), AcLobbyStore::Load(Path, Loaded, Diagnostic) == EAcLobbyLoadResult::Loaded);
 	TestEqual(TEXT("only its valid server"), Loaded.Servers.Num(), 1);
 	TestTrue(TEXT("a server from an earlier lobby uses the default folder"),
 		Loaded.Servers.Num() == 1 && Loaded.Servers[0].DatFolderId.IsEmpty());
@@ -206,7 +208,8 @@ bool FAcLobbyStoreRoundTripTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("a file without Load RynthCore leaves it off"), Loaded.bLoadRynthCore);
 
 	FFileHelper::SaveStringToFile(TEXT("{ this is not json"), *Path);
-	TestFalse(TEXT("a corrupt file reports"), AcLobbyStore::Load(Path, Loaded, Diagnostic));
+	TestTrue(TEXT("a corrupt file reports"),
+		AcLobbyStore::Load(Path, Loaded, Diagnostic) == EAcLobbyLoadResult::SetAside);
 	TestTrue(TEXT("as an empty lobby"), Loaded.Servers.IsEmpty() && Loaded.Accounts.IsEmpty());
 	TestTrue(TEXT("and is kept aside"), FPaths::FileExists(Path + TEXT(".unreadable")));
 	return true;
@@ -369,6 +372,63 @@ bool FAcLobbyDomainSaveFailureTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("the player is told why"), Lobby->GetStatusText().IsEmpty());
 	return true;
 }
+
+#if PLATFORM_WINDOWS
+// #9059: a lobby.json that exists but cannot be read (antivirus holding it, another account's ACL) must never
+// be taken for an empty lobby and then saved over, wiping the player's servers and accounts.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcLobbyDomainUnreadableStoreTest,
+	"Mattekar.Lobby.Domain.UnreadableStoreIsNotOverwritten",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcLobbyDomainUnreadableStoreTest::RunTest(const FString& Parameters)
+{
+	const FLobbyTestFolder Folder;
+	const FString Path = AcLobbyStore::StatePath(Folder.Path);
+	FAcLobbyState Saved;
+	FAcLobbyServer Server;
+	Server.Id = AcLobbyStore::NewId();
+	Server.Name = TEXT("Kept");
+	Server.Host = TEXT("kept.example.org");
+	Server.Port = 9000;
+	Saved.Servers.Add(Server);
+	FString Diagnostic;
+	TestTrue(TEXT("the player's lobby is saved"), AcLobbyStore::Save(Path, Saved, Diagnostic));
+	FString Before;
+	FFileHelper::LoadFileToString(Before, *Path);
+
+	UAcLobbyDomain* Lobby = NewObject<UAcLobbyDomain>();
+	{
+		const FAcExclusiveFileLockForTests Lock(Path);
+		if (!TestTrue(TEXT("lobby.json is held"), Lock.IsLocked()))
+		{
+			return false;
+		}
+		FAcLobbyState Loaded;
+		TestTrue(TEXT("a held file is unreadable, not empty"),
+			AcLobbyStore::Load(Path, Loaded, Diagnostic) == EAcLobbyLoadResult::Unreadable);
+		AddExpectedMessagePlain(TEXT("Lobby:"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 0);
+		Lobby->InitializeForTests(Folder.Path);
+	}
+
+	// The lock is gone; an edit now must still not publish the empty state the domain was left with.
+	FAcLobbyServer Added;
+	Added.Name = TEXT("New");
+	Added.Host = TEXT("new.example.org");
+	Added.Port = 9000;
+	FText Error;
+	TestTrue(TEXT("the edit is refused"), Lobby->SaveServer(Added, Error).IsEmpty());
+	TestFalse(TEXT("the player is told why"), Error.IsEmpty());
+	TestFalse(TEXT("Load Decal is not saved either"), Lobby->SetLoadDecal(true));
+	FString After;
+	FFileHelper::LoadFileToString(After, *Path);
+	TestEqual(TEXT("lobby.json is untouched"), After, Before);
+	FAcLobbyState Reloaded;
+	AcLobbyStore::Load(Path, Reloaded, Diagnostic);
+	TestTrue(TEXT("and still holds the saved server"),
+		Reloaded.Servers.Num() == 1 && Reloaded.Servers[0].Id == Server.Id);
+	return true;
+}
+#endif
 
 // #8020: a DAT folder with no prepared content offers Prepare now; Setup's exit decides what follows: Play once it
 // prepared the folder, the offer again when it did not. The game never prepares content itself.

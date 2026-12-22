@@ -1,11 +1,29 @@
 #include "AcSpellIconArt.h"
 
+#include "AcCore/AcDatNames.h"
 #include "Engine/Texture2D.h"
+
+/** The image the session's DATs name for Key in one of the spell icon's enum maps, or 0. */
+static uint32 AcSessionSpellLayer(std::map<uint32_t, uint32_t> AcCore::FDatNames::*Layers, uint32 Key)
+{
+	const std::shared_ptr<const AcCore::FDatNames> Session = AcCore::GetSessionDatNames();
+	if (!Session)
+	{
+		return 0u;
+	}
+	const auto Found = ((*Session).*Layers).find(Key);
+	return Found != ((*Session).*Layers).end() ? Found->second : 0u;
+}
 
 uint32 AcSpellIconArt::BubbleDid(int32 ScarabLevel)
 {
 	// Retail's GetByEnum(level, 0x10000006) through the DID mapper 0x2500000A (#2334). Levels 7 and 9
-	// reuse level 3's bubble in retail's own table.
+	// reuse level 3's bubble in retail's own table. A server's DATs may name others.
+	if (const uint32 Session = ScarabLevel > 0
+		? AcSessionSpellLayer(&AcCore::FDatNames::SpellBackgrounds, static_cast<uint32>(ScarabLevel)) : 0u)
+	{
+		return Session;
+	}
 	switch (ScarabLevel)
 	{
 	case 1: return 0x060013F4u;
@@ -27,11 +45,15 @@ uint32 AcSpellIconArt::MarkDid(uint32 Bitfield)
 	// The DID mapper 0x2500000B (#2334): the fellowship mark wins over the self-targeted one.
 	if ((Bitfield & FellowshipBit) != 0u)
 	{
-		return 0x060030D7u;
+		constexpr uint32 FellowshipKey = 4;
+		const uint32 Session = AcSessionSpellLayer(&AcCore::FDatNames::SpellOverlays, FellowshipKey);
+		return Session ? Session : 0x060030D7u;
 	}
 	if ((Bitfield & SelfTargetedBit) != 0u)
 	{
-		return 0x060013F3u;
+		constexpr uint32 SelfKey = 3;
+		const uint32 Session = AcSessionSpellLayer(&AcCore::FDatNames::SpellOverlays, SelfKey);
+		return Session ? Session : 0x060013F3u;
 	}
 	return 0u;
 }

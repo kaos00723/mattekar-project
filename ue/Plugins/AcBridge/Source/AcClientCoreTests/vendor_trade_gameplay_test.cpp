@@ -331,6 +331,47 @@ static void CheckWieldedVendorSale()
 	assert(CheckVendorOrder(World, Sale, 0, true, true) == AcCore::EVendorRefusal::Closed);
 }
 
+static void CheckVendorServerDecides()
+{
+	// #9045: the profile's magic field refuses nothing, and trade notes are exempt from the maximum value.
+	using AcCore::EVendorSellAcceptance;
+	AcCore::FVendorInfo Shop;
+	Shop.ItemTypes = 0x40001;
+	Shop.MinimumValue = -1;
+	Shop.MaximumValue = 100;
+	Shop.MagicItemPolicy = 0;
+	AcCore::FPublicWeenieDesc Item;
+	Item.ItemType = 1;
+	Item.Effects = 1;
+	assert(AcCore::CheckVendorSellAcceptance(Shop, Item, 50) == EVendorSellAcceptance::Accepted);
+	assert(AcCore::CheckVendorSellAcceptance(Shop, Item, 101) == EVendorSellAcceptance::AboveMaximum);
+	Item.ItemType = 0x40000;
+	assert(AcCore::CheckVendorSellAcceptance(Shop, Item, 101) == EVendorSellAcceptance::Accepted);
+
+	// A player whose one-slot backpack is full: a list is sent, the Buy Item button asks for a slot first.
+	constexpr uint32_t Player = 0x50001234;
+	constexpr uint32_t Vendor = 0x70001234;
+	constexpr uint32_t Coins = 0x80000001;
+	constexpr uint32_t Stock = 0x80000002;
+	AcCore::FShadowState World;
+	ApplyMessage(World, {0xF7B0, Player, 1, 0x13, 0, 1, 0, Player, 0, 0, 0, 0, 0});
+	ApplyMessage(World, {0xF745, Player, 0x11, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0x10, 8, 1});
+	ApplyMessage(World, {0xF745, Vendor, 0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0});
+	ApplyMessage(World, {0xF745, Coins, 0x11, 0, 0, 0, 0, 0, 0, 0, 0x3008, 0, 273, 0x40000, 0, 50, (100u << 16) | 50});
+	ApplyMessage(World, {0xF7B0, Player, 2, 0x22, Coins, Player, 0, 0});
+	ApplyMessage(World, {0xF7B0, Player, 3, 0x62, Vendor, 1, 0, 25000, 1, 0x3F800000, 0x3F800000, 0, 0, 0, 1,
+		0xFF000003, Stock, 8, 0, 308, 1, 0, 10});
+	AcCore::FVendorOrder Order;
+	Order.VendorId = Vendor;
+	Order.CurrencyDataId = 0;
+	Order.Items.emplace_back().ItemId = Stock;
+	Order.Items.back().Amount = 2;
+	assert(CheckVendorOrder(World, Order, 20, false) == AcCore::EVendorRefusal::None);
+	assert(CheckVendorOrder(World, Order, 20, false, false, true) == AcCore::EVendorRefusal::InsufficientSpace);
+	ApplyMessage(World, {0xF745, Player, 0x11, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0x10, 8, 2});
+	assert(CheckVendorOrder(World, Order, 20, false, false, true) == AcCore::EVendorRefusal::None);
+}
+
 static void CheckDecalTradeAdd()
 {
 	constexpr uint32_t Player = 0x50001234;
@@ -426,6 +467,7 @@ static void CheckDecalTradeOperations()
 int main()
 {
 	CheckDecalTradeOperations();
+	CheckVendorServerDecides();
 	CheckDecalTradeAdd();
 	CheckTradeOffer();
 	CheckLiveVendorCurrency();

@@ -272,7 +272,7 @@ FAcNativeInventoryCompletion AcMatchNativeInventoryResponse(const AcCore::FInbou
 			Pending.Type == EInventoryActionType::SplitToWield)};
 }
 
-static uint32 AcNativeStackCount(const AcCore::FShadowState& World, uint32 ItemId)
+uint32 AcNativeStackCount(const AcCore::FShadowState& World, uint32 ItemId)
 {
 	const auto Object = World.GetObjects().find(ItemId);
 	if (Object == World.GetObjects().end())
@@ -722,6 +722,7 @@ void FAcNativeSessionWorker::FinishInventory(uint32 ResultState, uint32 ResultEr
 void FAcNativeSessionWorker::ObserveInventory(const AcCore::FInboundMessage& Message)
 {
 	using AcCore::EInventoryEventType;
+	ObserveCastOutsideMagic(Message);
 	const auto* Event = std::get_if<AcCore::FInventoryEvent>(&Message.Payload);
 	const bool bUseDone = Event && Event->Type == EInventoryEventType::UseDone && Event->Envelope.ObjectId == PlayerId;
 	if (bUseDone)
@@ -732,6 +733,11 @@ void FAcNativeSessionWorker::ObserveInventory(const AcCore::FInboundMessage& Mes
 			const uint32* Code = std::get_if<uint32>(&Event->Payload);
 			UE_LOG(LogAcNativeInventory, Log, TEXT("Spell cast spell=%u done error=0x%04X"), CastAwaitingDone, Code ? *Code : 0u);
 			CastAwaitingDone = 0;
+			if (bCastIgnoredOutsideMagic && Code && !*Code)
+			{
+				PostGameplayNotice(TEXT("Enter magic combat mode before casting a spell."));
+			}
+			bCastIgnoredOutsideMagic = false;
 		}
 		if (const uint32* ErrorCode = std::get_if<uint32>(&Event->Payload); ErrorCode && *ErrorCode)
 		{

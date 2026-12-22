@@ -396,9 +396,11 @@ struct FAcUiModelTestAccess
 
 	/**
 	 * Put a raise of Target's TargetId in flight on Domain's controller as RequestRaise does once the request is
-	 * out (its identity: request seq 7 under the model's epochs and player); returns that identity's operation.
+	 * out (its identity: request seq 7 under the model's epochs and player), or with bTrain the skill's train; returns that identity's
+	 * operation.
 	 */
-	static uint32 BeginCharacterRaise(UAcCharacterDomain& Domain, EAcCharacterAdvancementTarget Target, int32 TargetId)
+	static uint32 BeginCharacterRaise(UAcCharacterDomain& Domain, EAcCharacterAdvancementTarget Target, int32 TargetId,
+		bool bTrain = false)
 	{
 		if (!Domain.OperationController)
 		{
@@ -414,12 +416,12 @@ struct FAcUiModelTestAccess
 		Operation.PlayerEpoch = Model.PlayerEpoch;
 		Operation.PlayerIid = Model.PlayerIid;
 		Operation.SubmittedGeneration = static_cast<uint64>(Model.Generation);
-		Operation.Operation = Target == EAcCharacterAdvancementTarget::Skill ? AC_CHARACTER_OPERATION_RAISE_SKILL_1
+		Operation.Operation = bTrain ? AC_CHARACTER_OPERATION_TRAIN_SKILL
+			: Target == EAcCharacterAdvancementTarget::Skill ? AC_CHARACTER_OPERATION_RAISE_SKILL_1
 			: Target == EAcCharacterAdvancementTarget::Vital ? AC_CHARACTER_OPERATION_RAISE_VITAL_1
 			: AC_CHARACTER_OPERATION_RAISE_ATTRIBUTE_1;
 		Operation.Target = Target;
 		Operation.TargetId = static_cast<uint32>(TargetId);
-		Operation.MaximumRaise = 1u;
 		// The quote RequestRaise records: the target's value and investment, and its +1 cost.
 		if (Target == EAcCharacterAdvancementTarget::Skill)
 		{

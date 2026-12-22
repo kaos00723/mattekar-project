@@ -57,6 +57,13 @@ struct FAcLobbyState
 	const FAcLobbyAccount* FindAccount(const FString& Id) const;
 };
 
+enum class EAcLobbyLoadResult : uint8
+{
+	Loaded,
+	SetAside,
+	Unreadable,
+};
+
 namespace AcLobbyStore
 {
 	/** %LocalAppData%\Mattekar\Login, or empty when LOCALAPPDATA is unset. */
@@ -65,11 +72,13 @@ namespace AcLobbyStore
 	FString StatePath(const FString& Directory);
 
 	/**
-	 * Read lobby.json. A missing file is an empty state (true). A file that is not a lobby document is an
-	 * empty state too (false, OutDiagnostic says why; the file is copied aside to lobby.json.unreadable so
-	 * the next save does not lose it). Entries that do not validate are skipped; unknown fields are ignored.
+	 * Read lobby.json. A missing file is an empty state (Loaded). A file that is not a lobby document is an
+	 * empty state too (SetAside, OutDiagnostic says why; the file is copied aside to lobby.json.unreadable so
+	 * the next save does not lose it). A file that exists but cannot be read (antivirus, another account's
+	 * ACL), or a bad one that cannot be set aside, is Unreadable: OutState is empty and the caller must not
+	 * save over it. Entries that do not validate are skipped; unknown fields are ignored.
 	 */
-	bool Load(const FString& Path, FAcLobbyState& OutState, FString& OutDiagnostic);
+	EAcLobbyLoadResult Load(const FString& Path, FAcLobbyState& OutState, FString& OutDiagnostic);
 	/** Write lobby.json atomically (AcUtil::AcWriteFileAtomically). */
 	bool Save(const FString& Path, const FAcLobbyState& State, FString& OutDiagnostic);
 	/**

@@ -64,10 +64,11 @@ namespace AcCore
 		}
 		for (const uint32_t SetId : Loaded.Body.HairPaletteSetIds)
 		{
+			// A set the DAT lacks keeps its place, so the other colours keep their index.
 			std::vector<uint32_t> Palettes;
 			if (!ReadDatPaletteWords(Portal, SetId, Palettes))
 			{
-				return false;
+				Palettes.clear();
 			}
 			Loaded.HairPalettes.push_back(std::move(Palettes));
 		}
@@ -188,16 +189,13 @@ namespace AcCore
 	FBarberLook FBarberCatalog::Resolve(const FBarberAppearance& Appearance) const
 	{
 		FBarberLook Look;
-		if (Body.HairStyles.empty())
-		{
-			return Look;
-		}
+		const FCreationHairStyle NoHair{};
 		const bool bBald = Appearance.Hair.TextureId == BaldHairTexture;
 		Look.HairStyle = FindChoice(Body.HairStyles, [&Appearance, bBald](const FCreationHairStyle& Hair)
 		{
 			return HairHead(Hair) == Appearance.HeadObjectId && Hair.bIsBald == bBald;
 		});
-		const FCreationHairStyle& Hair = Body.HairStyles[Look.HairStyle];
+		const FCreationHairStyle& Hair = Body.HairStyles.empty() ? NoHair : Body.HairStyles[Look.HairStyle];
 		const bool bAlternate = UsesAlternateFaceTextures(Appearance.SetupId);
 		Look.Eyes = FindChoice(Body.Eyes, [&](const FCreationEyeStrip& Eyes)
 		{
@@ -258,26 +256,36 @@ namespace AcCore
 		Into.Subpalettes.insert(Into.Subpalettes.end(), Layer.Subpalettes.begin(), Layer.Subpalettes.end());
 	}
 
+	// A list the DAT leaves empty has no choice to make: its layer is left out, as retail's -1 leaves it.
+	static bool IsBarberChoice(uint32_t Index, size_t Count)
+	{
+		return !Count || Index < Count;
+	}
+
 	bool FBarberCatalog::Build(const FBarberLook& Look, FBarberAppearance& OutAppearance, FBarberPreview& OutPreview) const
 	{
-		if (Look.HairStyle >= Body.HairStyles.size() || Look.Eyes >= Body.Eyes.size() ||
-			Look.Nose >= Body.Noses.size() || Look.Mouth >= Body.Mouths.size() ||
-			Look.HairColor >= HairPalettes.size() || Look.EyeColor >= Body.EyePaletteIds.size() ||
+		if (!IsBarberChoice(Look.HairStyle, Body.HairStyles.size()) || !IsBarberChoice(Look.Eyes, Body.Eyes.size()) ||
+			!IsBarberChoice(Look.Nose, Body.Noses.size()) || !IsBarberChoice(Look.Mouth, Body.Mouths.size()) ||
+			!IsBarberChoice(Look.HairColor, HairPalettes.size()) ||
+			!IsBarberChoice(Look.EyeColor, Body.EyePaletteIds.size()) ||
+			!std::isfinite(Look.HairShade) || Look.HairShade < 0 || Look.HairShade > 1 ||
 			(Look.bBodyOption && !HasBodyOption()))
 		{
 			return false;
 		}
 		FBarberAppearance Appearance;
 		Appearance.SkinPaletteId = PaletteAtShade(SkinPalettes, Look.SkinShade);
-		Appearance.HairPaletteId = PaletteAtShade(HairPalettes[Look.HairColor], Look.HairShade);
-		if (!Appearance.SkinPaletteId || !Appearance.HairPaletteId)
+		Appearance.HairPaletteId = HairPalettes.empty() ? 0u : PaletteAtShade(HairPalettes[Look.HairColor], Look.HairShade);
+		if (!Appearance.SkinPaletteId)
 		{
 			return false;
 		}
-		const FCreationHairStyle& Hair = Body.HairStyles[Look.HairStyle];
-		const FObjDesc& Eyes = BarberEyes(Body.Eyes[Look.Eyes], Hair);
-		const FObjDesc& Nose = Body.Noses[Look.Nose].Appearance;
-		const FObjDesc& Mouth = Body.Mouths[Look.Mouth].Appearance;
+		const FCreationHairStyle NoHair{};
+		const FObjDesc NoLayer{};
+		const FCreationHairStyle& Hair = Body.HairStyles.empty() ? NoHair : Body.HairStyles[Look.HairStyle];
+		const FObjDesc& Eyes = Body.Eyes.empty() ? NoLayer : BarberEyes(Body.Eyes[Look.Eyes], Hair);
+		const FObjDesc& Nose = Body.Noses.empty() ? NoLayer : Body.Noses[Look.Nose].Appearance;
+		const FObjDesc& Mouth = Body.Mouths.empty() ? NoLayer : Body.Mouths[Look.Mouth].Appearance;
 		const bool bAlternate = UsesAlternateFaceTextures(Hair.AlternateSetupId);
 		Appearance.BasePaletteId = Body.BasePaletteId;
 		Appearance.HeadObjectId = HeritageKey == 6u ? 0u : HairHead(Hair);
@@ -288,26 +296,12 @@ namespace AcCore
 		Appearance.Eyes = ReadFacePair(Eyes, bAlternate);
 		Appearance.Nose = ReadFacePair(Nose, bAlternate);
 		Appearance.Mouth = ReadFacePair(Mouth, bAlternate);
-		Appearance.EyesPaletteId = Body.EyePaletteIds[Look.EyeColor];
+		Appearance.EyesPaletteId = Body.EyePaletteIds.empty() ? 0u : Body.EyePaletteIds[Look.EyeColor];
 		Appearance.SetupId = Hair.AlternateSetupId ? Hair.AlternateSetupId : Body.SetupId;
 		if (Look.bBodyOption)
 		{
-			if (HeritageKey == Umbraen || HeritageKey == Penumbraen)
-			{
-				Appearance.SetupId = NoCrownSetup(HeritageKey, GenderKey);
-			}
-			else if (HeritageKey == Undead)
-			{
-				for (const auto& [WithFlame, WithoutFlame] : UndeadSetups)
-				{
-					if (Appearance.SetupId == WithFlame)
-					{
-						Appearance.SetupId = WithoutFlame;
-						break;
-					}
-				}
-			}
-			else if (HeritageKey == Empyrean)
+			Appearance.SetupId = SetBodyOption(Appearance.SetupId, true);
+			if (HeritageKey == Empyrean)
 			{
 				Appearance.BoundOption = 1;
 			}
@@ -320,11 +314,68 @@ namespace AcCore
 			MergeAppearance(Preview.Parts, *Layer);
 		}
 		Preview.Parts.Subpalettes.push_back({Appearance.SkinPaletteId, 0, 192});
-		Preview.Parts.Subpalettes.push_back({Appearance.HairPaletteId, 192, 64});
-		Preview.Parts.Subpalettes.push_back({Appearance.EyesPaletteId, 256, 64});
+		if (Appearance.HairPaletteId)
+		{
+			Preview.Parts.Subpalettes.push_back({Appearance.HairPaletteId, 192, 64});
+		}
+		if (Appearance.EyesPaletteId)
+		{
+			Preview.Parts.Subpalettes.push_back({Appearance.EyesPaletteId, 256, 64});
+		}
 		OutAppearance = Appearance;
 		OutPreview = std::move(Preview);
 		return true;
+	}
+
+	uint32_t FBarberCatalog::SetBodyOption(uint32_t SetupId, bool bBodyOption) const
+	{
+		if (HeritageKey == Umbraen || HeritageKey == Penumbraen)
+		{
+			return bBodyOption ? NoCrownSetup(HeritageKey, GenderKey) : Body.SetupId;
+		}
+		if (HeritageKey == Undead)
+		{
+			for (const auto& [WithFlame, WithoutFlame] : UndeadSetups)
+			{
+				if (SetupId == (bBodyOption ? WithFlame : WithoutFlame))
+				{
+					return bBodyOption ? WithoutFlame : WithFlame;
+				}
+			}
+		}
+		return SetupId;
+	}
+
+	void FBarberCatalog::KeepUnoffered(const FBarberLook& Look, const FBarberAppearance& Server, FBarberAppearance& InOutAppearance) const
+	{
+		if (Body.Eyes.empty())
+		{
+			InOutAppearance.Eyes = Server.Eyes;
+		}
+		if (Body.Noses.empty())
+		{
+			InOutAppearance.Nose = Server.Nose;
+		}
+		if (Body.Mouths.empty())
+		{
+			InOutAppearance.Mouth = Server.Mouth;
+		}
+		if (Body.HairStyles.empty())
+		{
+			InOutAppearance.Hair = Server.Hair;
+			InOutAppearance.HeadObjectId = Server.HeadObjectId;
+			// The body option still applies, to the server's own body.
+			InOutAppearance.SetupId = Look.bBodyOption == Resolve(Server).bBodyOption
+				? Server.SetupId : SetBodyOption(Server.SetupId, Look.bBodyOption);
+		}
+		if (!InOutAppearance.HairPaletteId)
+		{
+			InOutAppearance.HairPaletteId = Server.HairPaletteId;
+		}
+		if (!InOutAppearance.EyesPaletteId)
+		{
+			InOutAppearance.EyesPaletteId = Server.EyesPaletteId;
+		}
 	}
 
 	void FBarberCatalog::ComposePalette(const FDatContainer& Portal, FBarberPreview& InOutPreview) const

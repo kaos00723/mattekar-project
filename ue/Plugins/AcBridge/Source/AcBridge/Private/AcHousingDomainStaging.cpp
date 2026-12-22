@@ -239,7 +239,7 @@ bool UAcHousingDomain::PlanStaging(int64 Iid, TArray<int64>& OutStaging, FString
 		return false;
 	}
 	const TArray<FAcHousingPaymentValue>& Requirements = ContextRequirements();
-	const int32 Capacity = static_cast<int32>(AC_HOUSING_MAX_STAGED_ITEMS);
+	const int32 Capacity = GetMaxStagedItems();
 	const FString NoRoom = FText::Format(LOCTEXT("PaymentFull", "A payment holds at most {0} items."),
 		FText::AsNumber(AC_HOUSING_MAX_STAGED_ITEMS)).ToString();
 	FAcUiInventoryItem Item;

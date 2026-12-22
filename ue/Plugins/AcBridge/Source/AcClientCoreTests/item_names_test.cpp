@@ -1,7 +1,9 @@
 #include "AcCore/AcCreateObject.h"
+#include "AcCore/AcDatNames.h"
 #include "AcCore/AcItemNames.h"
 
 #include <cassert>
+#include <memory>
 
 int main()
 {
@@ -59,4 +61,19 @@ int main()
 	Stack.WirePrimaryMask = 0;
 	Stack.Name.Text.clear();
 	assert(AcCore::FormatItemStackName(Stack, 2).empty());
+
+	// A server's DATs name materials of their own and rename retail's (#9044).
+	auto Names = std::make_shared<AcCore::FDatNames>();
+	Names->Materials = {{0, "Undef"}, {60, "Gold"}, {63, "Moonsilver"}, {78, "Star Metal"}};
+	AcCore::SetSessionDatNames(Names);
+	assert(AcCore::GetMaterialName(0).empty() && AcCore::GetMaterialName(60) == "Gold");
+	assert(AcCore::GetMaterialName(63) == "Moonsilver" && AcCore::GetMaterialName(64) == "Steel");
+	Item.MaterialType = 78;
+	Item.Name.Text = "Practice Bow";
+	assert(AcCore::FormatItemDisplayName(Item) == "Star Metal Practice Bow");
+	AcCore::SetSessionDatNames(nullptr);
+	assert(AcCore::GetMaterialName(63) == "Silver" && AcCore::GetMaterialName(78).empty());
+	// The same word spelled plainer keeps our spelling.
+	assert(AcCore::ChooseDatName({{2, "Gharundim"}}, 2, "Gharu'ndim") == "Gharu'ndim");
+	assert(AcCore::ChooseDatName({{6, "Clockwork"}}, 6, "Gear Knight") == "Clockwork");
 }

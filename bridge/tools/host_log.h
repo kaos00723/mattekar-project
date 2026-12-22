@@ -9,6 +9,8 @@
 #include <windows.h>
 #include <string>
 
+#include "file_access.h"
+
 namespace host_log {
 
 inline constexpr wchar_t kPreviousLogName[] = L"MattekarHost.previous.log";
@@ -25,10 +27,11 @@ enum class Rotation {
 inline Rotation RotateLog(const std::wstring& LogPath, const std::wstring& PreviousPath,
                           DWORD& OutError) {
     OutError = 0;
-    if (MoveFileExW(LogPath.c_str(), PreviousPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    DWORD Error = ERROR_SUCCESS;
+    // Retried a moment: a scanner may still hold the last run's log (#9057).
+    if (file_access::Move(LogPath.c_str(), PreviousPath.c_str(), MOVEFILE_REPLACE_EXISTING, Error)) {
         return Rotation::Rotated;
     }
-    const DWORD Error = GetLastError();
     if (Error == ERROR_FILE_NOT_FOUND) {
         return Rotation::NothingToKeep;
     }

@@ -62,6 +62,10 @@ void FAcNativeSessionWorker::AnswerLocalCommand(const FAcNativeLocalCommand& Com
 	{
 		AppendUiEvent({FAcNativeFrameRateToggle{}});
 	}
+	if (Command.Kind == EAcNativeLocalCommand::DecalRestart)
+	{
+		AppendUiEvent({FAcNativeDecalRestart{}});
+	}
 	TArray<FAcNativeGameplayText> Lines = AcAnswerNativeLocalCommand(Command, Context);
 	for (FAcNativeGameplayText& Line : Lines)
 	{

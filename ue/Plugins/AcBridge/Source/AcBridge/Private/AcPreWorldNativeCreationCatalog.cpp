@@ -1,5 +1,6 @@
 #include "AcPreWorldNativeCreation.h"
 
+#include "AcBookCodePage.h"
 #include "Containers/StringConv.h"
 #include "Math/UnrealMathUtility.h"
 
@@ -14,6 +15,7 @@ static FString CreationLabel(std::string_view Text)
 void FAcPreWorldNativeCreation::BuildCatalog()
 {
 	Catalog = {};
+	SkillDefinitions.Reset();
 	Catalog.bValid = true;
 	Catalog.bComplete = true;
 	Catalog.Flags = AC_PREWORLD_CREATION_CATALOG_VALID | AC_PREWORLD_CREATION_CATALOG_COMPLETE;
@@ -132,6 +134,17 @@ void FAcPreWorldNativeCreation::BuildCatalog()
 		Option.Value1 = Skill.Costs.Specialized;
 		Option.Flags |= AC_PREWORLD_CREATION_OPTION_FLAG_VALUE0_VALID | AC_PREWORLD_CREATION_OPTION_FLAG_VALUE1_VALID |
 			AC_PREWORLD_CREATION_OPTION_FLAG_DATA_ID0_VALID;
+		FAcCharacterCatalogEntry& Entry = SkillDefinitions.Add(Id);
+		Entry.Name = AcBookCodePage::Decode(Skill.Name.data(), static_cast<int32>(Skill.Name.size()));
+		Entry.Description = AcBookCodePage::Decode(Skill.Description.data(), static_cast<int32>(Skill.Description.size()));
+		Entry.Category = Skill.Category;
+		Entry.Attribute1 = Skill.Formula.FirstAttribute;
+		Entry.Attribute2 = Skill.Formula.SecondAttribute;
+		Entry.FormulaW = Skill.Formula.Constant;
+		Entry.FormulaX = Skill.Formula.FirstFactor;
+		Entry.FormulaY = Skill.Formula.SecondFactor;
+		Entry.FormulaDivisor = Skill.Formula.Divisor;
+		Entry.MinimumLevel = Skill.MinimumLevel;
 	}
 }
 

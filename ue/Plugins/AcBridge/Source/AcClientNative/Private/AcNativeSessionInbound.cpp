@@ -99,6 +99,12 @@ void FAcNativeSessionWorker::HandleMessage(const uint8* Data, size_t Size, uint3
 	if (Phase == EAcNativeSessionPhase::Entering || Phase == EAcNativeSessionPhase::InWorld)
 	{
 		ObserveConfirmation(Data, Size, Now, DecalRecordSequence);
+		if (AcCore::FCreateObject Created; (Type == AcCore::CreateObjectMessageType && AcCore::DecodeCreateObject(Data, Size, Created)) ||
+			(Type == AcCore::UpdateObjectMessageType && AcCore::DecodeUpdateObject(Data, Size, Created)))
+		{
+			// Before the object can reach a frame, so the game thread reads no DAT record for it (#8623).
+			WorldAppearance.Prepare(Created, DatDirectory, UpdateMutex);
+		}
 		AcCore::FInboundMessage Message;
 		bool bApplied = false;
 		{
@@ -294,7 +300,7 @@ void FAcNativeSessionWorker::HandleMessage(const uint8* Data, size_t Size, uint3
 	default:
 		break;
 	}
-	if (std::optional<std::vector<uint8_t>> LoginComplete = TakeInitialLoginComplete())
+	if (std::optional<std::vector<uint8_t>> LoginComplete = TakeInitialLoginComplete(Now))
 	{
 		ConfirmEnterWorld(std::move(*LoginComplete));
 	}

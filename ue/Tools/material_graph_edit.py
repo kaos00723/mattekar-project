@@ -243,3 +243,33 @@ def require_no_play_session(action):
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world():
         raise RuntimeError(action + ' would rebuild materials inside a running PIE scene; '
                            'build them before Play (#2522)')
+
+
+# Pieces in a wall share x and y, so height counts too.
+PLACEMENT_DRAW = '''return float3(frac(dot(Pivot,float3(.01373,.01907,.0346))),
+ frac(dot(Pivot,float3(.02911,-.02273,.0193))),
+ frac(dot(Pivot,float3(-.00917,.03141,.0277))));'''
+
+
+def placement_draw(material):
+    """Three numbers in 0..1 for one placed piece, taken from where it stands.
+
+    Taken at the vertex: a value read per pixel could straddle a step in a choice made from it."""
+    editing = unreal.MaterialEditingLibrary
+
+    def node(cls):
+        return editing.create_material_expression(material, cls)
+
+    pivot = node(unreal.MaterialExpressionTransformPosition)
+    quiet(pivot, 'transform_source_type', unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_INSTANCE)
+    quiet(pivot, 'transform_type', unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD)
+    draw = node(unreal.MaterialExpressionCustom)
+    slot = unreal.CustomInput()
+    slot.set_editor_property('input_name', 'Pivot')
+    quiet(draw, 'inputs', [slot])
+    quiet(draw, 'output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    quiet(draw, 'code', PLACEMENT_DRAW)
+    for start, end, pin in ((node(unreal.MaterialExpressionConstant3Vector), pivot, ''), (pivot, draw, 'Pivot')):
+        if not editing.connect_material_expressions(start, '', end, pin):
+            raise RuntimeError('Cannot read where the piece stands')
+    return interpolated(material, draw)

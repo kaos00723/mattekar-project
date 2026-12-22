@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 
 
-JOBS = ("biome", "windows", "terrain", "activation")
+JOBS = ("biome", "windows", "terrain", "activation", "decal_host")
 TERRAIN = re.compile(
     r"datpipe/Terrain.*\.cs|datpipe/.*[Tt]errain|ue/Tools/import_assets\.py|"
     r"ue/Tools/terrain_visual_capture\.py|AcWorldStreamer.*\.(cpp|h)|"
@@ -22,6 +22,10 @@ ACTIVATION = re.compile(
     r"re/tools/data/setup_motiontable\.world\.json|"
     r"^tools/activation_conformance/.*\.(py|json)$"
 )
+# Everything tools/decal_plugin_host/build.ps1 compiles or includes.
+DECAL_HOST = ("tools/decal_plugin_host/", "ue/Plugins/AcBridge/Source/AcClientCore/Public/",
+              "ue/Plugins/AcBridge/Source/AcClientCore/Private/AcCore/",
+              "bridge/third_party/minhook/", "shared/include/", "re/offsets/decal-")
 
 
 def select_jobs(paths: list[str]) -> dict[str, bool]:
@@ -35,6 +39,7 @@ def select_jobs(paths: list[str]) -> dict[str, bool]:
             return dict.fromkeys(JOBS, True)
         selected["terrain"] |= bool(TERRAIN.search(path))
         selected["activation"] |= bool(ACTIVATION.search(path))
+        selected["decal_host"] |= path.startswith(DECAL_HOST)
         # Include the bake's shared codecs, terrain/water readers, catalog and
         # authored inputs. UE runtime-only changes cannot alter this Python bake.
         selected["biome"] |= (

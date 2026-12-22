@@ -103,7 +103,7 @@ static FRHISamplerState* OriginalViewSampler(const AcOriginalView::FDraw& Draw,
 	{
 		return OriginalViewSamplerForAddress<AM_Wrap>(AcOriginalView::ETextureFiltering::Trilinear);
 	}
-	if (Draw.bClampTexture || Draw.bRetailClipmapSampling || Draw.SkyLayer == ESkyLayer::Dome ||
+	if (Draw.bClampTexture || Draw.SkyLayer == ESkyLayer::Dome ||
 		(Draw.bTerrain && !Draw.bTerrainWrap))
 	{
 		return OriginalViewSamplerForAddress<AM_Clamp>(Filtering);

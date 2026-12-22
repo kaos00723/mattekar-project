@@ -75,6 +75,122 @@ bool FAcItemReplacementStaticOwnersTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FAcItemReplacementPlacedGfxObjTest,
+	"Mattekar.Rendering.ItemReplacement.PlacedGfxObj",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcItemReplacementPlacedGfxObjTest::RunTest(const FString& Parameters)
+{
+	// A dungeon wall hangs the bare part, not the item's Setup (#9069): the payload, authored in the Setup's resting
+	// frame, must land where the part draws.
+	struct FPlaced
+	{
+		uint32 GfxObjId = 0;
+		uint32 SetupId = 0;
+		bool bLowerLod = false;
+	};
+	for (const FPlaced& Placed : {FPlaced{0x01000305, 0x02000164, false}, FPlaced{0x010002EB, 0x02000146, false},
+		FPlaced{0x010002DB, 0x02000164, true}, FPlaced{0x010002AE, 0x0200012F, true}})
+	{
+		const FString Name = FString::Printf(TEXT("0x%08X"), Placed.GfxObjId);
+		const FAcRuntimeStaticMeshData* Item = AcItemReplacement::FindClassicMesh(Placed.SetupId);
+		const FAcRuntimeStaticMeshData* Part = AcItemReplacement::FindClassicMesh(Placed.GfxObjId);
+		FTransform Pose = FTransform::Identity;
+		if (!TestNotNull(*(Name + TEXT(": the item's Classic mesh")), Item) ||
+			!TestNotNull(*(Name + TEXT(": the placed part's Classic mesh")), Part) ||
+			!TestTrue(Name + TEXT(": it has a pose"), AcItemReplacement::FindPlacedPose(Placed.GfxObjId, Pose)))
+		{
+			continue;
+		}
+		FBox ItemBox(ForceInit);
+		FBox PartBox(ForceInit);
+		for (const FAcRuntimeStaticMeshVertex& Vertex : Item->Vertices)
+		{
+			ItemBox += Pose.TransformPosition(FVector(Vertex.Position));
+		}
+		for (const FAcRuntimeStaticMeshVertex& Vertex : Part->Vertices)
+		{
+			PartBox += FVector(Vertex.Position);
+		}
+		// A lower LOD drops the dome of a shield (9 cm), so only the full mesh agrees on every side.
+		const double ToleranceCm = Placed.bLowerLod ? 10.0 : 0.01;
+		TestTrue(FString::Printf(TEXT("%s: the item stands where the part does (%s against %s)"), *Name,
+			*ItemBox.ToString(), *PartBox.ToString()),
+			ItemBox.Min.Equals(PartBox.Min, ToleranceCm) && ItemBox.Max.Equals(PartBox.Max, ToleranceCm));
+	}
+
+	// The hand axe's payload is fitted askew in its Setup: its row turns it so the haft hangs upright, as retail's. The
+	// haft's foot is where the lean shows (4 cm to the side).
+	const FAcRuntimeStaticMeshData* HandAxe =
+		AcItemReplacement::FindPayloadMesh(AcItemReplacement::FindPayload(0x02000127), 0);
+	const FAcRuntimeStaticMeshData* RetailHandAxe = AcItemReplacement::FindClassicMesh(0x010002A1);
+	FTransform HandAxePose = FTransform::Identity;
+	if (TestNotNull(TEXT("the hand axe's payload"), HandAxe) &&
+		TestNotNull(TEXT("the hand axe's Classic mesh"), RetailHandAxe) &&
+		TestTrue(TEXT("the hand axe has a pose"), AcItemReplacement::FindPlacedPose(0x010002A1, HandAxePose)))
+	{
+		const auto FootOf = [](const FAcRuntimeStaticMeshData& Mesh, const FTransform& Pose)
+		{
+			double Bottom = TNumericLimits<double>::Max();
+			for (const FAcRuntimeStaticMeshVertex& Vertex : Mesh.Vertices)
+			{
+				Bottom = FMath::Min(Bottom, Pose.TransformPosition(FVector(Vertex.Position)).Z);
+			}
+			FBox Foot(ForceInit);
+			for (const FAcRuntimeStaticMeshVertex& Vertex : Mesh.Vertices)
+			{
+				const FVector Point = Pose.TransformPosition(FVector(Vertex.Position));
+				if (Point.Z < Bottom + 2.0)
+				{
+					Foot += Point;
+				}
+			}
+			return Foot.GetCenter();
+		};
+		const FVector Foot = FootOf(*HandAxe, HandAxePose);
+		const FVector RetailFoot = FootOf(*RetailHandAxe, FTransform::Identity);
+		TestTrue(FString::Printf(TEXT("the hand axe's haft hangs on retail's (%s against %s)"), *Foot.ToString(),
+			*RetailFoot.ToString()), FMath::Abs(Foot.Y - RetailFoot.Y) < 1.0);
+	}
+
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UStaticMeshComponent* Shield = AcSpawnStatic(*World, Cube);
+	UAcItemReplacementComponent::AttachStatic(*Shield, 0x010002DB);
+	UAcItemReplacementComponent* Overlay = Shield->GetOwner()->FindComponentByClass<UAcItemReplacementComponent>();
+	if (TestNotNull(TEXT("a listed part gains the item overlay"), Overlay))
+	{
+		TestEqual(TEXT("it draws its item's payload"), Overlay->Directory, AcItemReplacement::FindPayload(0x02000164));
+		// An install without the payload keeps the retail shield on the wall.
+		Overlay->SwitchPayload(TEXT("Z:/no-such-item-payload"));
+		const double Deadline = FPlatformTime::Seconds() + 30.0;
+		do
+		{
+			Overlay->Present();
+			FPlatformProcess::Sleep(0.01f);
+		}
+		while (Overlay->MeshPendingSinceSeconds >= 0.0 && FPlatformTime::Seconds() < Deadline);
+		TestTrue(TEXT("a missing payload leaves the retail part drawn"), Shield->IsVisible() && !Overlay->bApplied);
+	}
+
+	// No row, no guess: the Sword of Lost Light has no remaster, the arrow's part is shared by a dozen different arrows,
+	// and the long sword's wall copy belongs to its placed prop.
+	for (const uint32 Unlisted : {0x01001766u, 0x0100029Fu, 0x010002E9u})
+	{
+		UStaticMeshComponent* Retail = AcSpawnStatic(*World, Cube);
+		UAcItemReplacementComponent::AttachStatic(*Retail, Unlisted);
+		TestNull(*FString::Printf(TEXT("0x%08X gains no overlay"), Unlisted),
+			Retail->GetOwner()->FindComponentByClass<UAcItemReplacementComponent>());
+	}
+	// An item's own Setup still draws its item (#4291).
+	UStaticMeshComponent* Axe = AcSpawnStatic(*World, Cube);
+	UAcItemReplacementComponent::AttachStatic(*Axe, 0x02000125);
+	TestNotNull(TEXT("a Setup static keeps its overlay"), Axe->GetOwner()->FindComponentByClass<UAcItemReplacementComponent>());
+	World->DestroyWorld(false);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FAcItemReplacementMaterialSwitchTest,
 	"Mattekar.Rendering.ItemReplacement.MaterialSwitch",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

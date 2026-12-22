@@ -4,7 +4,7 @@ Run in a running editor outside PIE (the save hook then refreshes each master's 
     py <repo>/ue/Tools/apply_winter_vegetation.py
 Append --trees to refresh Spring crowns and Winter tree responses without saving bushes or ferns.
 Append --broadleaf to limit the refresh to deciduous masters.
-Append --ferns to refresh only the shared fern master.
+Append --ferns to refresh only the fern masters.
 Append --only=<asset>[,<asset>] to refresh just those masters by catalog key (temperate-wetland-leaves).
 It patches the saved graphs in place, so everything else in them is unchanged; a full re-import through each
 master's importer adds the same response.
@@ -59,6 +59,7 @@ MASTERS = (
     ('TemperateCorner/M_FloweringMounds', 'flowering-mounds'),
     ('TemperateCorner/M_YaraqAppleTree', 'yaraq-apple-tree'),
     ('ForestTallFern/M_ForestTallFern', 'forest-tall-fern'),
+    ('TemperateCorner/M_GiantFern', 'temperate-giant-fern'),
     ('TemperateCorner/M_temperate_world_fern', 'temperate-world-fern'),
 )
 

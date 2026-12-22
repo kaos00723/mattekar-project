@@ -155,6 +155,11 @@ public:
 	uint8 GetPlayerTerrainType() const { return CurrentTerrainType; }
 	EAcTerrainClimate GetTerrainClimate() const { return CurrentTerrainClimate; }
 	FVector2D GetSurfaceWind() const { return SurfaceWind; }
+	FVector2D GetWeatherWind() const { return WeatherWind; }
+	FVector2D GetWindPhaseOffset() const { return WindPhaseOffset; }
+	float GetSnowWindBlend() const { return CurrentSnowWindBlend; }
+	float GetDustActivity() const { return CurrentDustHaze; }
+	bool IsStormCapable() const { return bProfileStormCapable; }
 	EAcEnvironmentPrecipitationFamilyV1 GetPrecipitationFamily() const
 	{
 		return CurrentPrecipitation;
@@ -224,6 +229,12 @@ private:
 	void ApplyCloudWindVelocity(const FVector2D& VelocityCmPerSec);
 	/** Push localized in-cloud sheet lightning position and flash intensity to M_AcVolumetricCloud. */
 	void ApplyCloudLightning(const FAcFrameContextV2& Ctx);
+	/** Update distant horizon rain curtains / virga locked to the volumetric cloud macro field (#8998). */
+	void UpdateRainCurtains(const FAcFrameContextV2& Ctx, const FAcWeatherProfile& Profile, bool bVisible);
+	/** Update physically oriented rainbows during sun-breaks and passing showers (#9068). */
+	void UpdateRainbow(const FAcFrameContextV2& Ctx, const FAcWeatherProfile& Profile, bool bVisible, float Dt);
+	/** Update ground-hugging snow spindrift and desert sand wisps synced to AcWindGust (#8997). */
+	void UpdateGroundWindWisps(const FAcFrameContextV2& Ctx, bool bVisible, float Dt);
 	void ApplyFog(const FAcFrameContextV2& Context, const FAcWeatherProfile& Profile, bool bVisible, float Dt, bool bCaldera = false);
 	float AutumnMistDensity(const FAcFrameContextV2& Context, float Rain, float& OutHeightOffset);
 	/** Anchor the fog's height at world zero, or at the player (ac.weather.FogFollowPlayer). */
@@ -303,6 +314,15 @@ private:
 	/** Fills the gap below the horizon past the streamed ground, inside the fog cutoff. */
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcHorizonFill> HorizonFill = nullptr;
+	/** Distant horizon rain curtains & virga locked to dark storm cloud cores (#8998). */
+	UPROPERTY(Transient)
+	TObjectPtr<class UAcRainCurtains> RainCurtains = nullptr;
+	/** Physically oriented atmospheric rainbow & faint secondary bow (#9068). */
+	UPROPERTY(Transient)
+	TObjectPtr<class UAcRainbow> Rainbow = nullptr;
+	/** Ground-hugging snow spindrift and desert sand wisps (#8997). */
+	UPROPERTY(Transient)
+	TObjectPtr<class UAcGroundWindWisps> GroundWindWisps = nullptr;
 	// Each logical precipitation layer owns an A/B component pair. Relocation activates a
 	// fresh component at the new anchor (slot B) while the previous one (slot A) keeps its
 	// world-placed particles falling to their end, so the field never pops in the near view.
@@ -383,6 +403,7 @@ private:
 	FVector LastMistSearch = FVector::ZeroVector;
 	float CurrentPrecipitationIntensity = 0.0f;
 	float SurfaceRainIntensity = 0.0f;
+	float RecentRainTail = 0.0f;
 	float SurfaceSnowIntensity = 0.0f;
 	// Global renderer-synthesized snowfall driver. Unlike SurfaceSnowIntensity, this is not
 	// player-terrain gated and reaches zero on a clear profile so accumulated snow can melt.
@@ -496,6 +517,7 @@ private:
 	uint32 LightningEventIndex = 0;
 	uint32 LightningScheduleIndex = 0;
 	bool bStormActiveLastFrame = false;
+	bool bProfileStormCapable = false;
 	int32 CaptureMotionFrameIndex = 0;
 	float CaptureMotionCountdown = 0.0f;
 	float WeatherClock = 0.0f;

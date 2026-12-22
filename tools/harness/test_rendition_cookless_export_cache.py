@@ -31,6 +31,39 @@ class CooklessExportCacheTests(unittest.TestCase):
                 self.assertNotEqual(first, second)
                 self.assertNotEqual(second, third)
 
+    @unittest.skipUnless(os.name == "nt", "Windows ACLs")
+    def test_an_export_cache_this_account_cannot_write_runs_uncached(self):
+        # #9055: an export-cache-v1.json left unwritable (an elevated run) failed every export.
+        import contextlib
+        import io
+        import subprocess
+        from tools.rendition import cookless_content_pack_v1 as pack
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            work = Path(tmp)
+            output = work / "corpus.bin"
+            # The cache's folder, as an elevated run can leave it: no new files for this account.
+            (work / "cache").mkdir()
+            cache = work / "cache" / "export-cache-v1.json"
+            account = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
+            subprocess.run(["icacls", str(cache.parent), "/deny", f"{account}:(WD,AD)"],
+                           check=True, capture_output=True)
+            try:
+                def write_output(label, command, timings):
+                    output.write_bytes(b"fixture corpus")
+                    return True
+
+                step = pack.ExportStep("test corpus", ("export",), (output,))
+                with mock.patch.object(pack, "_run", side_effect=write_output) as exporter, \
+                        mock.patch.object(__import__("tools.rendition.strict_json", fromlist=["x"]).manifest_io(), "_REPLACE_RETRY_DELAYS", ()), \
+                        contextlib.redirect_stdout(io.StringIO()) as log:
+                    self.assertTrue(pack._run_cached_export_steps([step], cache, "dat", "datpipe-v1", []))
+                    self.assertTrue(pack._run_cached_export_steps([step], cache, "dat", "datpipe-v1", []))
+                self.assertEqual(exporter.call_count, 2, "nothing was cached, so the step ran again")
+                self.assertIn("continuing without it", log.getvalue())
+                self.assertEqual(output.read_bytes(), b"fixture corpus")
+            finally:
+                subprocess.run(["icacls", str(cache.parent), "/reset"], capture_output=True)
+
     def test_export_cache_only_misses_when_the_last_server_contributes_patch_data(self):
         from tools.rendition import cookless_content_pack_v1 as pack
         with tempfile.TemporaryDirectory() as tmp:

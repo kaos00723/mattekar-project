@@ -252,8 +252,14 @@ written.
     lighting channel set on the traced Lumen diffuse and rough-specular indirect (and the
     two-sided foliage backface term), applied in the opaque screen-probe composite. Unlike
     the flat ambient it changes nothing Lumen traces, so the SkyLight keeps its occlusion; the
-    `ac.*WorldAmbientScale` cvars use it outside dungeons. Opaque only: lit translucency keeps
-    the traced indirect. Changes the composite's parameter layout: rebuild Renderer.
+    `ac.*WorldAmbientScale` cvars use it outside dungeons. Changes the composite's parameter
+    layout: rebuild Renderer.
+  - `fix/translucent-world-indirect` (optional) -- the translucent base pass reads that same
+    scale in `FlatSkylightRadiance.w` for diffuse indirect light and the sky fallback. Direct
+    lighting and dungeon fill stay separate. Without the patch, translucent surfaces take
+    the full world indirect term. Silk still uses per-pixel shadows in world-lit rooms and
+    volume lighting in dungeons. Applying the patch rebuilds Renderer and recompiles
+    base-pass material shaders.
   - `feature/cloud-height-fog-toggle` -- `r.VolumetricCloud.HeightFog` (default 1; the project
     sets 0 in `DefaultEngine.ini`): volumetric clouds take no exponential height fog in the cloud
     trace, the high-quality aerial-perspective path or the late composition (local fog volumes

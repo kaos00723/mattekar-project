@@ -26,6 +26,7 @@
 #include "AcVegetationWind.h"
 #include "AcWinterFestiveDomain.h"
 #include "AcDungeonAmbientChannels.h"
+#include "AcEnvCellEnclosure.h"
 #include "Util/AcFrameMath.h"
 
 #include "Components/ActorComponent.h"
@@ -556,14 +557,10 @@ void UAcWorldStreamer::OwnSharedSurfaceWeatherMaterials(UMeshComponent& Mesh, UO
 {
 	for (int32 Slot = 0; Slot < Mesh.GetNumMaterials(); ++Slot)
 	{
-		UMaterialInstanceDynamic* Shared = Cast<UMaterialInstanceDynamic>(Mesh.GetMaterial(Slot));
+		UMaterialInterface* Bound = Mesh.GetMaterial(Slot);
+		UMaterialInterface* Stable = ResolveStableSurfaceSource(Bound);
+		UMaterialInstanceDynamic* Shared = Cast<UMaterialInstanceDynamic>(Stable);
 		if (!Shared || IsComponentOwnedMaterial(Shared) || IsActorSurfaceWeatherMaterial(*Shared, Owner))
-		{
-			continue;
-		}
-		// A fade the effects domain put on (or one whose source it lost) stays: it reapplies its own over what
-		// the slot wears.
-		if (ResolveStableSurfaceSource(Shared) != Shared)
 		{
 			continue;
 		}
@@ -586,7 +583,61 @@ void UAcWorldStreamer::OwnSharedSurfaceWeatherMaterials(UMeshComponent& Mesh, UO
 			continue;
 		}
 		Own->CopyMaterialUniformParameters(Shared);
-		Mesh.SetMaterial(Slot, Own);
+		if (Bound != Stable)
+		{
+			// Keep the live dissolve MID on the slot and rebase its underlying source to Own (#9062).
+			if (Effects)
+			{
+				Effects->RebaseDissolveOriginal(Mesh, Slot, *Own);
+			}
+		}
+		else
+		{
+			Mesh.SetMaterial(Slot, Own);
+		}
+	}
+}
+
+// Lit translucent world art needs per-pixel shadows to keep sunlight out of buildings.
+// Dungeon statics can use the cheaper volume without adding a forward pass: each of these
+// finishes has a <name>Dungeon sibling. Match the authored finish so new placements follow
+// the room, leaving opaque silk, animated panels and Classic materials alone.
+static void SelectDungeonVolumeLighting(UStaticMeshComponent& Mesh, const UStaticMesh& Source)
+{
+	const UMaterialInterface* Material = Source.GetMaterial(0);
+	if (!Material)
+	{
+		return;
+	}
+	static const FName Screen(TEXT("M_SilkScreen"));
+	static const FName Passage(TEXT("M_SilkPassage"));
+	const FString Package = Material->GetOutermost()->GetName();
+	const bool bSilk = (Material->GetFName() == Screen || Material->GetFName() == Passage) &&
+		Package.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/SilkWebs/"));
+	if (!bSilk && !Package.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/WallMurals/")))
+	{
+		return;
+	}
+	const FString Variant = Package + TEXT("Dungeon.") + Material->GetName() + TEXT("Dungeon");
+	if (UMaterialInterface* DungeonMaterial = LoadObject<UMaterialInterface>(nullptr, *Variant))
+	{
+		Mesh.SetMaterial(0, DungeonMaterial);
+	}
+}
+
+void UAcWorldStreamer::ApplyCellStaticMaterials(UStaticMeshComponent& Mesh, const FAcEnvCell& Cell, uint32 FullCellId)
+{
+	bool bSeenOutside = false;
+	const bool bDungeonRoom = Cell.TryGetSeenOutside(bSeenOutside) && !bSeenOutside &&
+		!AcEnvCellEnclosure::IsBuildingRoom(State().EnvCellsByCell, FullCellId);
+	if (bDungeonRoom && Mesh.GetStaticMesh())
+	{
+		SelectDungeonVolumeLighting(Mesh, *Mesh.GetStaticMesh());
+	}
+	ApplySurfaceWeatherMaterials(&Mesh, FullCellId >> 16, 0.0f, /*SnowBindingClass=*/2);
+	if (VegetationWind && bDungeonRoom)
+	{
+		VegetationWind->AddEnclosedWorldArt(Mesh);
 	}
 }
 
@@ -667,7 +718,11 @@ void UAcWorldStreamer::ApplySurfaceWeatherMaterials(
 		{
 			Weather->SetScalarParameterValue(TEXT("BiomeSnowDusting"), BiomeSnowDusting);
 			Weather->SetVectorParameterValue(TEXT("BiomeColorTint"), BiomeColorTint);
-			if (Weather != Current) { Mesh->SetMaterial(Slot, Weather); }
+			if (Weather != Current &&
+				!(Effects && Effects->RebaseDissolveOriginal(*Mesh, Slot, *Weather)))
+			{
+				Mesh->SetMaterial(Slot, Weather);
+			}
 		}
 	}
 }

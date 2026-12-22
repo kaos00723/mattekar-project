@@ -21,6 +21,7 @@ FMattekarLocalSettingsValues FMattekarLocalSettingsValues::FromSettings(
 	Values.NightMode = Settings.GetNightMode();
 	Values.DungeonMode = Settings.GetDungeonMode();
 	Values.UnfocusedMode = Settings.GetUnfocusedMode();
+	Values.bLetScreenTurnOff = Settings.GetLetScreenTurnOff();
 	Values.BiomeDressingQuality = Settings.GetBiomeDressingQuality();
 	Values.WaterQuality = Settings.GetWaterQuality();
 	Values.CharacterDetail = Settings.GetCharacterDetail();
@@ -107,6 +108,7 @@ void FMattekarLocalSettingsValues::ApplyTo(UMattekarPlayerSettings& Settings) co
 	Settings.SetNightMode(NightMode);
 	Settings.SetDungeonMode(DungeonMode);
 	Settings.SetUnfocusedMode(UnfocusedMode);
+	Settings.SetLetScreenTurnOff(bLetScreenTurnOff);
 	Settings.SetBiomeDressingQuality(BiomeDressingQuality);
 	Settings.SetWaterQuality(WaterQuality);
 	Settings.SetCharacterDetail(CharacterDetail);
@@ -347,6 +349,7 @@ bool FMattekarLocalSettingsValues::Equals(
 		NightMode == Other.NightMode &&
 		DungeonMode == Other.DungeonMode &&
 		UnfocusedMode == Other.UnfocusedMode &&
+		bLetScreenTurnOff == Other.bLetScreenTurnOff &&
 		BiomeDressingQuality == Other.BiomeDressingQuality &&
 		WaterQuality == Other.WaterQuality &&
 		CharacterDetail == Other.CharacterDetail &&

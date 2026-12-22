@@ -65,5 +65,7 @@ namespace AcCore
 
 	// Decodes the registered inbound families, retaining the payloads needed to build state.
 	// An unknown opcode and a rejected known payload are distinct results.
-	EInboundDecode DecodeInboundMessage(const uint8_t* Bytes, size_t Size, FInboundMessage& OutMessage);
+	// PropertyTypes: see DecodePlayerDescription.
+	EInboundDecode DecodeInboundMessage(const uint8_t* Bytes, size_t Size, FInboundMessage& OutMessage,
+		const FUiPropertyTypes* PropertyTypes = nullptr);
 }

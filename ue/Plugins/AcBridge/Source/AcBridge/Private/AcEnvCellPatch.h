@@ -5,6 +5,7 @@
 namespace AcEnvCellPatch
 {
 	FVector Along(const FVector& Normal);
+	bool OnMountingFace(const FAcEnvCellPatch& Patch, const FVector& Pivot);
 	bool Read(const uint8* Data, int64 Size, int64& Cursor, TArray<FAcEnvCellPatch>& OutPatches, FString& OutError);
 
 	/**

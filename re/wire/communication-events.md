@@ -563,8 +563,10 @@ substitutes `%p` using the player's gender quality `0x71`.
 At `0x581266`, the pose path passes the resolved motion name to the retail
 resolver at `0x6B5B60`. That resolver compares the name case-insensitively
 and uses the corresponding full MotionCommand value. The 74 distinct motion
-names in the installed alias table resolve to commands registered by the
-player emote dispatcher (`0x58C340`). Native resolves those names into the
+names in the installed alias table are all animation emotes. The command goes
+to `CommandInterpreter::HandleKeyboardCommand` (`0x6B45D0`), which has no list
+of allowed emotes, so a server's own pose table may name any other emote.
+Native resolves the resolver's 89 animation emotes into the
 shared player motion route and takes the local and broadcast text from
 the installed DAT.
 

@@ -5,6 +5,7 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/Guid.h"
 #include "Misc/Paths.h"
 
 #if PLATFORM_WINDOWS
@@ -16,6 +17,8 @@
 #if !PLATFORM_WINDOWS
 #error FMattekarSettingsApplyTransaction is a Windows-only durability implementation.
 #endif
+
+DEFINE_LOG_CATEGORY_STATIC(LogMattekarSettingsApplyTransaction, Log, All);
 
 namespace
 {
@@ -144,6 +147,7 @@ namespace MattekarSettingsApplyStorage
 		constexpr double LockWaitSeconds = 5.0;
 		constexpr float LockRetrySeconds = 0.025f;
 		const double Deadline = FPlatformTime::Seconds() + LockWaitSeconds;
+		bool bSetAsideTried = false;
 		for (;;)
 		{
 			Handle = ::CreateFileW(
@@ -151,6 +155,23 @@ namespace MattekarSettingsApplyStorage
 				OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 			if (Handle != INVALID_HANDLE_VALUE) { return true; }
 			const DWORD Error = ::GetLastError();
+			if (Error == ERROR_ACCESS_DENIED && !bSetAsideTried)
+			{
+				// #9058: an elevated run can leave the lock file owned by Administrators, which would
+				// stop every later settings save. The file carries no data, only its open handle locks,
+				// so move it aside and take a fresh one. A holder's handle (no FILE_SHARE_DELETE)
+				// refuses the move, so a lock in use is never stolen.
+				bSetAsideTried = true;
+				const FString SetAside = FString::Printf(TEXT("%s.denied.%u.%s"), *Path,
+					FPlatformProcess::GetCurrentProcessId(), *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+				if (::MoveFileExW(*Path, *SetAside, 0) != 0)
+				{
+					UE_LOG(LogMattekarSettingsApplyTransaction, Warning,
+						TEXT("Settings writer lock was not writable by this account; set aside as %s"), *SetAside);
+					::DeleteFileW(*SetAside);
+					continue;
+				}
+			}
 			if (Error != ERROR_SHARING_VIOLATION && Error != ERROR_LOCK_VIOLATION)
 			{
 				return Storage::TransactionFail(OutError, FString::Printf(

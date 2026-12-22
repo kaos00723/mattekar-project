@@ -57,7 +57,8 @@ namespace AcCore
 			&& ReadOptionTable(Reader, Mask, 0x8u, OutOptions.Strings, ReadPackableName, 4u);
 	}
 
-	bool ReadPlayerOptions(FByteReader& Reader, FPlayerDescriptionOptions& OutOptions)
+	bool ReadPlayerOptions(FByteReader& Reader, FPlayerDescriptionOptions& OutOptions,
+		const FUiPropertyTypes* PropertyTypes, bool* bOutUntyped)
 	{
 		constexpr uint32_t HasGameplayPropertyArchive = 0x200u;
 		uint32_t& Mask = OutOptions.WireMask;
@@ -76,13 +77,28 @@ namespace AcCore
 			}
 		}
 
-		return ReadOptionTable(Reader, Mask, 0x008u, OutOptions.DesiredComponents)
+		if (!(ReadOptionTable(Reader, Mask, 0x008u, OutOptions.DesiredComponents)
 			&& ((Mask & 0x020u) == 0 || Reader.ReadU32(OutOptions.SpellbookFilters))
 			&& ((Mask & 0x040u) == 0 || Reader.ReadU32(OutOptions.SecondaryOptions))
 			&& ((Mask & 0x080u) == 0 || ReadPackableName(Reader, OutOptions.LegacyTimestampFormat.emplace()))
-			&& ((Mask & 0x100u) == 0 || ReadGenericOptions(Reader, OutOptions.GenericOptions))
-			&& ((Mask & HasGameplayPropertyArchive) == 0 || ReadGameplayOptionsArchive(Reader, OutOptions.GameplayOptions.emplace()))
-			&& Reader.AlignToFour();
+			&& ((Mask & 0x100u) == 0 || ReadGenericOptions(Reader, OutOptions.GenericOptions))))
+		{
+			return false;
+		}
+		if ((Mask & HasGameplayPropertyArchive) != 0)
+		{
+			bool bUntyped = false;
+			if (!ReadGameplayOptionsArchive(Reader, OutOptions.GameplayOptions.emplace(), PropertyTypes, &bUntyped))
+			{
+				if (!bUntyped || !bOutUntyped)
+				{
+					return false;
+				}
+				*bOutUntyped = true;
+				return true;
+			}
+		}
+		return Reader.AlignToFour();
 	}
 
 	template <typename ValueType>

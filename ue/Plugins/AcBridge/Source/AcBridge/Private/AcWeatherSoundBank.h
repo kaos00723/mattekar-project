@@ -15,6 +15,13 @@ enum class EAcThunderRange : uint8
 	Far,
 };
 
+enum class EAcWindBed : uint8
+{
+	Breeze,
+	Storm,
+	Desert,
+};
+
 class FAcWeatherSoundBank
 {
 public:
@@ -23,6 +30,12 @@ public:
 	static TSharedPtr<const FAcWeatherSoundBank, ESPMode::ThreadSafe> Load(const FString& Directory, FString& OutError);
 
 	const FAcRuntimeSoundData& GetRain() const { return Rain; }
+	const FAcRuntimeSoundData* GetWind(EAcWindBed Bed) const
+	{
+		const FAcRuntimeSoundData& Slot = Bed == EAcWindBed::Storm ? WindStorm
+			: (Bed == EAcWindBed::Desert ? WindDesert : WindBreeze);
+		return Slot.FrameCount > 0 ? &Slot : nullptr;
+	}
 	const TArray<FAcRuntimeSoundData>& GetThunder(EAcThunderRange Range) const
 	{
 		if (Range == EAcThunderRange::Close)
@@ -34,6 +47,9 @@ public:
 
 private:
 	FAcRuntimeSoundData Rain;
+	FAcRuntimeSoundData WindBreeze;
+	FAcRuntimeSoundData WindStorm;
+	FAcRuntimeSoundData WindDesert;
 	TArray<FAcRuntimeSoundData> ThunderClose;
 	TArray<FAcRuntimeSoundData> ThunderNear;
 	TArray<FAcRuntimeSoundData> ThunderFar;
@@ -87,4 +103,30 @@ namespace AcWeatherAudio
 	// Rain bed volume and its shelter low-pass.
 	float RainVolume(float RainIntensity);
 	float RainLowPassHz(float Shelter);
+
+	// Ambient wind soundscape inputs and crossfaded voice shaping (#8997).
+	struct FAcWindMixInput
+	{
+		float WindStrength = 0.0f;         // 0..1 smoothed weather wind strength
+		float GustAirSpeedCmPerSec = 0.0f; // AcWindGust::AirVelocity magnitude at the listener (0..500 cm/s)
+		float Shelter = 0.0f;              // 0..1 roof/canopy shelter
+		float RainIntensity = 0.0f;        // 0..1 active rain
+		float SnowIntensity = 0.0f;        // 0..1 active snow
+		float DustActivity = 0.0f;         // 0..1 desert dust haze/activity
+		bool bDesertClimate = false;       // desert terrain climate
+		bool bSnowClimate = false;         // snow terrain climate
+		bool bStormCapable = false;        // storm-capable weather profile
+		bool bWinterBedActive = false;     // UAcWinterAudio already owns the light snow breeze on Ambience
+	};
+
+	struct FAcWindVoiceMix
+	{
+		float BreezeVolume = 0.0f;
+		float StormVolume = 0.0f;
+		float DesertVolume = 0.0f;
+		float LowPassHz = 20000.0f;
+		float Pitch = 1.0f;
+	};
+
+	FAcWindVoiceMix ShapeWind(const FAcWindMixInput& Input);
 }

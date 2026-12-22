@@ -126,14 +126,25 @@ int wmain() {
     // failure keeps its code.
     for (DWORD blocked : {static_cast<DWORD>(ERROR_VIRUS_INFECTED), static_cast<DWORD>(ERROR_VIRUS_DELETED)}) {
         assert(IsWindowsSecurityBlock(blocked));
-        const std::wstring message = StartFailureMessage(L"start its host", blocked);
+        const std::wstring message = StartFailureMessage(L"start its host", L"C:\\M\\MattekarHost.exe", blocked);
         assert(message.find(L"Protection history") != std::wstring::npos);
         assert(message.find(L"virus") == std::wstring::npos && message.find(L"unwanted") == std::wstring::npos);
     }
     assert(!IsWindowsSecurityBlock(ERROR_FILE_NOT_FOUND));
     assert(!IsWindowsSecurityBlock(ERROR_ACCESS_DENIED));
-    assert(StartFailureMessage(L"open Setup", ERROR_FILE_NOT_FOUND) ==
+    assert(StartFailureMessage(L"open Setup", L"C:\\M\\MattekarSetup.exe", ERROR_FILE_NOT_FOUND) ==
            L"Mattekar could not open Setup (error 2).\n\nRun MattekarSetup to repair it.");
+
+    // #9057: "Run as administrator" on a Mattekar file, or a file this account may not open, says so.
+    // The program named is the one Windows refused, such as the game itself (review of #9057).
+    const std::wstring elevated =
+        StartFailureMessage(L"start the game", L"C:\\M\\versions\\1\\game\\Mattekar.exe", ERROR_ELEVATION_REQUIRED);
+    assert(elevated.find(L"Compatibility tab") != std::wstring::npos);
+    assert(elevated.find(L"Right-click Mattekar.exe in C:\\M\\versions\\1\\game,") != std::wstring::npos);
+    assert(elevated.find(L"MattekarHost.exe") == std::wstring::npos);
+    assert(StartFailureMessage(L"start its host", L"C:\\M\\MattekarHost.exe", ERROR_ACCESS_DENIED).find(L"denied access") != std::wstring::npos);
+    assert(UnreadableRecordMessage(ERROR_ACCESS_DENIED).find(L"denied access") != std::wstring::npos);
+    assert(UnreadableRecordMessage(ERROR_FILE_NOT_FOUND).find(L"is missing") != std::wstring::npos);
 
     std::puts("front_door_test: ok");
     return 0;

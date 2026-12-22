@@ -63,9 +63,126 @@ JUNGLE_ALIASES = {
     0x020007DB: JUNGLE_FANS[0x02000E72],
 }
 
+WALL_MURALS = {
+    0x02000961: 'mural-guardians-large',
+    0x02000952: 'mural-guardians-medium',
+    0x0200095E: 'mural-guardians-small',
+    0x0200095F: 'mural-dawn-large',
+    0x02000954: 'mural-dawn-medium',
+    0x0200095D: 'mural-dawn-small',
+    0x02000960: 'mural-knot-large',
+    0x02000951: 'mural-knot-medium',
+    0x02000962: 'mural-knot-small',
+    0x02001200: 'mural-twins-large',
+    0x02001201: 'mural-twins-medium',
+    0x020011FF: 'mural-twins-small',
+    0x020011FD: 'mural-tree-large',
+    0x020011FE: 'mural-tree-medium',
+    0x020011FC: 'mural-tree-small',
+    0x0100356F: 'mural-tree-half',
+}
+
+STAINS = {
+    0x010017B7: 'stain-pool',
+    0x010017B8: 'stain-tracks',
+    0x010017B6: 'stain-runs',
+    0x010045C7: 'stain-drops',
+    0x01002FBF: 'stain-violet-pool',
+    0x010045CB: 'stain-smear',
+    0x010045C8: 'stain-spray',
+    0x010045C9: 'stain-wall-burst',
+    0x010045CC: 'stain-streak',
+    0x01002FC0: 'stain-violet-tracks',
+    0x010041F4: 'stain-small-pool',
+    0x010045CA: 'stain-mist',
+    0x01003D64: 'stain-ash-prints',
+    0x01002FBE: 'stain-violet-runs',
+    0x01002FC5: 'stain-rose-runs',
+}
+
+# Setup bindings keep the shared Cragstone and hollow log parts independent.
+SCENERY_ASSEMBLIES = {
+    0x02001760: 'bound-monument',
+    0x0200091D: 'ivy-shaft',
+    0x02000707: 'azure-chain-lamp',
+    0x02000BBE: 'hollow-stump',
+    0x02000C72: 'wedding-sunburst',
+    0x02000C73: 'wedding-rosette',
+    0x02000C86: 'raised-sunflowers-5',
+    0x02000C87: 'floor-sunflowers-5',
+    0x02000C8A: 'floor-sunflowers-3',
+    0x02000C8B: 'floor-sunflowers-4',
+    0x02000C8C: 'raised-sunflowers-1',
+    0x02000C8D: 'raised-sunflowers-2',
+    0x02000C8E: 'raised-sunflowers-3',
+    0x02000C8F: 'raised-sunflowers-4',
+}
+
 HANGING_ROOTS = {
     0x010009C5: 'vault-roots',
     0x01003E65: 'ink-drips',
+}
+
+FORGED_GRATES = {
+    0x010018E0: 'riveted-lattice',
+    0x0200063D: 'riveted-lattice',
+    0x02000897: 'crossbar-screen',
+    0x01001BBF: 'floor-grid',
+    0x0200063C: 'cell-bars',
+}
+
+# Rims and hooked spurs stand alone. The cones and platform tiles are parts of the platform Setups.
+VOLCANIC_RIMS = {
+    0x01004D33: 'basalt-rim-33',
+    0x01004D34: 'basalt-rim-34',
+    0x01004D35: 'basalt-rim-35',
+    0x01004D36: 'basalt-spur-36',
+    0x01004D37: 'basalt-spur-37',
+    0x01004D38: 'basalt-spur-38',
+    0x01004D39: 'basalt-spur-39',
+    0x01004D3A: 'basalt-spur-3a',
+    0x01004D3B: 'basalt-cone-3b',
+    0x01004D41: 'basalt-tile-41',
+    0x01004D42: 'basalt-tile-42',
+    0x01004D43: 'basalt-tile-43',
+    0x01004D44: 'basalt-tile-44',
+    0x01004D45: 'basalt-tile-45',
+}
+
+# One iron-shod timber: pier and boardwalk decks, stable walls seven high, bar counters and shelves.
+PIER_TIMBER = {0x0100104C: 'pier-timber'}
+
+# The Yanshi garden: benches and stepping stones in one stone, topiary and hedges in one clipped leaf.
+FORMAL_GARDEN = {
+    0x02001963: 'garden-bench',
+    0x010043DE: 'garden-stepping-stone',
+    0x02001967: 'clipped-topiary',
+    0x010043CA: 'clipped-hedge',
+    0x010043DB: 'clipped-hedge-corner',
+}
+
+RAIL_FURNISHINGS = {
+    0x01000E76: 'rail-mountain',
+    0x0200127F: 'rail-mountain',
+    0x010036B0: 'rail-ice',
+    0x02001280: 'rail-ice',
+    0x02001284: 'rail-summit',
+    0x02001285: 'rail-court',
+    0x02001286: 'rail-sunset',
+    0x010026BB: 'eagle-plumes',
+    0x010026C2: 'eagle-lance',
+    0x010026C7: 'eagle-staff',
+    0x02001298: 'wind-sanamar',
+    0x010030AD: 'ice-star',
+    0x02000FF4: 'ice-star-horizontal',
+    0x02000331: 'wind-marker',
+}
+
+COVERINGS = {
+    0x01000EBA: 'scarlet-panel',
+    0x020014C1: 'winter-pelt',
+    0x02000FE9: 'runic-open',
+    0x02000FEA: 'runic-arc',
 }
 
 # 02000186 uses the same part as 0100061D but has its own Academy banner.
@@ -75,6 +192,25 @@ TORN_HANGINGS = {
     0x0100093A: 'split-pennon',
     0x01003133: 'ember-frieze',
     0x01003134: 'moss-frieze',
+    0x02001259: 'ram-fork',
+    0x0200125A: 'stag-fork',
+    0x0100367E: 'ram-fork',
+    0x020017F0: 'wolf-standard',
+    0x020017B4: 'hand-standard',
+    0x020017B5: 'web-standard',
+    0x020017B6: 'flame-standard',
+    0x020017E9: 'hand-post',
+    0x020017EA: 'web-post',
+    0x020017EB: 'flame-post',
+}
+
+# Pictures painted on cracked stone in a moulded frame, not cloth.
+MURAL_SLABS = {
+    0x02000A22: 'lugian-slab',
+    0x02000A20: 'lugian-slab-small',
+    0x02000A1F: 'hammer-slab',
+    0x02000A1E: 'hammer-slab-medium',
+    0x02000A1D: 'hammer-slab-small',
 }
 
 RIBBED_PODS = {
@@ -180,6 +316,21 @@ EARLY_FLOWERS = {
     0x020027A4: 'rose-spire',
 }
 
+# Dungeons also place each fern's single part directly, without its Setup.
+FERN_BINDINGS = (
+    ('AcademyFern', 'academy-low-open-fern', 0x02000254, 0x01000B78, 'mattekar-academy-low-open-fern-v1'),
+    ('UprightFern', 'temperate-upright-fern-v1', 0x02000253, 0x01000B74, 'mattekar-temperate-upright-fern-v1'),
+)
+
+# Placed directly in rooms. The flat flower is also a landblock static.
+DUNGEON_PLANTS = {
+    0x020010CA: 'sedge-tuft',
+    0x01000DF0: 'sunburst-floret',
+    0x02000C6E: 'wine-cup',
+    0x01003AF8: 'charred-thorn',
+    0x01003693: 'table-sprig',
+}
+
 DARKMOSS_SCENERY = {
     0x02001C39: 'darkmoss-fir-row',
     0x02001C3A: 'darkmoss-fir-bend',
@@ -194,6 +345,7 @@ DARKMOSS_SCENERY = {
 }
 
 CORNER_FOLIAGE = {
+    **DUNGEON_PLANTS,
     **DARKMOSS_SCENERY,
     **JUNGLE_FANS,
     **FLOWERING_MOUNDS,
@@ -243,17 +395,18 @@ CORNER_FOLIAGE = {
     0x020007A4: 'temperate-gold-bush',
     0x02001063: 'temperate-sparse-grass',
     0x02001064: 'temperate-world-fern',
+    0x02001067: 'temperate-giant-fern',
     0x0200035F: 'temperate-shrub-stones',
     0x02001065: 'temperate-fern-stones',
 }
 
 
 # Exact geometry aliases (the scenery audit's same-geometry-same-texture fits): retail models whose
-# drawn faces, UVs and surfaces equal a bound model's under other part DIDs. They reuse its payload
-# under their own bundle; native collision, scale, scripts and gameplay identity stay their own
-# (0x02001067 has no collision sphere where 0x02001064 has one). 0x010031AF is a bare GfxObj
-# placement of the fern-stones geometry.
+# drawn faces, UVs and surfaces equal a bound model's under other part DIDs. They share the donor's
+# presentation rules. A dedicated mesh takes precedence for the giant fern's larger native scale.
+# Collision, scripts and gameplay identity stay with the original setup.
 EXACT_ALIASES = {
+    0x0100113A: 'academy-yellow-wildflower',
     0x020007D9: 'temperate-small-bent-evergreen-tree',
     0x02001067: 'temperate-world-fern',
     0x02001C36: 'temperate-open-broadleaf-tree',
@@ -321,13 +474,55 @@ def _tree_specs(source, asset, mesh_path, setup_did, recipe, revision, bundle_sl
         raise ValueError('Temperate tree must have original MIT provenance')
     if asset == 'temperate-shrub-stones':
         validate_shrub_stone_surface(source)
+    if setup_did in RAIL_FURNISHINGS:
+        surface = provenance['surface']
+        finish = 'shader' if asset.startswith('ice-star') else 'paint'
+        if asset.startswith('wind-') and _content_sha256(source / surface['post']) != surface['post_sha256']:
+            raise ValueError(asset + ' post finish does not match provenance')
+        if asset.startswith('eagle-') and any(
+                _content_sha256(source / surface[part]) != surface[part + '_sha256'] for part in ('shader', 'relief')):
+            raise ValueError(asset + ' shader or relief does not match provenance')
+        if asset == 'wind-sanamar' and _content_sha256(source / surface['stitch']) != surface['stitch_sha256']:
+            raise ValueError(asset + ' bullion relief does not match provenance')
+        if (_content_sha256(source / surface[finish]) != surface[finish + '_sha256']
+                or _content_sha256(source / (asset + '.mesh.json')) != provenance['promotion']['sha256']):
+            raise ValueError(asset + ' finish or mesh does not match provenance')
+    if setup_did in STAINS or setup_did in WALL_MURALS or setup_did in COVERINGS:
+        surface = provenance['surface']
+        if (_content_sha256(source / surface['atlas']) != surface['atlas_sha256']
+                or _content_sha256(source / (asset + '.mesh.json')) != provenance['promotion']['sha256']):
+            raise ValueError(asset + ' atlas or mesh does not match provenance')
     if (asset == 'academy-low-open-fern' or asset in JUNGLE_FANS.values() or asset in EARLY_FLOWERS.values()
             or asset in FLOWERING_MOUNDS.values() or asset in GIANT_FLOWERS.values()
             or asset in RIBBED_PODS.values() or asset in BANK_PLANTS.values()
             or asset in NATURAL_DEADWOOD.values() or asset in PALE_CLIFFS.values()
-            or setup_did in HANGING_ROOTS or setup_did in TORN_HANGINGS or setup_did in MOSS_BLOCKS):
+            or setup_did in HANGING_ROOTS or setup_did in TORN_HANGINGS or setup_did in MURAL_SLABS
+            or setup_did in MOSS_BLOCKS or setup_did in DUNGEON_PLANTS
+            or setup_did in SCENERY_ASSEMBLIES or setup_did in FORGED_GRATES
+            or setup_did in VOLCANIC_RIMS or setup_did in PIER_TIMBER
+            or setup_did in FORMAL_GARDEN):
         surface = provenance['surface']
-        if (_content_sha256(source / surface['shader']) != surface['shader_sha256']
+        if 'paint' in surface and _content_sha256(source / surface['paint']) != surface['paint_sha256']:
+            raise ValueError(asset + ' paint atlas does not match provenance')
+        if setup_did in MURAL_SLABS and any(
+                _content_sha256(source / surface[part]) != surface[part + '_sha256'] for part in ('relief', 'stone')):
+            raise ValueError(asset + ' relief or frame stone does not match provenance')
+        if setup_did in FORGED_GRATES and _content_sha256(source / surface['hammer']) != surface['hammer_sha256']:
+            raise ValueError(asset + ' hammer relief does not match provenance')
+        if setup_did in VOLCANIC_RIMS and any(
+                _content_sha256(source / surface[tile]) != surface[tile + '_sha256'] for tile in ('wall', 'top', 'horn', 'mottle')):
+            raise ValueError(asset + ' stone tiles do not match provenance')
+        if setup_did in FORMAL_GARDEN and any(
+                _content_sha256(source / surface[tile]) != surface[tile + '_sha256']
+                for tile in ('stone', 'scroll', 'leaf', 'relief') if tile in surface):
+            raise ValueError(asset + ' tiles do not match provenance')
+        if asset in PALE_CLIFFS.values() and (
+                surface.get('paint') != 'stone-detail.png' or surface.get('beds') != 'stone-beds.png'
+                or _content_sha256(source / surface['beds']) != surface.get('beds_sha256')):
+            raise ValueError(asset + ' cliff detail does not match provenance')
+        # Hollow logs wear the existing MossyHollowLogs master directly.
+        existing_bark = (asset == 'hollow-stump' and surface.get('material') == 'M_baked_mossy_hollow_logs')
+        if ((not existing_bark and _content_sha256(source / surface['shader']) != surface['shader_sha256'])
                 or _content_sha256(source / (asset + '.mesh.json')) != provenance['promotion']['sha256']):
             raise ValueError(asset + ' surface or mesh payload does not match provenance')
     if _content_sha256(source / (asset + '.glb')) != provenance['export']['sha256']:
@@ -397,6 +592,19 @@ def build_specs():
         sea_ice = _tree_specs(SOURCE.with_name('SeaIce'), asset, mesh, did, 'mattekar-sea-ice-v1', 1)
         records += sea_ice[0]
         bundles += sea_ice[1]
+    for folder, projections, recipe in (('Stains', STAINS, 'mattekar-stains-v1'),
+                                        ('WallMurals', WALL_MURALS, 'mattekar-wall-murals-v1')):
+        for did, asset in projections.items():
+            mesh = f'/Game/Mattekar/Rendition/WorldArt/{folder}/{asset}/StaticMeshes/{asset}.{asset}'
+            projected = _tree_specs(SOURCE.with_name(folder), asset, mesh, did, recipe, 1)
+            records += projected[0]
+            bundles += projected[1]
+    assemblies = SOURCE.with_name('SceneryAssemblies')
+    for did, asset in SCENERY_ASSEMBLIES.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/SceneryAssemblies/{asset}/StaticMeshes/{asset}.{asset}'
+        parts = _tree_specs(assemblies, asset, mesh, did, 'mattekar-scenery-assemblies-v1', 1)
+        records += parts[0]
+        bundles += parts[1]
     for did, asset in HANGING_ROOTS.items():
         mesh = f'/Game/Mattekar/Rendition/WorldArt/HangingRoots/{asset}/StaticMeshes/{asset}.{asset}'
         roots = _tree_specs(SOURCE.with_name('HangingRoots'), asset, mesh, did, 'mattekar-hanging-roots-v1', 1)
@@ -420,11 +628,54 @@ def build_specs():
                            'silk-screen-d34' if did == 0x02000D34 else None)
         records += silk[0]
         bundles += silk[1]
+    for did, asset in FORGED_GRATES.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/ForgedGrates/{asset}/StaticMeshes/{asset}.{asset}'
+        # The single-part Setup has the same local transform as the bare panel.
+        alias = asset + '-setup' if did == 0x0200063D else None
+        grates = _tree_specs(SOURCE.with_name('ForgedGrates'), asset, mesh, did,
+                             'mattekar-forged-grates-v1', 1, alias)
+        records += grates[0]
+        bundles += grates[1]
+    for did, asset in VOLCANIC_RIMS.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/VolcanicRims/{asset}/StaticMeshes/{asset}.{asset}'
+        rims = _tree_specs(SOURCE.with_name('VolcanicRims'), asset, mesh, did, 'mattekar-volcanic-rims-v1', 1)
+        records += rims[0]
+        bundles += rims[1]
+    for did, asset in PIER_TIMBER.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/PierTimber/{asset}/StaticMeshes/{asset}.{asset}'
+        timber = _tree_specs(SOURCE.with_name('PierTimber'), asset, mesh, did, 'mattekar-pier-timber-v1', 1)
+        records += timber[0]
+        bundles += timber[1]
+    for did, asset in FORMAL_GARDEN.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/FormalGarden/{asset}/StaticMeshes/{asset}.{asset}'
+        garden = _tree_specs(SOURCE.with_name('FormalGarden'), asset, mesh, did, 'mattekar-formal-garden-v1', 1)
+        records += garden[0]
+        bundles += garden[1]
+    for did, asset in RAIL_FURNISHINGS.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/RailFurnishings/{asset}/StaticMeshes/{asset}.{asset}'
+        # Two scenes occur both as bare parts and as whole setups.
+        alias = asset + '-part' if did in (0x01000E76, 0x010036B0) else None
+        rails = _tree_specs(SOURCE.with_name('RailFurnishings'), asset, mesh, did,
+                            'mattekar-rail-furnishings-v1', 1, alias)
+        records += rails[0]
+        bundles += rails[1]
+    for did, asset in COVERINGS.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/Coverings/{asset}/StaticMeshes/{asset}.{asset}'
+        covering = _tree_specs(SOURCE.with_name('Coverings'), asset, mesh, did, 'mattekar-coverings-v1', 1)
+        records += covering[0]
+        bundles += covering[1]
     for did, asset in TORN_HANGINGS.items():
         mesh = f'/Game/Mattekar/Rendition/WorldArt/TornHangings/{asset}/StaticMeshes/{asset}.{asset}'
-        cloth = _tree_specs(SOURCE.with_name('TornHangings'), asset, mesh, did, 'mattekar-torn-hangings-v1', 1)
+        # The red ram also appears directly as a GfxObj, without its Setup.
+        cloth = _tree_specs(SOURCE.with_name('TornHangings'), asset, mesh, did, 'mattekar-torn-hangings-v1', 1,
+                            'ram-fork-part' if did == 0x0100367E else None)
         records += cloth[0]
         bundles += cloth[1]
+    for did, asset in MURAL_SLABS.items():
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/MuralSlabs/{asset}/StaticMeshes/{asset}.{asset}'
+        slab = _tree_specs(SOURCE.with_name('MuralSlabs'), asset, mesh, did, 'mattekar-mural-slabs-v1', 1)
+        records += slab[0]
+        bundles += slab[1]
     for asset, did in (('snow-crag-pair', 0x010036AD), ('snow-crag', 0x010036AE),
                        ('floe-crag-pair', 0x01003A6B), ('floe-bluff-pair', 0x01003A6C),
                        ('floe-crag', 0x01003A6D)):
@@ -516,25 +767,22 @@ def build_specs():
                for setup, asset in (CONIFER_ALIASES | BROADLEAF_ALIASES | MUSHROOM_ALIASES
                                     | JUNGLE_ALIASES | EXACT_ALIASES).items()}
     primary = {setup: (asset, None) for setup, asset in (CORNER_CONIFERS | CORNER_FOLIAGE).items()}
-    for setup, (asset, bundle_slug) in (primary | aliases).items():
+    for setup, (asset, bundle_slug) in (aliases | primary).items():
         mesh = f'/Game/Mattekar/Rendition/WorldArt/TemperateCorner/{asset}/StaticMeshes/{asset}.{asset}'
         revision = (3 if asset == 'academy-strap-leaf-rosette' else
                     2 if asset == 'academy-upright-broadleaf-tree' else
-                    4 if asset == 'temperate-world-fern' else
+                    4 if asset in ('temperate-world-fern', 'temperate-giant-fern') else
                     3 if asset in ('temperate-shrub-stones', 'temperate-fern-stones') else
-                    2 if asset == 'temperate-low-bush' else 1)
+                    2 if asset in ('temperate-low-bush', 'temperate-green-birch',
+                                   'temperate-autumn-birch', 'temperate-small-twin-broadleaf') else 1)
         extra = _tree_specs(SOURCE.with_name('TemperateCorner'), asset, mesh, setup,
                             f'mattekar-{asset}-v{revision}', revision, bundle_slug)
         records += extra[0]
         bundles += extra[1]
-    asset = 'academy-low-open-fern'
-    mesh = f'/Game/Mattekar/Rendition/WorldArt/AcademyFern/{asset}/StaticMeshes/{asset}.{asset}'
-    extra = _tree_specs(SOURCE.with_name('AcademyFern'), asset, mesh, 0x02000254,
-                        'mattekar-academy-low-open-fern-v1', 1)
-    records += extra[0]
-    bundles += extra[1]
-    asset = 'temperate-upright-fern-v1'
-    mesh = f'/Game/Mattekar/Rendition/WorldArt/UprightFern/{asset}/StaticMeshes/{asset}.{asset}'
-    extra = _tree_specs(SOURCE.with_name('UprightFern'), asset, mesh, 0x02000253,
-                        'mattekar-temperate-upright-fern-v1', 1)
-    return records + extra[0], bundles + extra[1]
+    for folder, asset, setup, part, recipe in FERN_BINDINGS:
+        mesh = f'/Game/Mattekar/Rendition/WorldArt/{folder}/{asset}/StaticMeshes/{asset}.{asset}'
+        for model, slug in ((setup, None), (part, f'{asset}-for-{part:08x}')):
+            extra = _tree_specs(SOURCE.with_name(folder), asset, mesh, model, recipe, 1, slug)
+            records += extra[0]
+            bundles += extra[1]
+    return records, bundles

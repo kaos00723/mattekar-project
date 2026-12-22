@@ -9,7 +9,6 @@ namespace AcCore
 {
 	static constexpr uint32_t UiMasterPropertyId = 0x39000001;
 	static constexpr unsigned MaximumUiDescriptorDepth = 64;
-	using FUiPropertyTypes = std::map<uint32_t, EUiPropertyType>;
 
 	template<class ReadEntryType>
 	static bool ReadUiTable(FDatReader& Reader, size_t MinimumEntrySize, ReadEntryType ReadEntry)
@@ -37,7 +36,9 @@ namespace AcCore
 		Reader.Skip(Count * CodeUnitSize);
 	}
 
-	static bool SkipUiStringInfo(FDatReader& Reader, FUiLayoutProperty* OutProperty = nullptr)
+	static bool SkipUiStringVariables(FDatReader& Reader, unsigned Depth);
+
+	static bool SkipUiStringInfo(FDatReader& Reader, FUiLayoutProperty* OutProperty = nullptr, unsigned Depth = 0)
 	{
 		if (Reader.U8() == 1)
 		{
@@ -72,7 +73,50 @@ namespace AcCore
 			SkipUiString(Reader);
 			SkipUiString(Reader);
 		}
-		return Reader.U8() < 23 && Reader.PackedCount() == 0 && Reader.IsValid();
+		return SkipUiStringVariables(Reader, Depth);
+	}
+
+	// The values a string's placeholders take (re/wire/player-description.md), keyed by variable id.
+	static bool SkipUiStringVariables(FDatReader& Reader, unsigned Depth)
+	{
+		if (Depth > 8 || Reader.U8() >= 23)
+		{
+			return false;
+		}
+		const size_t Count = Reader.Count(Reader.PackedCount(), 6);
+		for (size_t Index = 0; Index < Count; ++Index)
+		{
+			Reader.Skip(4); // Table key.
+			const uint16_t Type = Reader.U16();
+			if (Type < 1 || Type > 7)
+			{
+				continue; // Retail makes no value for other types and reads no more of them.
+			}
+			Reader.Skip(6); // The value's own type and variable id.
+			switch (Type)
+			{
+			case 1: // A nested string.
+				if (!SkipUiStringInfo(Reader, nullptr, Depth + 1))
+				{
+					return false;
+				}
+				break;
+			case 2: // Double and its precision.
+				Reader.Skip(10);
+				break;
+			case 3: // Double, precision, digit grouping and base.
+				Reader.Skip(13);
+				break;
+			case 5: // A 64-bit integer, digit grouping and base.
+			case 7:
+				Reader.Skip(11);
+				break;
+			default: // A 64-bit integer.
+				Reader.Skip(8);
+				break;
+			}
+		}
+		return Reader.IsValid();
 	}
 
 	static bool SkipUiProperty(FDatReader& Reader, const FUiPropertyTypes& Types, unsigned Depth);
@@ -103,9 +147,14 @@ namespace AcCore
 		case EUiPropertyType::Enum:
 		case EUiPropertyType::DataFile:
 		case EUiPropertyType::Float:
+		case EUiPropertyType::InstanceId:
+		case EUiPropertyType::Bitfield32:
+		case EUiPropertyType::PropertyName:
 			Reader.Skip(4);
 			break;
 		case EUiPropertyType::Bitfield64:
+		case EUiPropertyType::LongInteger:
+		case EUiPropertyType::TimeStamp:
 			Reader.Skip(8);
 			break;
 		case EUiPropertyType::Vector:
@@ -406,6 +455,25 @@ namespace AcCore
 			OutElements.push_back(std::move(Element));
 			return true;
 		});
+	}
+
+	bool DecodeUiPropertyTypes(const uint8_t* Bytes, size_t Size, FUiPropertyTypes& OutTypes)
+	{
+		OutTypes.clear();
+		FDatReader Reader(Bytes, Size);
+		if (!ReadUiPropertyTypes(Reader, OutTypes))
+		{
+			OutTypes.clear();
+			return false;
+		}
+		return true;
+	}
+
+	bool ReadUiPropertyTypes(FDatContainer& Portal, FUiPropertyTypes& OutTypes)
+	{
+		std::vector<uint8_t> Bytes;
+		OutTypes.clear();
+		return Portal.ReadBytes(UiMasterPropertyId, Bytes) && DecodeUiPropertyTypes(Bytes.data(), Bytes.size(), OutTypes);
 	}
 
 	bool DecodeUiLayoutDat(const uint8_t* LayoutBytes, size_t LayoutSize,

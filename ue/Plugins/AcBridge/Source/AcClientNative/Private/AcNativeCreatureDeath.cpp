@@ -6,7 +6,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "Math/Vector.h"
 
-static constexpr uint32 CorpseDescriptionFlag = 0x2000u;
+static constexpr uint32 DeathCorpseDescriptionFlag = 0x2000u;
 static constexpr double CorpseArrivalWindow = 3.0;
 static constexpr double TerminalFrameGrace = 0.15;
 static constexpr float MaximumCorpseOffsetSquared = 1.5f * 1.5f;
@@ -84,7 +84,7 @@ void FAcNativeCreatureDeath::Observe(const AcCore::FShadowState& World, const Ac
 			const uint16 Instance = Object.Physics.Timestamps[8];
 			// F7DB and duplicate creates refresh the same corpse without making it new.
 			if (Message.bCreatedObjectInstance && Message.Type.Opcode == AcCore::CreateObjectMessageType &&
-				(Object.Weenie.DescriptionFlags & CorpseDescriptionFlag))
+				(Object.Weenie.DescriptionFlags & DeathCorpseDescriptionFlag))
 			{
 				Corpses.Add(Id, {Instance, Now});
 			}

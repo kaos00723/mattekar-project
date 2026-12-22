@@ -355,13 +355,16 @@ bool FAcBridgeReader::ReadTradeSession(uint32& InOutSequence, FAcTradeSessionSta
 	if (NativeLobby)
 	{
 		AcTradeSession* Snapshot = GetScratch().GetTrade();
+		TArray<AcInventoryNode> SelfItems;
+		TArray<AcInventoryNode> PartnerItems;
 		uint32 CompletionCount = 0;
-		if (!NativeEpoch || !NativeLobby->CopyNativeTrade(InOutSequence, *Snapshot, CompletionCount))
+		if (!NativeEpoch ||
+			!NativeLobby->CopyNativeTrade(InOutSequence, *Snapshot, SelfItems, PartnerItems, CompletionCount))
 		{
 			return false;
 		}
 		Snapshot->bridge_epoch = NativeEpoch;
-		if (!DecodeTradeSnapshot(Snapshot, Out))
+		if (!DecodeTradeSnapshot(*Snapshot, SelfItems, PartnerItems, Out))
 		{
 			return false;
 		}

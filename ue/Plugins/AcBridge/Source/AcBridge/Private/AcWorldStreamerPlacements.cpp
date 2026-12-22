@@ -28,6 +28,7 @@
 #include "AcShoJeweler.h"
 #include "AcShoInn.h"
 #include "AcShoSmithPropComponent.h"
+#include "AcCompositePartArt.h"
 #include "AcCragstoneStructures.h"
 #include "AcGeneralStore.h"
 #include "AcAuthoredPropComponent.h"
@@ -40,6 +41,7 @@
 #include "AcHoltburgCommonPropComponent.h"
 #include "AcTownNetworkScrolls.h"
 #include "AcWorldStreamerHelpers.h"
+#include "AcHangingFacing.h"
 #include "AcVolcanicPillarMesh.h"
 #include "AcVolcanicDeadwood.h"
 #include "AcVolcanicGeyser.h"
@@ -701,9 +703,7 @@ const TArray<uint32>& UAcWorldStreamer::DistinctPlacementModels(uint32 CacheKey,
 	TSet<uint32> Seen;
 	for (const FAcScenePlacement& Placement : Placements)
 	{
-		bool bAlreadySeen = false;
-		Seen.Add(Placement.ModelId, &bAlreadySeen);
-		if (!bAlreadySeen) { Entry->Models.Add(Placement.ModelId); }
+		AcCompositePartArt::AddModels(Placement.ModelId, Seen, Entry->Models);
 	}
 	return Entry->Models;
 }
@@ -717,8 +717,10 @@ void UAcWorldStreamer::TouchPlacementMeshResidency(uint32 CacheKey,
 	}
 }
 
-bool UAcWorldStreamer::SceneryAssetsReady(const TArray<FAcScenePlacement>& Placements)
+bool UAcWorldStreamer::SceneryAssetsReady(
+	const TArray<FAcScenePlacement>& Placements, TSet<uint32>& OutAnimatedModels)
 {
+	OutAnimatedModels.Reset();
 	bool bAnyPending = false;
 	TSet<uint32> CheckedModels;
 	for (const FAcScenePlacement& Placement : Placements)
@@ -729,10 +731,26 @@ bool UAcWorldStreamer::SceneryAssetsReady(const TArray<FAcScenePlacement>& Place
 		if (CharacterPresentation != nullptr &&
 			CharacterPresentation->HasRuntimeDefaultAnimation(Placement.ModelId))
 		{
+			// Avoid cooking a second, static copy of every ambient rig. Where a replacement
+			// exists, wait for the active rendition before choosing the batch's motion owner.
+			if (Assets->PlansRemasteredSetupMesh(Placement.ModelId))
+			{
+				UStaticMesh* ResolvedMesh = Assets->ResolveStreamedMesh(Placement.ModelId, &bPending);
+				if (bPending)
+				{
+					bAnyPending = true;
+					continue;
+				}
+				if (!UAcDefaultAnimatedSceneryComponent::AllowsDefaultAnimation(ResolvedMesh))
+				{
+					continue;
+				}
+			}
 			USkeletalMesh* Mesh = nullptr;
 			if (CharacterPresentation->ResolveRuntimeDefaultAnimation(
 					Placement.ModelId, Mesh, &bPending) != nullptr)
 			{
+				OutAnimatedModels.Add(Placement.ModelId);
 				continue;
 			}
 			if (bPending)
@@ -788,7 +806,8 @@ bool UAcWorldStreamer::TouchStreamedResidencyWindow(const TSet<uint32>& DesiredS
 		if (const TArray<FAcScenePlacement>* Placements =
 				ResolvePlacementBlock(Word, State().SceneryBin, State().LandblockScenery))
 		{
-			TouchSceneryMeshResidency(Word, *Placements);
+			// A model with a default rig may be using its authored static mesh this generation.
+			TouchPlacementMeshResidency(Word, *Placements, State().SceneryDistinctModels);
 		}
 		else { bComplete = false; }
 	}
@@ -801,20 +820,6 @@ bool UAcWorldStreamer::TouchStreamedResidencyWindow(const TSet<uint32>& DesiredS
 		}
 	}
 	return bComplete;
-}
-
-void UAcWorldStreamer::TouchSceneryMeshResidency(uint32 LandblockWord,
-	const TArray<FAcScenePlacement>& Placements)
-{
-	for (const uint32 ModelId : DistinctPlacementModels(LandblockWord, Placements, State().SceneryDistinctModels))
-	{
-		if (CharacterPresentation != nullptr &&
-			CharacterPresentation->HasRuntimeDefaultAnimation(ModelId))
-		{
-			continue;
-		}
-		Assets->TouchStreamedSetupMeshResidency(ModelId);
-	}
 }
 
 void UAcWorldStreamer::CancelPendingSceneObjects(uint32 LandblockWord)
@@ -944,15 +949,21 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 			LandblockY * AcLandblockMeters + P.AcPos.Y,
 			P.AcPos.Z);
 		const FVector Location = AcUtil::AcWorldToUe(AcWorld, World);
-		const FQuat Rotation(P.AcRot.X, -P.AcRot.Y, P.AcRot.Z, -P.AcRot.W);
-		const FTransform SpawnTransform(Rotation, Location, FVector(P.Scale));
 		// A static standing inside a building cell is an interior fixture (it keeps its light by
 		// day); its particles still follow retail's outdoor parent cell below.
 		const uint32 ObjectCell = bDatPlacement ? 0 : State().SceneObjectCells.FindCell(LandblockWord, P.PlacementId);
 		const bool bOutdoor = ObjectCell == 0;
+		if (bOutdoor && MeshAsset && AcWorldStreamerPrivate::IsBuriedOutdoorStain(*this, P.ModelId, *MeshAsset, AcWorld, P.Scale))
+		{
+			continue;
+		}
 		// In a surface building's cell the wind does not reach its fire; a dungeon's has its own breeze.
 		bool bCellSeenOutside = false;
 		const bool bFireSheltered = !bOutdoor && TryGetCellSeenOutside(ObjectCell, bCellSeenOutside) && bCellSeenOutside;
+		const FQuat Presentation = !bOutdoor && MeshAsset
+			? AcHangingFacing::PresentationRotation(P, FindEnvCellData(ObjectCell), *MeshAsset) : P.AcRot;
+		const FQuat Rotation(Presentation.X, -Presentation.Y, Presentation.Z, -Presentation.W);
+		const FTransform SpawnTransform(Rotation, Location, FVector(P.Scale));
 		const bool bBasementLight = bOutdoor && Assets->SetupLightDefs.Contains(P.ModelId) &&
 			Placements->ContainsByPredicate([&P](const FAcScenePlacement& Building)
 				{ return AcGeneralStore::IsLightAboveBasement(P, Building); });
@@ -1004,7 +1015,7 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		// authored lights shine through them (see the EnvCell spawn note).
 		Mesh->bCastShadowAsTwoSided = true;
 		if (!bOutdoor) { Mesh->SetReceivesDecals(false); }
-		AcWorldStreamerPrivate::TagSourceModel(*Mesh, P.ModelId);
+		AcWorldStreamerPrivate::ConfigureStaticModel(*Mesh, P.ModelId);
 		if (bDatPlacement)
 		{
 			AcUtil::EnableCameraCollision(Mesh);
@@ -1023,7 +1034,7 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 			? static_cast<UMeshComponent&>(*Animated) : static_cast<UMeshComponent&>(*Mesh);
 		UMeshComponent& Presented = FloatingStone ? *FloatingStone : Source;
 		if (!bOutdoor) { Presented.SetReceivesDecals(false); }
-		AcWorldStreamerPrivate::SelectStaticAmbient(*MeshAsset, *Mesh, Presented, !bOutdoor && TryGetCellSeenOutside(ObjectCell, bCellSeenOutside) && !bCellSeenOutside);
+		AcWorldStreamerPrivate::SelectStaticAmbient(*MeshAsset, P.ModelId, *Mesh, Presented, AcWorldStreamerPrivate::StaticPlaceOf(bOutdoor, !bOutdoor && TryGetCellSeenOutside(ObjectCell, bCellSeenOutside) && !bCellSeenOutside));
 		const bool bAirborneOrbiter = Animated != nullptr && Animated->IsAirborneOrbiter();
 		// Airborne ambient orbiters never wear settled snow in any season (#8466).
 		ApplySurfaceWeatherMaterials(&Presented, LandblockWord,
@@ -1091,8 +1102,8 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		{
 			FinishHoltburgBuilding(*Mesh, P.ModelId, LandblockWord);
 		}
-		// An item's world Setup as a static (a weapon rack) draws its item, yielding to the owners above (#4291).
-		UAcItemReplacementComponent::Attach(*Mesh, P.ModelId, 0, false, false);
+		// An item as a static (a weapon rack) draws its item, yielding to the owners above (#4291, #9069).
+		UAcItemReplacementComponent::AttachStatic(*Mesh, P.ModelId);
 		// A small static outdoors settles onto the ground or the static under it (#4426); one standing in a
 		// building cell settles when its room is built (AttachContainedStaticFits).
 		if (bOutdoor)
@@ -1214,7 +1225,8 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 	}
 	// All meshes must be resident before building. Only the completed actor enters SceneryActors,
 	// so a partial model batch cannot satisfy portal readiness or suppress a later retry.
-	if (!State().PendingSceneryBuilds.Contains(LandblockWord) && !SceneryAssetsReady(*Placements))
+	TSet<uint32> AnimatedModels;
+	if (!State().PendingSceneryBuilds.Contains(LandblockWord) && !SceneryAssetsReady(*Placements, AnimatedModels))
 	{
 		return false;
 	}
@@ -1240,7 +1252,7 @@ bool UAcWorldStreamer::AdvanceScenery(uint32 LandblockWord, double DeadlineSecon
 		Pending->StaticSnowBindings.Reserve(Placements->Num());
 
 		TArray<AcWorldStreamerPrivate::FSceneryBatchGroup> Groups;
-		AcWorldStreamerPrivate::BuildSceneryBatchGroups(*Placements, CharacterPresentation,
+		AcWorldStreamerPrivate::BuildSceneryBatchGroups(*Placements, AnimatedModels,
 			[this](uint32 ModelId)
 			{
 				const UStaticMesh* MeshAsset = Assets ? Assets->ResolveStreamedMesh(ModelId) : nullptr;

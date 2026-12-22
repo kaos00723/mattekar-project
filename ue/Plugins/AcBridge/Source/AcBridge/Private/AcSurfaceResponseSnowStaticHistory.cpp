@@ -39,7 +39,7 @@
 
 namespace
 {
-	constexpr int32 MaxStaticRecords = 16384;
+	constexpr int32 MaxStaticRecords = static_cast<int32>(UAcSurfaceResponseDomain::MaxStaticSpatialPlacements);
 	// P6C reference profiling showed 256 material-history updates every frame consumed 0.45 ms
 	// in a populated town. A 64-record slice keeps the history bounded and convergent while
 	// leaving the surface domain below its 0.25 ms game-thread budget.
@@ -66,14 +66,26 @@ void UAcSurfaceResponseDomain::UpdateStaticSnowHistory()
 	MaintainStaticSnowHistory();
 	if (BoundStaticSnowPlacements.IsEmpty()) { return; }
 
+	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(AcSurface_UpdateStaticHistory);
 	const int32 UpdateCount = FMath::Min(MaxStaticUpdatesPerTick,
 		BoundStaticSnowPlacements.Num());
 	for (int32 Offset = 0; Offset < UpdateCount; ++Offset)
 	{
 		const int32 Index = (StaticUpdateCursor + Offset) % BoundStaticSnowPlacements.Num();
 		const FAcStaticSnowPlacementSample& Placement = BoundStaticSnowPlacements[Index];
-		if (!IsStaticSpatialPlacementAdmitted(Placement)) { continue; }
 		FAcStaticSnowHistory* Record = StaticSnowHistory.Find(Placement.Key);
+		if (!IsStaticSpatialPlacementAdmitted(Placement))
+		{
+			// Left out by the placement budget: follow the live SnowCover rather than wear the last
+			// history it was given for good (#9184). While registrations are still arriving it only
+			// waits its turn and keeps what it shows.
+			if (!bStaticSpatialReconcilePending && Streamer->SetStaticSurfaceSnowHistory(
+				Placement.LandblockWord, Placement.PlacementId, 0.0f, 1) && Record)
+			{
+				Record->Published = -1.0f;
+			}
+			continue;
+		}
 		if (!Record)
 		{
 			while (StaticSnowHistory.Num() >= MaxStaticRecords &&

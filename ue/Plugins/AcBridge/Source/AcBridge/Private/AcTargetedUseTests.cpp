@@ -238,7 +238,7 @@ bool FAcTargetedUseNeedsTargetTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("a useability past int32's range (high bit set) still reads unsigned"),
 		NeedsTarget(Usable(KitIid, TEXT("Kit"), 0, static_cast<int32>(0x80080008u))));
 
-	// F3b: a salvage bag short of its units can't be used (the server's "The material is not complete!").
+	// A salvage bag short of its units: its meter and the server's refusal read differently.
 	using AcTargetedUse::IsIncompleteSalvage;
 	FAcUiInventoryItem Bag = Usable(BagIid, TEXT("Bag"), 0, BagUseability, BagType);
 	Bag.MaxStructure = 100;
@@ -405,11 +405,11 @@ bool FAcTargetedUseRefusalCopyTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// F3b: a salvage bag short of its units shows retail's units meter and is refused before target mode (a
-// double-click sends nothing and arms nothing; the footer says how many units it has). A partly used kit
+// A salvage bag short of its units shows retail's units meter and still picks a target, as in retail; the
+// server decides (#9046). A partly used kit
 // shows its meter too; a full item none. The server's refusal of a use reads plainly in the footer.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcTargetedUseIncompleteSalvageTest,
-	"Mattekar.UI.TargetedUse.IncompleteSalvageRefused",
+	"Mattekar.UI.TargetedUse.IncompleteSalvage",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FAcTargetedUseIncompleteSalvageTest::RunTest(const FString& Parameters)
@@ -450,11 +450,9 @@ bool FAcTargetedUseIncompleteSalvageTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("nor does one with no units"), Dagger->GetFullness() < 0.0f);
 
 	Window.DoubleClick(BagIid);
-	TestEqual(TEXT("the incomplete bag's double-click sends nothing"), Window.Sent.Num(), 0);
-	TestFalse(TEXT("and arms nothing"), Window.TargetedUse->IsArmed());
-	TestEqual(TEXT("the line says why"), Window.Line(),
-		FString(TEXT("The Salvaged Iron isn't a full bag yet (47 of 100 units).")));
-	TestTrue(TEXT("and the footer is the Inventory's own"), Window.Footer().IsEmpty());
+	TestTrue(TEXT("the incomplete bag's double-click asks for a target"), Window.TargetedUse->IsArmed());
+	Window.TargetedUse->Cancel();
+	TestEqual(TEXT("and has sent nothing yet"), Window.Sent.Num(), 0);
 
 	// The server's refusals, in plain words.
 	Window.DoubleClick(KitIid);

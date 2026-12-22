@@ -282,6 +282,17 @@ def canonical_bytes(value, *, max_bytes=MAX_RECORD_BYTES, label="record"):
     return encoded
 
 
+def manifest_io():
+    """ue/Tools/manifest_io: the shared atomic writer, with its Windows replace retry."""
+    tools_dir = str(Path(__file__).resolve().parents[2] / "ue" / "Tools")
+    sys.path.insert(0, tools_dir)
+    try:
+        import manifest_io as module
+    finally:
+        sys.path.remove(tools_dir)
+    return module
+
+
 def publish(path, value, *, max_bytes=MAX_RECORD_BYTES, label="record"):
     """Atomically publish a record through the shared manifest writer.
 
@@ -289,13 +300,7 @@ def publish(path, value, *, max_bytes=MAX_RECORD_BYTES, label="record"):
     in-place writer (ADR 0028 / docs/rendition-authority-v1.md publication rule).
     """
     canonical_bytes(value, max_bytes=max_bytes, label=label)
-    tools_dir = str(Path(__file__).resolve().parents[2] / "ue" / "Tools")
-    sys.path.insert(0, tools_dir)
-    try:
-        import manifest_io
-    finally:
-        sys.path.remove(tools_dir)
-    manifest_io.write_json_atomic(
+    manifest_io().write_json_atomic(
         str(path), value, indent=2, sort_keys=True, allow_nan=False,
         trailing_newline=True, newline="\n", encoding="ascii",
     )

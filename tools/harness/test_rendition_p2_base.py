@@ -436,9 +436,49 @@ class GeneratedBaseTests(unittest.TestCase):
             "expected_class": "/Script/Engine.StaticMesh",
         } for asset in temperate_tree_catalog.HANGING_ROOTS.values())
         expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/SceneryAssemblies/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.SCENERY_ASSEMBLIES.values())
+        expected.extend({
             "object_path": f"/Game/Mattekar/Rendition/WorldArt/TornHangings/{asset}/StaticMeshes/{asset}.{asset}",
             "expected_class": "/Script/Engine.StaticMesh",
-        } for asset in temperate_tree_catalog.TORN_HANGINGS.values())
+        } for asset in set(temperate_tree_catalog.TORN_HANGINGS.values()))
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/MuralSlabs/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.MURAL_SLABS.values())
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/Coverings/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.COVERINGS.values())
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/ForgedGrates/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in dict.fromkeys(temperate_tree_catalog.FORGED_GRATES.values()))
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/VolcanicRims/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.VOLCANIC_RIMS.values())
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/PierTimber/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.PIER_TIMBER.values())
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/FormalGarden/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.FORMAL_GARDEN.values())
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/RailFurnishings/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in dict.fromkeys(temperate_tree_catalog.RAIL_FURNISHINGS.values()))
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/Stains/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.STAINS.values())
+        expected.extend({
+            "object_path": f"/Game/Mattekar/Rendition/WorldArt/WallMurals/{asset}/StaticMeshes/{asset}.{asset}",
+            "expected_class": "/Script/Engine.StaticMesh",
+        } for asset in temperate_tree_catalog.WALL_MURALS.values())
         expected.extend({
             "object_path": f"/Game/Mattekar/Rendition/WorldArt/BankPlants/{asset}/StaticMeshes/{asset}.{asset}",
             "expected_class": "/Script/Engine.StaticMesh",

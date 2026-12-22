@@ -9,7 +9,8 @@
 
 static int32 NativeCreationIndex(int32 Index, size_t Count)
 {
-	return Index >= 0 && static_cast<size_t>(Index) < Count ? Index : 0;
+	// Retail holds -1 for a list the DAT leaves empty.
+	return Index >= 0 && static_cast<size_t>(Index) < Count ? Index : Count ? 0 : -1;
 }
 
 bool FAcPreWorldNativeCreation::Open(const FString& Directory, bool bAllowExpansion,
@@ -74,53 +75,42 @@ bool FAcPreWorldNativeCreation::Refit(AcCore::FCharacterCreation& InOutChoice, b
 	{
 		if (bOptional && Clothing.Style == -1)
 		{
-			return true;
+			return;
 		}
 		Clothing.Style = NativeCreationIndex(Clothing.Style, Styles.size());
-		if (Styles.empty())
+		const std::vector<uint32> Offered = Styles.empty() ? std::vector<uint32>()
+			: Tables.GetClothingColors(Gender, Styles[Clothing.Style]);
+		if (std::find(Offered.begin(), Offered.end(), Clothing.PaletteTemplateId) == Offered.end())
 		{
-			return false;
+			Clothing.PaletteTemplateId = Offered.empty() ? 0u : Offered.front();
 		}
-		const auto Found = Tables.ClothingPaletteTemplates.find(Styles[Clothing.Style].ClothingTableId);
-		if (Found == Tables.ClothingPaletteTemplates.end() || Found->second.empty())
-		{
-			return false;
-		}
-		if (std::find(Found->second.begin(), Found->second.end(), Clothing.PaletteTemplateId) == Found->second.end())
-		{
-			const auto Offered = std::find_if(Gender.ClothingColors.begin(), Gender.ClothingColors.end(), [&](uint32 Key)
-			{
-				return std::find(Found->second.begin(), Found->second.end(), Key) != Found->second.end();
-			});
-			if (Offered == Gender.ClothingColors.end())
-			{
-				return false;
-			}
-			Clothing.PaletteTemplateId = *Offered;
-		}
-		return true;
 	};
-	if (!RefitClothing(InOutChoice.Headgear, Gender.Headgear, true) ||
-		!RefitClothing(InOutChoice.Shirt, Gender.Shirts, false) ||
-		!RefitClothing(InOutChoice.Trousers, Gender.Trousers, false) ||
-		!RefitClothing(InOutChoice.Footwear, Gender.Footwear, false))
-	{
-		return false;
-	}
+	RefitClothing(InOutChoice.Headgear, Gender.Headgear, true);
+	RefitClothing(InOutChoice.Shirt, Gender.Shirts, false);
+	RefitClothing(InOutChoice.Trousers, Gender.Trousers, false);
+	RefitClothing(InOutChoice.Footwear, Gender.Footwear, false);
 	if (InOutChoice.StartingArea >= Tables.CharacterGeneration.StartingAreas.size() ||
 		(!Rules.bAllowHeritageFourAndSanamar &&
 		 Tables.CharacterGeneration.StartingAreas[InOutChoice.StartingArea].Name == "Sanamar") || bResetStartingArea)
 	{
-		const auto Area = std::find_if(Heritage->PrimaryStartingAreas.begin(), Heritage->PrimaryStartingAreas.end(), [&](int32 Id)
+		const int32 AreaCount = static_cast<int32>(Tables.CharacterGeneration.StartingAreas.size());
+		const auto IsOffered = [&](int32 Id)
 		{
-			return Id >= 0 && static_cast<size_t>(Id) < Tables.CharacterGeneration.StartingAreas.size() &&
+			return Id >= 0 && Id < AreaCount &&
 				(Rules.bAllowHeritageFourAndSanamar || Tables.CharacterGeneration.StartingAreas[Id].Name != "Sanamar");
-		});
-		if (Area == Heritage->PrimaryStartingAreas.end())
+		};
+		const auto Area = std::find_if(Heritage->PrimaryStartingAreas.begin(), Heritage->PrimaryStartingAreas.end(), IsOffered);
+		// A heritage without a town of its own starts in the first one there is.
+		int32 Chosen = Area != Heritage->PrimaryStartingAreas.end() ? *Area : 0;
+		while (Chosen < AreaCount && !IsOffered(Chosen))
+		{
+			++Chosen;
+		}
+		if (Chosen >= AreaCount)
 		{
 			return false;
 		}
-		InOutChoice.StartingArea = static_cast<uint32>(*Area);
+		InOutChoice.StartingArea = static_cast<uint32>(Chosen);
 	}
 	return true;
 }
@@ -169,10 +159,11 @@ bool FAcPreWorldNativeCreation::Apply(const AcPreWorldCreationProposal& Proposal
 	{
 		Next.Attributes[Index] = static_cast<int32>(Proposal.attributes[Index]);
 	}
-	Next.Skills.clear();
+	// A server's table may have skills past the proposal's last slot; those keep their level.
+	Next.Skills.resize(FMath::Max<size_t>(Next.Skills.size(), Proposal.skill_count), AcCore::ECreationSkill::Undefined);
 	for (uint32 Index = 0; Index < Proposal.skill_count; ++Index)
 	{
-		Next.Skills.push_back(static_cast<AcCore::ECreationSkill>(Proposal.skill_levels[Index]));
+		Next.Skills[Index] = static_cast<AcCore::ECreationSkill>(Proposal.skill_levels[Index]);
 	}
 	const bool bHeritageChanged = Next.Heritage != Choice.Heritage;
 	const bool bResetBuild = bHeritageChanged || bChooseProfession;

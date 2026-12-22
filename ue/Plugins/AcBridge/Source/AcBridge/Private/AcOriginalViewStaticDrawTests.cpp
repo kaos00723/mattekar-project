@@ -11,9 +11,15 @@
 #include "AcParticleTestWorld.h"
 #include "AcRuntimeMaterialBinding.h"
 #include "Engine/Texture2D.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "Materials/Material.h"
+#include "Misc/App.h"
 #include "Misc/AutomationTest.h"
+#include "RenderingThread.h"
+#include "RHIGlobals.h"
 #include "Templates/UniquePtr.h"
+#include "TextureResource.h"
+#include "UObject/StrongObjectPtrTemplates.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcOriginalViewParticleClipmapTest,
 	"Mattekar.OriginalView.Scene.ParticleClipmap",
@@ -440,6 +446,170 @@ bool FAcOriginalViewPlacedClipmapAddressTest::RunTest(const FString&)
 	CheckAddress(TEXT("unit tile clamps at its edges"), FVector2f(0.0f, 1.0f), true);
 	CheckAddress(TEXT("U outside the tile selects wrap"), FVector2f(1.5f, 1.0f), false);
 	CheckAddress(TEXT("V outside the tile selects wrap"), FVector2f(0.0f, -0.25f), false);
+
+	// #9237: a landblock static has the same clip-map pass with no room. Seen from indoors, it keeps the landscape's fog.
+	Data.Vertices[3].Uv = FVector2f(0.0f, 1.0f);
+	FString Error;
+	const UStaticMesh* Mesh = FAcRuntimeStaticMesh::CreateTransient(Fixture.GetWorld(), Data,
+		UMaterial::GetDefaultMaterial(MD_Surface), Error);
+	if (!TestNotNull(TEXT("outdoor clip-map mesh"), Mesh))
+	{
+		AddError(Error);
+		return false;
+	}
+	AcOriginalView::FFrame Frame;
+	Frame.bActorFogValid = true;
+	const AcOriginalViewScenePrivate::FOriginalViewRoomLighting Room;
+	uint32 Missing = 0;
+	for (const AcOriginalViewScenePrivate::FOriginalViewRoomLighting* Lighting : {&Room, static_cast<decltype(&Room)>(nullptr)})
+	{
+		AcOriginalViewScenePrivate::AppendOriginalViewGeometry(*Mesh, FTransform::Identity,
+			FVector::ZeroVector, Frame, Missing, Resolve, Lighting);
+	}
+	if (TestEqual(TEXT("indoor and outdoor clip maps submitted"), Frame.Draws.Num(), 2))
+	{
+		TestEqual(TEXT("both take the deferred alpha reference"), Frame.Draws[1].AlphaReference, Frame.Draws[0].AlphaReference);
+		TestEqual(TEXT("both take the deferred queue"), Frame.Draws[1].DeferredQueue, Frame.Draws[0].DeferredQueue);
+		TestEqual(TEXT("a room's clip map takes actor fog"), Frame.Draws[0].Fog, AcOriginalView::EFogSource::Actor);
+		TestEqual(TEXT("an outdoor clip map keeps landscape fog"), Frame.Draws[1].Fog, AcOriginalView::FDraw{}.Fog);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcOriginalViewClipmapAddressPixelsTest,
+	"Mattekar.OriginalView.Scene.ClipmapAddressPixels",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcOriginalViewClipmapAddressPixelsTest::RunTest(const FString&)
+{
+	// #9186: a DXT5 clip map (the iron grate, GfxObj 0x010018E0) chose wrap for its tiled UVs, then the rasterizer
+	// clamped it anyway. Only drawn pixels show the sampler, so this needs a process that can render.
+	if (!FApp::CanEverRender() || GUsingNullRHI)
+	{
+		AddInfo(TEXT("The clip-map address comparison requires a rendering RHI."));
+		return true;
+	}
+	TStrongObjectPtr<UTexture2D> Texture(UTexture2D::CreateTransient(8, 8, PF_DXT5));
+	if (!TestNotNull(TEXT("compressed clip-map texture"), Texture.Get()))
+	{
+		return false;
+	}
+	Texture->SRGB = false;
+	// Two rows of two opaque blocks: the left half of the tile is red, the right half blue.
+	constexpr uint8 Red[] = {255, 255, 0, 0, 0, 0, 0, 0, 0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0};
+	constexpr uint8 Blue[] = {255, 255, 0, 0, 0, 0, 0, 0, 0x1F, 0x00, 0x1F, 0x00, 0, 0, 0, 0};
+	FTexture2DMipMap& Mip = Texture->GetPlatformData()->Mips[0];
+	uint8* Blocks = static_cast<uint8*>(Mip.BulkData.Lock(LOCK_READ_WRITE));
+	for (int32 Block = 0; Block < 4; ++Block)
+	{
+		FMemory::Memcpy(Blocks + Block * 16, Block % 2 == 0 ? Red : Blue, 16);
+	}
+	Mip.BulkData.Unlock();
+	Texture->UpdateResource();
+	// The same tile as an indexed source image decodes.
+	TStrongObjectPtr<UTexture2D> Indexed(UTexture2D::CreateTransient(8, 8, PF_B8G8R8A8));
+	if (!TestNotNull(TEXT("indexed clip-map texture"), Indexed.Get()))
+	{
+		return false;
+	}
+	Indexed->SRGB = false;
+	FTexture2DMipMap& IndexedMip = Indexed->GetPlatformData()->Mips[0];
+	FColor* Texels = static_cast<FColor*>(IndexedMip.BulkData.Lock(LOCK_READ_WRITE));
+	for (int32 Texel = 0; Texel < 64; ++Texel)
+	{
+		Texels[Texel] = Texel % 8 < 4 ? FColor(255, 0, 0) : FColor(0, 0, 255);
+	}
+	IndexedMip.BulkData.Unlock();
+	Indexed->UpdateResource();
+	FlushRenderingCommands();
+
+	const FIntPoint Size(64, 8);
+	TStrongObjectPtr<UTextureRenderTarget2D> Target(NewObject<UTextureRenderTarget2D>());
+	Target->bForceLinearGamma = true;
+	Target->InitCustomFormat(Size.X, Size.Y, PF_B8G8R8A8, true);
+	Target->UpdateResourceImmediate(false);
+	FTextureRenderTargetResource* Resource = Target->GameThread_GetRenderTargetResource();
+	if (!TestNotNull(TEXT("clip-map render target"), Resource))
+	{
+		return false;
+	}
+
+	AcParticleComponentTestPrivate::FScopedParticleWorld Fixture;
+	constexpr float HalfSize = 50.0f;
+	// Placed in a room, from the scenery archive, or placed outdoors on a landblock (#9205).
+	enum class ESource { Placed, Scenery, Landblock };
+	const auto CheckPixel = [&](const TCHAR* Label, UTexture2D* Image, ESource Source, float Tiles,
+		int32 Column, const FColor& Expected)
+	{
+		FAcRuntimeStaticMeshData Data = AcParticleComponentTestPrivate::MakeCameraFacingQuad(HalfSize);
+		Data.Vertices[1].Uv = FVector2f(Tiles, 0.0f);
+		Data.Vertices[2].Uv = FVector2f(Tiles, 1.0f);
+		Data.Vertices[3].Uv = FVector2f(0.0f, 1.0f);
+		FString Error;
+		const UStaticMesh* Mesh = FAcRuntimeStaticMesh::CreateTransient(Fixture.GetWorld(), Data,
+			UMaterial::GetDefaultMaterial(MD_Surface), Error);
+		if (!TestNotNull(TEXT("clip-map mesh"), Mesh))
+		{
+			AddError(Error);
+			return;
+		}
+		const auto Resolve = [&](int32, FAcRuntimeMaterialBindingData& OutBinding,
+			UTexture2D*& OutTexture, AcOriginalView::FDraw&)
+		{
+			OutBinding.SurfaceType = AcOriginalView::ClipmapSurface;
+			OutBinding.BlendMode = EAcRuntimeMaterialBlendMode::Masked;
+			OutBinding.TextureSourceId = 0x06003E5D;
+			OutBinding.TextureVariant = Source == ESource::Placed ? AcOriginalView::PlacedClipmapTextureVariant : 0;
+			OutTexture = Image;
+			return true;
+		};
+		AcOriginalView::FFrame Frame;
+		uint32 Missing = 0;
+		AcOriginalViewScenePrivate::AppendOriginalViewGeometry(*Mesh, FTransform::Identity, FVector::ZeroVector,
+			Frame, Missing, Resolve, nullptr, nullptr, Source == ESource::Scenery);
+		if (!TestEqual(TEXT("clip-map submitted"), Frame.Draws.Num(), 1))
+		{
+			return;
+		}
+		Frame.Size = Size;
+		Frame.TextureFiltering = AcOriginalView::ETextureFiltering::Bilinear;
+		// The quad's Y and Z fill the target, left to right along U.
+		Frame.ViewProjection = FMatrix44f(FPlane4f(0, 0, 0, 0), FPlane4f(1.0f / HalfSize, 0, 0, 0),
+			FPlane4f(0, 1.0f / HalfSize, 0, 0), FPlane4f(0, 0, 0.5f, 1));
+		Frame.Draws[0].Emissive = 1.0f;
+		Frame.Draws[0].bCullClockwise = false;
+		ENQUEUE_RENDER_COMMAND(AcClipmapPixels)(
+			[Resource, Frame = MoveTemp(Frame)](FRHICommandListImmediate& Commands)
+			{
+				AcOriginalView::Draw(Commands, Resource->GetRenderTargetTexture(), Frame);
+			});
+		TArray<FColor> Pixels;
+		FReadSurfaceDataFlags Flags(RCM_UNorm);
+		Flags.SetLinearToGamma(false);
+		if (!TestTrue(TEXT("clip-map target can be read back"),
+			Resource->ReadPixels(Pixels, Flags) && Pixels.Num() == Size.X * Size.Y))
+		{
+			return;
+		}
+		const FColor Pixel = Pixels[(Size.Y / 2) * Size.X + Column];
+		TestTrue(FString::Printf(TEXT("%s: %s, expected %s"), Label, *Pixel.ToString(), *Expected.ToString()),
+			FMath::Abs(Pixel.R - Expected.R) <= 1 && FMath::Abs(Pixel.B - Expected.B) <= 1);
+	};
+	// Column 40 of two tiles is a quarter into the second one: its red half when the image repeats, the stretched
+	// blue edge when it does not. The last column of one tile would blend in the red of a repeat.
+	CheckPixel(TEXT("a tiled placed section repeats"), Texture.Get(), ESource::Placed, 2.0f, 40, FColor(255, 0, 0));
+	CheckPixel(TEXT("a tiled scenery section repeats"), Texture.Get(), ESource::Scenery, 2.0f, 40, FColor(255, 0, 0));
+	CheckPixel(TEXT("a single placed tile clamps at its edge"), Texture.Get(), ESource::Placed, 1.0f, 63, FColor(0, 0, 255));
+	CheckPixel(TEXT("a single scenery tile clamps at its edge"), Texture.Get(), ESource::Scenery, 1.0f, 63, FColor(0, 0, 255));
+	CheckPixel(TEXT("a tiled indexed scenery section repeats"), Indexed.Get(), ESource::Scenery, 2.0f, 40, FColor(255, 0, 0));
+	CheckPixel(TEXT("a single indexed scenery tile clamps at its edge"), Indexed.Get(), ESource::Scenery, 1.0f, 63,
+		FColor(0, 0, 255));
+	CheckPixel(TEXT("a tiled landblock section repeats"), Texture.Get(), ESource::Landblock, 2.0f, 40, FColor(255, 0, 0));
+	CheckPixel(TEXT("a single landblock tile clamps at its edge"), Texture.Get(), ESource::Landblock, 1.0f, 63,
+		FColor(0, 0, 255));
+	CheckPixel(TEXT("a tiled indexed landblock section repeats"), Indexed.Get(), ESource::Landblock, 2.0f, 40, FColor(255, 0, 0));
+	CheckPixel(TEXT("a single indexed landblock tile clamps at its edge"), Indexed.Get(), ESource::Landblock, 1.0f, 63,
+		FColor(0, 0, 255));
 	return true;
 }
 

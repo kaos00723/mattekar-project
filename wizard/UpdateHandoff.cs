@@ -40,10 +40,23 @@ public static class UpdateHandoff
         UpdaterManifest updater = PlayerRelease.ParseUpdater(bytes, pointer);
         string directory = StagingDirectory(root, pointer.Version);
         RemoveStaged(root, keep: pointer.Version);
+        CacheAccess.CleanUpSetAsideDirectories(directory);
         PlayerReleaseManifest files = new(pointer.Version, "", pointer.Rehearsal,
                                           updater.Files.Sum(file => file.Size), updater.Files);
-        DownloadSummary summary = await installer.DownloadAsync(new ReleasePlan(baseUri, pointer, files, bytes),
-                                                                directory, ChannelInstaller.DefaultWorkers, ct, seed);
+        ReleasePlan plan = new(baseUri, pointer, files, bytes);
+        DownloadSummary summary;
+        try
+        {
+            summary = await installer.DownloadAsync(plan, directory, ChannelInstaller.DefaultWorkers, ct, seed);
+        }
+        catch (Exception exception) when (CacheAccess.IsAccessDenied(exception))
+        {
+            if (!CacheAccess.SetAsideDirectory(directory))
+            {
+                directory = Path.Combine(StagingRoot(root), $"{pointer.Version}-{Guid.NewGuid():N}");
+            }
+            summary = await installer.DownloadAsync(plan, directory, ChannelInstaller.DefaultWorkers, ct, seed);
+        }
         return (ChannelInstaller.TargetPath(directory, updater.Entry), summary);
     }
 
@@ -75,7 +88,16 @@ public static class UpdateHandoff
         {
             return;
         }
-        foreach (string folder in Directory.EnumerateDirectories(staging))
+        IEnumerable<string> folders;
+        try
+        {
+            folders = Directory.EnumerateDirectories(staging).ToArray();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+        foreach (string folder in folders)
         {
             if (keep is not null && Path.GetFileName(folder).Equals(keep, StringComparison.OrdinalIgnoreCase))
             {

@@ -26,9 +26,10 @@ bool FAcNativeSessionWorker::CopyCharacter(uint32& InOutRevision, FAcNativeChara
 void FAcNativeSessionWorker::ObserveCharacterLocked(const AcCore::FInboundMessage& Message)
 {
 	const AcCore::FQualityDelta* Delta = std::get_if<AcCore::FQualityDelta>(&Message.Payload);
+	const AcCore::FPrivateQualityUpdate* Stat = std::get_if<AcCore::FPrivateQualityUpdate>(&Message.Payload);
 	const uint32 CharacterId = WorldState.GetPlayerId();
 	if (std::holds_alternative<AcCore::FPlayerDescription>(Message.Payload) ||
-		std::holds_alternative<AcCore::FPrivateQualityUpdate>(Message.Payload) ||
+		(Stat && Stat->ObjectId.value_or(CharacterId) == CharacterId) ||
 		(Delta && CharacterId && Delta->ObjectId.value_or(CharacterId) == CharacterId) ||
 		std::holds_alternative<AcCore::FMagicCombatEvent>(Message.Payload))
 	{

@@ -132,6 +132,44 @@ namespace AcFarTerrainMesh
 		return 0.0f;
 	}
 
+	float WoodlandConiferShare(uint16 TerrainWord, double NorthM, float HeightM)
+	{
+		const uint8 Type = static_cast<uint8>((TerrainWord >> 2) & 0x1fu);
+		const uint8 Slot = static_cast<uint8>(TerrainWord >> 11);
+		// AC Region scenery slots (matched to AcAutumnGround::WoodlandVertex):
+		// slots 10..13 on grassland/woods are dense fir/pine; slot 9 is mixed; 1..8/28/30 are broadleaf.
+		if (Type == 1 || Type == 3 || Type == 9)
+		{
+			if (Slot >= 10 && Slot <= (Type == 9 ? 13 : 12))
+			{
+				return 0.92f;
+			}
+			if (Slot == 9)
+			{
+				return 0.52f;
+			}
+			if ((Slot >= 1 && Slot <= 7) || (Type == 9 && Slot == 8) ||
+				(Type != 9 && Slot == 28) || (Type == 3 && Slot == 30))
+			{
+				// High elevation or far-north broadleaf stands blend in a touch of mountain pine.
+				const float AlpineMix = FMath::Clamp((HeightM - 65.0f) / 110.0f, 0.0f, 1.0f) * 0.35f;
+				return 0.10f + AlpineMix;
+			}
+		}
+		// ForestFloor (21) and marsh scrub (4): blend conifer share naturally with elevation and northern latitude.
+		const float ElevShare = FMath::Clamp((HeightM - 35.0f) / 95.0f, 0.0f, 1.0f);
+		const float NorthShare = FMath::Clamp((static_cast<float>(NorthM) - 24000.0f) / 16000.0f, 0.0f, 1.0f);
+		return FMath::Clamp(0.24f + ElevShare * 0.48f + NorthShare * 0.28f, 0.15f, 0.94f);
+	}
+
+	static float CellHash01(int32 X, int32 Y, uint32 Salt)
+	{
+		uint32 H = static_cast<uint32>(X) * 374761393u + static_cast<uint32>(Y) * 668265263u + Salt * 2246822519u;
+		H = (H ^ (H >> 13)) * 1274126177u;
+		H ^= (H >> 16);
+		return static_cast<float>(H & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
+	}
+
 	FLinearColor TypeColor(uint8 Type)
 	{
 		return FLinearColor::FromSRGBColor(MattekarMapRuntimePrivate::TerrainColor(Type));
@@ -430,6 +468,206 @@ namespace AcFarTerrainMesh
 				const uint8 FeatureA = bIsSea ? 255 : (bIsWater ? 128 : 0);
 				OutMaps.AlbedoFeaturePixels[PixelIdx] = FColor(BaseCol.R, BaseCol.G, BaseCol.B, FeatureA);
 			}
+		}
+	}
+
+	void BuildForestCards(int32 TileX, int32 TileY, uint64 Drawn, FVertexWordSampler SampleWord,
+		FCoverAffinity CoverAffinity, FSpringArid SpringArid, FWinterShelter WinterShelter, FForestCardsMesh& Out)
+	{
+		Out = FForestCardsMesh{};
+		if (Drawn == 0)
+		{
+			return;
+		}
+		constexpr int32 Pad = 2;
+		constexpr int32 GridDim = MapResolution + Pad * 2;
+		TArray<float> Heights;
+		TArray<uint16> Words;
+		TArray<uint8> Valid;
+		Heights.SetNumZeroed(GridDim * GridDim);
+		Words.SetNumZeroed(GridDim * GridDim);
+		Valid.SetNumZeroed(GridDim * GridDim);
+
+		const int32 FineOriginX = TileX * TileBlocks * 8;
+		const int32 FineOriginY = TileY * TileBlocks * 8;
+		for (int32 GX = 0; GX < GridDim; ++GX)
+		{
+			for (int32 GY = 0; GY < GridDim; ++GY)
+			{
+				const int32 Idx = GX * GridDim + GY;
+				Valid[Idx] = SampleFineGrid(FineOriginX + GX - Pad, FineOriginY + GY - Pad,
+					SampleWord, Heights[Idx], Words[Idx]) ? 1 : 0;
+			}
+		}
+
+		const auto GridIdx = [](int32 I, int32 J) { return (I + Pad) * GridDim + (J + Pad); };
+		const auto HeightAt = [&](int32 I, int32 J, float Fallback) -> float
+		{
+			const int32 Idx = GridIdx(I, J);
+			return Valid[Idx] ? Heights[Idx] : Fallback;
+		};
+		const auto CanopyAt = [&](int32 I, int32 J) -> float
+		{
+			const int32 Idx = GridIdx(I, J);
+			return Valid[Idx] ? WoodlandCanopy(Words[Idx]) : 0.0f;
+		};
+
+		// Walk drawn landblocks on a 48 m (2-cell) lattice with deterministic jitter so stands never form rows.
+		// Convex hill crests and woodland borders get dense coverage so distant skylines read as real forests.
+		Out.Positions.Reserve(2048);
+		Out.Normals.Reserve(2048);
+		Out.Colors.Reserve(2048);
+		Out.CardUV.Reserve(2048);
+		Out.CardMeta.Reserve(2048);
+		Out.CardHeight.Reserve(2048);
+		Out.Triangles.Reserve(3072);
+
+		constexpr float BaseSinkCm = 240.0f;
+		for (int32 LocalX = 0; LocalX < TileBlocks; ++LocalX)
+		{
+			for (int32 LocalY = 0; LocalY < TileBlocks; ++LocalY)
+			{
+				if ((Drawn & (1ull << (LocalX * TileBlocks + LocalY))) == 0)
+				{
+					continue;
+				}
+				const int32 I0 = LocalX * 8;
+				const int32 J0 = LocalY * 8;
+				for (int32 SubX = 1; SubX < 8; SubX += 2)
+				{
+					for (int32 SubY = 1; SubY < 8; SubY += 2)
+					{
+						const int32 I = I0 + SubX;
+						const int32 J = J0 + SubY;
+						const int32 Idx = GridIdx(I, J);
+						if (!Valid[Idx])
+						{
+							continue;
+						}
+						const uint16 Word = Words[Idx];
+						const float Canopy = WoodlandCanopy(Word);
+						if (Canopy < 0.40f)
+						{
+							continue;
+						}
+						const float H = Heights[Idx];
+						const float SlopeX = (HeightAt(I + 1, J, H) - HeightAt(I - 1, J, H)) / (2.0f * CellStepCm);
+						const float SlopeY = -(HeightAt(I, J + 1, H) - HeightAt(I, J - 1, H)) / (2.0f * CellStepCm);
+						const FVector Normal = FVector(-SlopeX, -SlopeY, 1.0).GetSafeNormal();
+						// Skip sheer cliff faces where distant trees would jut out of rock walls.
+						if (Normal.Z < 0.68)
+						{
+							continue;
+						}
+
+						// Ridge convexity over 48 m ring + forest-boundary detection.
+						const float Avg48 = 0.25f * (
+							HeightAt(I - 2, J, H) + HeightAt(I + 2, J, H) +
+							HeightAt(I, J - 2, H) + HeightAt(I, J + 2, H));
+						const float DeltaMeters = (H - Avg48) / AcUtil::AcToUe;
+						const float RidgeExposure = FMath::Clamp(0.5f + DeltaMeters / 12.0f, 0.0f, 1.0f);
+						const bool bIsRidge = DeltaMeters > 0.8f;
+						const bool bIsForestEdge =
+							CanopyAt(I - 2, J) < 0.20f || CanopyAt(I + 2, J) < 0.20f ||
+							CanopyAt(I, J - 2) < 0.20f || CanopyAt(I, J + 2) < 0.20f;
+
+						const int32 GlobalI = FineOriginX + I;
+						const int32 GlobalJ = FineOriginY + J;
+						const float KeepRoll = CellHash01(GlobalI, GlobalJ, 11u);
+						const float KeepProb = (bIsRidge || bIsForestEdge)
+							? FMath::Lerp(0.76f, 0.96f, Canopy)
+							: FMath::Lerp(0.36f, 0.62f, Canopy);
+						if (KeepRoll > KeepProb)
+						{
+							continue;
+						}
+
+						const float JitterI = (CellHash01(GlobalI, GlobalJ, 23u) - 0.5f) * 1.15f;
+						const float JitterJ = (CellHash01(GlobalI, GlobalJ, 37u) - 0.5f) * 1.15f;
+						const float LocalPosX = (static_cast<float>(I) + JitterI) * CellStepCm;
+						const float LocalPosY = -(static_cast<float>(J) + JitterJ) * CellStepCm;
+						// Approximate jittered ground height via local tangent slope so cards hug slopes cleanly.
+						const float LocalPosZ = H + (JitterI * CellStepCm) * SlopeX + (-JitterJ * CellStepCm) * SlopeY;
+
+						const double EastM = static_cast<double>(GlobalI + JitterI) * (AcUtil::AcLandblockMeters / 8.0);
+						const double NorthM = static_cast<double>(GlobalJ + JitterJ) * (AcUtil::AcLandblockMeters / 8.0);
+						const float HeightM = LocalPosZ / AcUtil::AcToUe;
+						const uint8 Type = static_cast<uint8>((Word >> 2) & 0x1fu);
+
+						const float ConiferShare = WoodlandConiferShare(Word, NorthM, HeightM);
+						const float Seed = CellHash01(GlobalI, GlobalJ, 53u) * 97.0f;
+						const float AngleRad = CellHash01(GlobalI, GlobalJ, 71u) * UE_PI;
+						const float SizeRoll = CellHash01(GlobalI, GlobalJ, 89u);
+						const float WidthRoll = CellHash01(GlobalI, GlobalJ, 107u);
+
+						// Multi-tree copse dimensions: 36..50 m wide x 13.5..21.5 m tall (scaled by canopy density).
+						const float HalfWidthCm = FMath::Lerp(1800.0f, 2500.0f, WidthRoll) * FMath::Lerp(0.86f, 1.06f, Canopy);
+						const float HeightCm = FMath::Lerp(1350.0f, 2150.0f, SizeRoll) * FMath::Lerp(0.82f, 1.08f, Canopy);
+						const float BottomZ = LocalPosZ - BaseSinkCm;
+						const float TopZ = LocalPosZ + HeightCm;
+						const float TotalSpanCm = HeightCm + BaseSinkCm;
+
+						const float Affinity = CoverAffinity(Type);
+						const float Shelter = Affinity > 0.0f ? WinterShelter(EastM, NorthM) : 0.0f;
+						const float Arid = SpringArid(EastM, NorthM);
+						const float Open = AcAutumnGround::OpenAt(EastM, NorthM);
+						const float SiteCover = AcSeasonSiteCover(Affinity * (1.0f - Shelter), static_cast<float>(NorthM), HeightM);
+						const float AutumnExposure = Open * AcAutumnExposure(Arid);
+						const FLinearColor CardColor(Canopy, AutumnExposure, RidgeExposure,
+							AcSeasonClamp01(SiteCover) * AcSeasonWinterSlopeMean(static_cast<float>(Normal.Z)));
+
+						// Emit 2 crossed vertical quads (90 deg apart) so the copse has solid silhouette from every angle.
+						for (int32 Plane = 0; Plane < 2; ++Plane)
+						{
+							const float PlaneAngle = AngleRad + static_cast<float>(Plane) * (UE_HALF_PI);
+							const FVector Axis(FMath::Cos(PlaneAngle), FMath::Sin(PlaneAngle), 0.0);
+							const FVector PlaneNormal(-Axis.Y, Axis.X, 0.0);
+							const FVector LeftBase(LocalPosX - Axis.X * HalfWidthCm, LocalPosY - Axis.Y * HalfWidthCm, BottomZ);
+							const FVector RightBase(LocalPosX + Axis.X * HalfWidthCm, LocalPosY + Axis.Y * HalfWidthCm, BottomZ);
+							const FVector RightTop(RightBase.X, RightBase.Y, TopZ);
+							const FVector LeftTop(LeftBase.X, LeftBase.Y, TopZ);
+
+							const int32 V0 = Out.Positions.Add(LeftBase);
+							Out.Positions.Add(RightBase);
+							Out.Positions.Add(RightTop);
+							Out.Positions.Add(LeftTop);
+
+							Out.Normals.Add(PlaneNormal);
+							Out.Normals.Add(PlaneNormal);
+							Out.Normals.Add(PlaneNormal);
+							Out.Normals.Add(PlaneNormal);
+
+							Out.Colors.Add(CardColor);
+							Out.Colors.Add(CardColor);
+							Out.Colors.Add(CardColor);
+							Out.Colors.Add(CardColor);
+
+							Out.CardUV.Emplace(0.0, 0.0);
+							Out.CardUV.Emplace(1.0, 0.0);
+							Out.CardUV.Emplace(1.0, 1.0);
+							Out.CardUV.Emplace(0.0, 1.0);
+
+							const FVector2D Meta(Seed + static_cast<float>(Plane) * 19.37f, ConiferShare);
+							Out.CardMeta.Add(Meta);
+							Out.CardMeta.Add(Meta);
+							Out.CardMeta.Add(Meta);
+							Out.CardMeta.Add(Meta);
+
+							const FVector2D HeightInfo(TotalSpanCm, 0.0);
+							Out.CardHeight.Add(HeightInfo);
+							Out.CardHeight.Add(HeightInfo);
+							Out.CardHeight.Add(HeightInfo);
+							Out.CardHeight.Add(HeightInfo);
+
+							Out.Triangles.Append({ V0, V0 + 1, V0 + 2, V0, V0 + 2, V0 + 3 });
+						}
+					}
+				}
+			}
+		}
+		if (Out.Triangles.IsEmpty())
+		{
+			Out = FForestCardsMesh{};
 		}
 	}
 }

@@ -6,13 +6,13 @@
 #include "Engine/Texture2D.h"
 #include "TextureResource.h"
 #include "Containers/Queue.h"
+#include "Containers/Set.h"
 #include "GameFramework/Actor.h"
 #include "HAL/PlatformTime.h"
 #include "Templates/Function.h"
 #include "UObject/WeakObjectPtr.h"
 
 class UAcAssetLibrary;
-class UAcCharacterPresentationDomain;
 class UAcEffectsDomain;
 class UAcStaticParticleComponent;
 class UAcWorldStreamer;
@@ -38,12 +38,28 @@ namespace AcWorldStreamerPrivate
 	 * is not a model identity. A mesh-less effects holder carries it on its root.
 	 */
 	void TagSourceModel(USceneComponent& Component, uint32 ModelId);
+	/** Set up the room receiver and its camera body before component registration. */
+	void ConfigureCellReceiver(UStaticMeshComponent& Mesh, uint32 FullCellId, uint32 ModelId);
+	/** Tag a placed static and apply its model-specific draw policy. */
+	void ConfigureStaticModel(UStaticMeshComponent& Mesh, uint32 ModelId);
 	/** Whether any of the actor's components carries TagSourceModel's stamp for ModelId. */
 	bool HasSourceModel(const AActor& Actor, uint32 ModelId);
+	/** Where a placed static stands, for its ambient. */
+	enum class EStaticPlace : uint8
+	{
+		Outdoors,
+		Room,
+		DungeonCell,
+	};
+	inline EStaticPlace StaticPlaceOf(bool bOutdoor, bool bDungeonCell)
+	{
+		return bOutdoor ? EStaticPlace::Outdoors : bDungeonCell ? EStaticPlace::DungeonCell : EStaticPlace::Room;
+	}
 	/** A placed static's ambient policy, before any presentation owner copies or replaces it: one standing in a dungeon
 	 *  cell is marked so (it keeps the dungeon's policy), and a Remastered static drawn whole (a tree, a menhir) is lit
-	 *  like any authored prop, its placed mesh and the component presenting it taking the prop receiver. */
-	void SelectStaticAmbient(const UStaticMesh& Asset, UStaticMeshComponent& Mesh, UMeshComponent& Presented, bool bInDungeonCell);
+	 *  like any authored prop, its placed mesh and the component presenting it taking the prop receiver, unless
+	 *  AcWallArtAmbient lists ModelId as wall art or a banner hung in the open. */
+	void SelectStaticAmbient(const UStaticMesh& Asset, uint32 ModelId, UStaticMeshComponent& Mesh, UMeshComponent& Presented, EStaticPlace Place);
 
 	/** Create and configure the instanced component for one landblock scenery model batch. StableKey names
 	 * the batch (landblock, model, split) and seeds its per-instance variation, so a tree keeps its variation
@@ -70,7 +86,7 @@ namespace AcWorldStreamerPrivate
 	 *  IsOasisCrownFn picks out the broadleaves that turn on a sheltered oasis. They get their own batch, first
 	 *  for their model, holding only them, so any one of its placements identifies it. */
 	void BuildSceneryBatchGroups(const TArray<FAcScenePlacement>& Placements,
-		const UAcCharacterPresentationDomain* CharacterPresentation,
+		const TSet<uint32>& AnimatedModels,
 		TFunctionRef<bool(uint32)> HasBareTreeMeshFn,
 		TFunctionRef<float(uint32, const FVector&)> SampleWinterCoverFn,
 		TFunctionRef<bool(uint32, const FVector&)> IsOasisCrownFn, TArray<FSceneryBatchGroup>& OutGroups);
@@ -224,6 +240,12 @@ namespace AcWorldStreamerPrivate
 		return DeadlineSeconds > 0.0 && AdvancedThisCall > 0 &&
 			NowSeconds >= DeadlineSeconds;
 	}
+
+	/** Leave hidden floor marks unmounted. Only the visible art moves to meet the floor. */
+	bool ResolveStaticPosition(const FAcScenePlacement& Placement, const UStaticMesh& Prop,
+		const FAcEnvCell& Cell, UAcAssetLibrary& Assets, const UStaticMesh* DatRoom, FVector& OutPosition);
+	bool IsBuriedOutdoorStain(const UAcWorldStreamer& Streamer, uint32 ModelId,
+		const UStaticMesh& Prop, const FVector& AcWorld, double Scale);
 
 	/**
 	 * A surface building's room static far larger than any building (#8302). Retail draws a building cell's

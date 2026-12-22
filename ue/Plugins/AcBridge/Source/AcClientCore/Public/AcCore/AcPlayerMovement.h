@@ -154,6 +154,8 @@ namespace AcCore
 		AC_CORE_API bool CopyResidentSoundPlacements(uint32_t CellId, std::vector<FDatPlacedSound>& Out) const;
 		/** The cells retail keeps around a resident enclosed cell (CEnvCell::grab_visible_cells), or false. */
 		AC_CORE_API bool CopyEnclosedVisibleCells(uint32_t CellId, std::vector<uint16_t>& Out) const;
+		/** #9103: the objects the player's collision holds passable until the player is clear of them, in id order. */
+		AC_CORE_API void CopyHeldEthereal(std::vector<uint32_t>& Out) const;
 		AC_CORE_API std::vector<FTerrainAmbientPlay> TickTerrainAmbience(const FObjectPosition& Listener,
 			double Now, const std::function<float()>& Draw);
 		/** #5848: the sounds the player's animation hooks played since the last take (footsteps, swings). */

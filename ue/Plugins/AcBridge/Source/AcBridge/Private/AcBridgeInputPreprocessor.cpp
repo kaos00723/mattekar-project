@@ -473,8 +473,10 @@ bool FAcGameInputPreprocessor::HandleMouseButtonDownEvent(FSlateApplication& Sla
 		{
 			// End LMB's explicit capture BEFORE the viewport acquires RMB capture.
 			// The later Enhanced Input OnLookPressed must not release that new capture.
+			const FVector2D LookPress = LookInput->FindLookPress(Event);
 			LookInput->CancelCameraOrbitGesture();
 			LookInput->SetLookCursorHidden(true);
+			LookInput->HoldLookCursor(LookPress);
 			if (LookInput->UsesOriginalViewMouseSamples())
 			{
 				LookInput->OnLookPressed(FInputActionValue());

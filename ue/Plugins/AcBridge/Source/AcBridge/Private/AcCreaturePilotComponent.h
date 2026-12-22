@@ -23,6 +23,7 @@ class UMaterialInstanceDynamic;
 class UTexture2D;
 class UInstancedStaticMeshComponent;
 class UProceduralMeshComponent;
+class UDecalComponent;
 class UNiagaraComponent;
 class UMaterialParameterCollection;
 class UAcObjectMirror;
@@ -106,6 +107,8 @@ public:
 	bool HasFrozenReviewPose() const { return bReviewFrozen && !ReviewFrozenPose.IsEmpty(); }
 	/** The payload's measured level-of-detail rule (#4527): what the crowd budget may draw this body at. */
 	const FAcCharacterLodRule& GetLodRule() const { return LodRule; }
+	/** Payload directory leaf name (e.g. "golem-diamond"), empty when not loaded from a named payload directory. */
+	FString GetPayloadName() const;
 
 private:
 	friend class FAcCreatureReviewSession;
@@ -288,6 +291,9 @@ private:
 	void DestroyFlares();
 	/** fx-7 floating-construct bindings, orbiting pebbles and falling dust (AcCreaturePilotBindings.cpp). */
 	void UpdateBindings(float DeltaTime);
+	void UpdateCrystalBindings(float DeltaTime, const FAcCreaturePilotBindings& Config,
+		TConstArrayView<FAcCreatureBindingsSim::FLinkPose> LinkPoses, UObject* Outer,
+		double Scale, double GroundZCm, bool bAlive);
 	void DestroyBindings();
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UNiagaraComponent>> FlareComponents;
@@ -316,6 +322,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UProceduralMeshComponent> BindingMagmaMesh = nullptr;
 	UPROPERTY(Transient)
+	TObjectPtr<UDecalComponent> BindingCausticDecal = nullptr;
+	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BindingFilamentMaterial = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BindingMoteMaterial = nullptr;
@@ -325,7 +333,28 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> BindingDustMaterial = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BindingMagmaMaterial = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> BindingCausticMaterial = nullptr;
 	int32 MagmaBuiltStrandCount = 0;
+	float CrystalMotionPhase = 0.0f;
+	FVector CrystalLastLocation = FVector::ZeroVector;
+	FVector CrystalPrevArmL = FVector::ZeroVector;
+	FVector CrystalPrevArmR = FVector::ZeroVector;
+	FVector CrystalPrevTorso = FVector::ZeroVector;
+	FVector2D CrystalSmoothLegL = FVector2D::ZeroVector;
+	FVector2D CrystalSmoothLegR = FVector2D::ZeroVector;
+	FVector2D CrystalSmoothArmL = FVector2D::ZeroVector;
+	FVector2D CrystalSmoothArmR = FVector2D::ZeroVector;
+	FVector2D CrystalSmoothTorso = FVector2D::ZeroVector;
+	float CrystalArmLEnergy = 0.0f;
+	float CrystalArmREnergy = 0.0f;
+	float CrystalTorsoEnergy = 0.0f;
+	float CrystalArmLAngle = 0.7f;
+	float CrystalArmRAngle = -0.7f;
+	float CrystalTorsoAngle = 0.0f;
+	bool bHasCrystalLastLocation = false;
+	bool bHasCrystalSmoothState = false;
+	bool bCausticShadersRequested = false;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialParameterCollection> WeatherCollection = nullptr;
 };

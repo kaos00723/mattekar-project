@@ -1,4 +1,5 @@
 #include "AcCore/AcShadowState.h"
+#include "AcCore/AcDerivedQualities.h"
 #include "AcCore/AcInventoryGameplay.h"
 #include "ShadowStateEquipmentTests.h"
 
@@ -59,19 +60,88 @@ namespace AcCore::Tests
 		const auto& Skills = State.GetQualities()->Skills.Entries;
 		ApplyDelta(0x02E1, 8, 10, 2);
 		ApplyDelta(0x02DF, 8, 10, 25);
-		assert(Skills.at(10).AdvancementClass == 2 && Skills.at(10).WireRanks == 25);
+		assert(Skills.at(10).AdvancementClass == 2 && Skills.at(10).WireInitialLevel == 25 && Skills.at(10).WireRanks == 0);
 		ApplyDelta(0x02DF, 7, 10, 19);
-		assert(Skills.at(10).WireRanks == 25);
+		assert(Skills.at(10).WireInitialLevel == 25);
 
 		ApplyDelta(0x02DF, 255, 11, 20);
 		ApplyDelta(0x02DF, 0, 11, 21);
-		assert(Skills.at(11).WireRanks == 21);
+		assert(Skills.at(11).WireInitialLevel == 21);
 		ApplyDelta(0x02DF, 128, 11, 22);
-		assert(Skills.at(11).WireRanks == 21);
+		assert(Skills.at(11).WireInitialLevel == 21);
 
 		ApplyDelta(0x02DF, 128, 12, 30);
 		ApplyDelta(0x02DF, 0, 12, 31);
-		assert(Skills.at(12).WireRanks == 31);
+		assert(Skills.at(12).WireInitialLevel == 31);
+	}
+
+	// #9038: a level update sets the initial level and leaves the invested ranks and experience, and each public
+	// twin reaches the player's stats but never another object's.
+	static void TestStatLevelUpdates()
+	{
+		constexpr uint32_t Player = 0x50001234;
+		constexpr uint32_t Creature = 0x80000001;
+		FShadowState State;
+		FInboundMessage Message{};
+		uint8_t Stamp = 0;
+		const auto Apply = [&](uint32_t Opcode, std::initializer_list<uint32_t> Words)
+		{
+			std::vector<uint8_t> Wire;
+			AppendWords(Wire, {Opcode});
+			Wire.push_back(++Stamp);
+			AppendWords(Wire, Words);
+			assert(State.Consume(Wire.data(), Wire.size() - 1, Message) == EInboundDecode::Malformed);
+			assert(State.Consume(Wire.data(), Wire.size(), Message) == EInboundDecode::Decoded);
+		};
+		std::vector<uint8_t> Login;
+		AppendWords(Login, {0xF7B0, Player, 1, 0x0013, 0, 1, 0, Player, 0, 0, 0, 0, 0});
+		assert(State.Consume(Login.data(), Login.size(), Message) == EInboundDecode::Decoded);
+		const FPlayerDescriptionAttributes& Attributes = State.GetQualities()->Attributes;
+		const auto& Skills = State.GetQualities()->Skills.Entries;
+		FQualityTables Tables{};
+		Tables.Skills[6] = {1, {0, 0, 0, 1, 0, 0}};
+		Tables.TrainedExperience = {0, 10, 20, 50};
+		const auto GetSkill = [&]
+		{
+			return FDerivedQualities(*State.GetQualities(), State.GetEnchantmentRegistry(), Tables).GetSkill(6, true);
+		};
+
+		// Version 1, 2 ranks, trained, 20 experience, initial level 5.
+		Apply(0x02DD, {6, 0x00010002, 2, 20, 5, 0, 0, 0});
+		assert(GetSkill() == 7u);
+		Apply(0x02DF, {6, 70000});
+		assert(GetSkill() == 70002u);
+		assert(Skills.at(6).WireRanks == 2 && Skills.at(6).WireExperienceSpent == 20);
+		// Version 0: the start of 10 is experience, so the skill keeps its one rank under the new level.
+		Apply(0x02DD, {6, 0, 2, 0, 10, 0, 0, 0});
+		assert(GetSkill() == 1u);
+		Apply(0x02DF, {6, 30});
+		assert(GetSkill() == 31u);
+
+		Apply(0x02E5, {3, 80});
+		assert(Attributes.Attributes[2].InitialLevel == 80 && Attributes.Attributes[2].Ranks == 0);
+		assert(Attributes.WireMask & (1u << 2));
+		Apply(0x02E3, {1, 4, 60, 900});
+		Apply(0x02E5, {1, 100});
+		assert(Attributes.Attributes[0].InitialLevel == 100 && Attributes.Attributes[0].Ranks == 4 &&
+			Attributes.Attributes[0].PointsSpent == 900);
+
+		for (const uint32_t Target : {Player, Creature})
+		{
+			const uint32_t Extra = Target == Player ? 0u : 1000u;
+			Apply(0x02DE, {Target, 7, 0x00010003, 2, 40 + Extra, 5, 0, 0, 0});
+			assert(Message.ObjectId == Target);
+			Apply(0x02E0, {Target, 7, 12 + Extra});
+			Apply(0x02E2, {Target, 7, 3 + Extra});
+			Apply(0x02E4, {Target, 2, 6 + Extra, 50, 700});
+			Apply(0x02E6, {Target, 2, 55 + Extra});
+			Apply(0x02E8, {Target, 3, 8 + Extra, 9, 300, 40});
+			Apply(0x02EA, {Target, 4, 33 + Extra});
+			assert(Skills.at(7).WireRanks == 3 && Skills.at(7).WireExperienceSpent == 40);
+			assert(Skills.at(7).WireInitialLevel == 12 && Skills.at(7).AdvancementClass == 3);
+			assert(Attributes.Attributes[1].Ranks == 6 && Attributes.Attributes[1].InitialLevel == 55);
+			assert(Attributes.Vitals[1].Attribute.Ranks == 8 && Attributes.Vitals[1].CurrentValue == 33);
+		}
 	}
 
 	static void ConsumePhysics(FShadowState& State, std::initializer_list<uint32_t> Words,
@@ -732,6 +802,7 @@ namespace AcCore::Tests
 int main()
 {
 	AcCore::Tests::TestPrivateQuality();
+	AcCore::Tests::TestStatLevelUpdates();
 	AcCore::Tests::TestLandblockVisibility();
 	AcCore::Tests::TestEnclosedCellVisibility();
 	AcCore::Tests::TestDeferredPickup();

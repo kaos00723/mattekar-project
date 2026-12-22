@@ -1,6 +1,7 @@
 #include "AcFurnishedChamber.h"
 #include "AcAuthoredPropComponent.h"
 #include "AcHoltburgPresentationComponent.h"
+#include "AcDungeonAmbientChannels.h"
 #include "AcTownDecorationAssets.h"
 #include "AcWorldStreamerTypes.h"
 #include "Components/StaticMeshComponent.h"
@@ -495,6 +496,9 @@ bool AcFurnishedChamber::AttachFloorDecoration(UStaticMeshComponent& Static, dou
 	{
 		return false;
 	}
+	// The raised copy is the visible receiver. Keep authored floor art on
+	// the prop ambient channel even when the native component is hidden.
+	AcDungeonAmbientChannels::SelectPropIfAuthored(*Copy, *Mesh);
 	for (int32 Slot = 0; Slot < Static.GetNumMaterials(); ++Slot)
 	{
 		Copy->SetMaterial(Slot, Static.GetMaterial(Slot));

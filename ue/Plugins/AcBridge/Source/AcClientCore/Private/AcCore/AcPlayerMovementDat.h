@@ -39,7 +39,12 @@ namespace AcCore
 		}
 		const FDatSetup* FindSetup(uint32_t Id) { return CollisionObjects.FindSetup(Id); }
 		bool FlushCollisionRows(uint32_t CellId) { return CollisionObjects.Flush(CellId); }
+		void SetCollisionOccupant(std::function<std::optional<FResidentOccupant>()> FindOccupant)
+		{
+			CollisionObjects.SetOccupant(std::move(FindOccupant));
+		}
 		FObjectShadowCells FindObjectShadowCells(uint32_t Id) const { return CollisionObjects.FindLiveShadowCells(Id); }
+		void CopyHeldEthereal(std::vector<uint32_t>& Out) const { CollisionObjects.CopyHeldEthereal(Out); }
 		const FSphereTransitionWorld& GetWorld() const { return *World; }
 		const FSphereTransitionWorld* GetResidentWorld() const { return World ? &*World : nullptr; }
 		const FQualityTables& GetQualities() const { return Qualities; }

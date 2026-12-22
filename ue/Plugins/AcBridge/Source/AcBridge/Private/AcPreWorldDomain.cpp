@@ -17,6 +17,7 @@
 #include "AcLegacyViewDomain.h"
 #include "AcLobbyDomain.h"
 #include "AcPreWorldCreationCredits.h"
+#include "AcPreWorldNativeCreation.h"
 #include "AcPreWorldPresentationPolicy.h"
 #include "AcPreWorldScreen.h"
 #include "AcRetailCreationScreen.h"
@@ -1235,6 +1236,11 @@ const FAcCharacterCatalogEntry* UAcPreWorldDomain::FindSkillDefinition(uint32 Sk
 	if (const FAcCharacterCatalogEntry* Override = SkillDefinitionsForTests.Find(SkillId))
 	{
 		return Override;
+	}
+	if (NativeCreation)
+	{
+		// The server's own table, which may rename, rework or add skills.
+		return NativeCreation->FindSkillDefinition(SkillId);
 	}
 	const UAcCharacterDomain* Character = Subsystem ? Subsystem->GetDomain<UAcCharacterDomain>() : nullptr;
 	return Character ? Character->FindSkillDefinition(SkillId) : nullptr;

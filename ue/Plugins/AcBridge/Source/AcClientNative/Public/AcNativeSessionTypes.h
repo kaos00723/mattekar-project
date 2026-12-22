@@ -84,6 +84,7 @@ struct FAcNativePlayerState;
 struct FAcNativeComponentDefinition;
 struct FAcNativePlayerStateCommand;
 struct AcVendorSnapshot;
+struct AcInventoryNode;
 struct AcTradeSession;
 struct AcMiniGameSession;
 struct AcMiniGameRequest;

@@ -2,6 +2,7 @@
 #include "AcNativeDecalChannel.h"
 
 #include "AcCore/AcDatContainer.h"
+#include "AcCore/AcDatNames.h"
 
 #include "Misc/ScopeLock.h"
 
@@ -51,6 +52,14 @@ void FAcNativeSessionWorker::PumpCharacterEntry(double Now)
 
 void FAcNativeSessionWorker::SendEnterWorld()
 {
+	// The player's description, which the server sends next, holds properties only the DAT types (#9036).
+	AcCore::FDatContainer Portal;
+	AcCore::FUiPropertyTypes PropertyTypes;
+	if (!DatDirectory.IsEmpty() && Portal.Open(std::filesystem::path(*DatDirectory) / "client_portal.dat")
+		&& AcCore::ReadUiPropertyTypes(Portal, PropertyTypes))
+	{
+		WorldState.SetPropertyTypes(MoveTemp(PropertyTypes));
+	}
 	std::vector<uint8_t> Enter = Words({AcCore::EnterWorldMessageType, SelectedId});
 	const uint16 Length = static_cast<uint16>(AccountBytes.size());
 	Enter.push_back(static_cast<uint8>(Length));
@@ -75,9 +84,16 @@ void FAcNativeSessionWorker::ConfirmEnterWorld(std::vector<uint8_t> LoginComplet
 		{
 			AcCore::FDatContainer Portal;
 			AcCore::FQualityTables Tables;
+			std::shared_ptr<AcCore::FDatNames> Names;
 			if (!DataPath.empty() && Portal.Open(DataPath / "client_portal.dat"))
 			{
 				const bool bHasQualityTables = AcCore::LoadQualityTables(Portal, Tables);
+				Names = std::make_shared<AcCore::FDatNames>(AcCore::LoadDatNames(Portal));
+				AcCore::FDatContainer Language;
+				if (Language.Open(DataPath / "client_local_English.dat"))
+				{
+					Names->Titles = AcCore::LoadDatTitles(Portal, Language);
+				}
 				AcCore::FDatRegionLighting Lighting;
 				Lighting.Load(Portal);
 				const uint32 HouseStorageClassId = FAcNativeExternalContainer::ReadHouseStorageClassId(Portal);
@@ -93,6 +109,7 @@ void FAcNativeSessionWorker::ConfirmEnterWorld(std::vector<uint8_t> LoginComplet
 					QualityTables = MoveTemp(Tables);
 				}
 			}
+			AcCore::SetSessionDatNames(std::move(Names));
 		}
 		LoadAllegianceTitles();
 		if (!PlayerMovement.Open(DataPath))
@@ -119,7 +136,7 @@ void FAcNativeSessionWorker::ConfirmEnterWorld(std::vector<uint8_t> LoginComplet
 	}
 }
 
-std::optional<std::vector<uint8_t>> FAcNativeSessionWorker::TakeInitialLoginComplete()
+std::optional<std::vector<uint8_t>> FAcNativeSessionWorker::TakeInitialLoginComplete(double Now)
 {
 	if (Phase != EAcNativeSessionPhase::Entering || !PlayerId || bInitialLoginCompleteTaken || bCloseRequested.load())
 	{
@@ -133,6 +150,20 @@ std::optional<std::vector<uint8_t>> FAcNativeSessionWorker::TakeInitialLoginComp
 	}
 
 	const auto& Items = WorldState.GetItems();
+	if (WorldState.AreOwnedItemsUnread())
+	{
+		// No list says which items to wait for, so wait until they stop arriving.
+		constexpr double UnreadItemsSettleSeconds = 1.0;
+		if (UnreadItemsSettleAt == 0.0 || Items.size() != UnreadItemsSeen)
+		{
+			UnreadItemsSeen = Items.size();
+			UnreadItemsSettleAt = Now + UnreadItemsSettleSeconds;
+		}
+		if (Now < UnreadItemsSettleAt)
+		{
+			return std::nullopt;
+		}
+	}
 	std::map<uint32, std::vector<uint32>> Children;
 	for (const auto& [Id, Item] : Items)
 	{

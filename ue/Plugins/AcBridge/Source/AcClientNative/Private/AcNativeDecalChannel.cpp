@@ -57,6 +57,7 @@ bool FAcNativeDecalChannel::Open()
 	AcMessageRing_WriterInitSized(&Ring->Header, ProcessId, Start, AcDecal::NativeMessageDataBytes);
 	// Bounded by the section's log: past it the log overflows rather than growing.
 	ReplayLog = AcCore::FDecalReplayLog(AcDecal::NativeReplayLogBytes);
+	EtherealMirror.Reset();
 	AnsweredReplayRequest = 0;
 	const FString OverlayName = FString(AcDecal::OverlayPrefix) + Endpoint;
 	OverlayMapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
@@ -289,6 +290,22 @@ void FAcNativeDecalChannel::RecordVendorClose(uint32 VendorId)
 	Record(AcDecal::LocalNoticeDirection, 0, reinterpret_cast<const uint8*>(&Notice), sizeof(Notice));
 }
 
+void FAcNativeDecalChannel::PublishSimulatedEthereal(const AcCore::FShadowState& World,
+	const std::vector<AcCore::FRemoteMovementSnapshot>& Remote, const std::vector<uint32_t>& HeldEthereal)
+{
+	if (!Ring)
+	{
+		return;
+	}
+	EtherealMirror.Update(World, Remote, HeldEthereal, EtherealChanges);
+	for (const AcCore::FSimulatedEtherealChange& Change : EtherealChanges)
+	{
+		const AcDecal::FNotice Notice{
+			Change.bEthereal ? AcDecal::ENotice::ObjectEthereal : AcDecal::ENotice::ObjectSolid, Change.ObjectId};
+		Record(AcDecal::LocalNoticeDirection, 0, reinterpret_cast<const uint8*>(&Notice), sizeof(Notice));
+	}
+}
+
 void FAcNativeDecalChannel::PublishSelection(uint32 ObjectId)
 {
 #if PLATFORM_WINDOWS
@@ -378,6 +395,8 @@ void FAcNativeDecalChannel::ResetCharacter()
 	PublishSelection(0);
 	PublishBusyState(AcDecal::EBusyState::Idle, 0);
 	PublishPlayerPose(0, {}, false, 1.0f);
+	// The next character's world starts from the server's words; the host makes new objects for it.
+	EtherealMirror.Reset();
 	Confirmations.Reset();
 	ReleaseAutorun();
 	ReleasePluginMotion();

@@ -40,10 +40,8 @@ namespace AcUtil
 	// shared mesh asset's BodySetup once -- guarded so we don't re-dirty the asset on every spawn.
 	void PrepareCameraBodySetup(UStaticMesh* StaticMesh);
 
-	// Make a mirrored mesh block the camera and weather shelter query channels (terrain, buildings),
-	// so the third-person camera spherecast can't pass through it -- without affecting any
-	// other queries/physics. Shared by the object mirror (still inline
-	// in the subsystem) and the world streamer -- hoisted on the second consumer (ADR 0010).
+	// Mirrored meshes answer weather shelter queries. Solid geometry also stops the camera,
+	// while thin WorldArt opts out. Shared by the object mirror and the world streamer.
 	void EnableCameraCollision(UStaticMeshComponent* Mesh);
 
 	// A native DAT-exported scenery plant stops the camera at its trunk, not its leaves (#8963), as

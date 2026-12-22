@@ -2,9 +2,10 @@
 
 Plugins sort world objects by `IWorldObject.ObjectClass` and
 `IWorld.ByObjectClass`. Virindi Tank and Mag-Tools query the class for most
-visible objects. The sidecar's World filter derives it from two words every
-CreateObject carries: the public item type and the description flags
-([create-object](../wire/create-object.md), fields 5 and 6).
+visible objects. The sidecar's World filter derives it from three words every
+CreateObject carries: the public item type, the description flags
+([create-object](../wire/create-object.md), fields 5 and 6) and the weenie
+header flags, whose spell bit marks a scroll (rule 6).
 
 ## Evidence
 
@@ -96,6 +97,15 @@ CreateObject carries: the public item type and the description flags
 
 5. **NPCs.** A Monster without the attackable flag (0x10) is an NPC.
 
+6. **Scrolls.** An object with the writable item type (0x2000) whose
+   PublicWeenieDesc header carries the spell bit (0x00400000) is a Scroll,
+   whatever the rules above gave it. Decal 3.0's `DecalFilters.dll` makes
+   this assignment (class 42) right after the informational-object rule, at
+   0x00084490 from the image base, and keeps no debug label for it, which is
+   why the label list above stops at `eBook`. Virindi Tank's own classifier
+   applies the same test, and its unknown-scroll looting and reading (option
+   `ReadUnknownScrolls`) only take objects whose World class is Scroll.
+
 ## Oracle runs
 
 Retail client with real Decal 3.0 on the private ACE: a starting area,
@@ -110,6 +120,6 @@ and Services follow the same tables but no oracle row carried them yet.
 
 ## Gaps
 
-Decal also assigns `eHousing` and `eScroll`. No oracle row carried either,
-so the sidecar does not assign them yet. Those objects keep their item type
-class.
+Decal also assigns `eHousing`. No oracle row carried it, so the sidecar
+does not assign it yet; such objects keep their item type class. The
+observer's rows carry no weenie header, so the oracle cannot check rule 6.

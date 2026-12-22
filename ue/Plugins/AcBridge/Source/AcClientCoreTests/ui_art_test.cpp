@@ -97,13 +97,30 @@ static void DecodesSurfaceFormats()
 	assert(DecodeUiSurface(Jpeg.Bytes.data(), Jpeg.Bytes.size(), Surface));
 	assert(Surface.Kind == EUiSurfaceKind::Jpeg && Surface.Jpeg.size() == 4 && !Surface.Width);
 
-	// A payload that disagrees with the dimensions, trailing bytes, a short record and an
-	// unsupported format all fail and leave the output empty.
-	FRecord Short = SurfaceRecord(20, 2, 1, {1, 2, 3});
-	assert(!DecodeUiSurface(Short.Bytes.data(), Short.Bytes.size(), Surface) && Surface.Pixels.empty());
+	// Masked formats scale each channel to eight bits, and are opaque without an alpha channel.
+	const auto DecodeOne = [&Surface](uint32_t Format, std::initializer_list<uint8_t> Payload)
+	{
+		FRecord Record = SurfaceRecord(Format, 1, 1, Payload);
+		assert(DecodeUiSurface(Record.Bytes.data(), Record.Bytes.size(), Surface) && Surface.Pixels.size() == 1);
+		return Surface.Pixels[0];
+	};
+	assert(DecodeOne(22, {0x10, 0x20, 0x30, 0x00}) == 0xFF302010u);
+	assert(DecodeOne(23, {0x00, 0xF8}) == 0xFFFF0000u);
+	assert(DecodeOne(25, {0x1F, 0x00}) == 0x000000FFu);
+	assert(DecodeOne(26, {0x21, 0x83}) == 0x88332211u);
+	assert(DecodeOne(32, {0x01, 0x02, 0x03, 0x04}) == 0x04010203u);
+	assert(DecodeOne(240, {0x01, 0x02, 0x03, 0x04}) == 0x01040302u);
+
+	// Bytes after the payload are ignored, as in retail.
 	FRecord Trailing = SurfaceRecord(28, 1, 1, {7});
 	Trailing.Byte(0);
-	assert(!DecodeUiSurface(Trailing.Bytes.data(), Trailing.Bytes.size(), Surface));
+	assert(DecodeUiSurface(Trailing.Bytes.data(), Trailing.Bytes.size(), Surface));
+	assert(Surface.Alpha == std::vector<uint8_t>{7});
+
+	// A payload that disagrees with the dimensions, a short record and an unsupported format
+	// all fail and leave the output empty.
+	FRecord Short = SurfaceRecord(20, 2, 1, {1, 2, 3});
+	assert(!DecodeUiSurface(Short.Bytes.data(), Short.Bytes.size(), Surface) && Surface.Pixels.empty());
 	assert(!DecodeUiSurface(Argb.Bytes.data(), Argb.Bytes.size() - 1, Surface));
 	FRecord Palette = SurfaceRecord(41, 1, 1, {0});
 	assert(!DecodeUiSurface(Palette.Bytes.data(), Palette.Bytes.size(), Surface));

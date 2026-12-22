@@ -1,11 +1,13 @@
 #pragma once
 
+#include "AcCore/AcDatNames.h"
 #include "AcHousingModel.h"
 #include "AcInventoryHelpers.h"
 #include "AcUiInventoryModel.h"
 #include "Containers/ArrayView.h"
 #include "Containers/Map.h"
 #include "Containers/Set.h"
+#include <memory>
 
 /**
  * The housing payment arithmetic the Housing domain's submit check (ValidateAction) and its staging
@@ -34,6 +36,29 @@ namespace AcHousingPaymentRules
 	{
 		return StackValue > 0 && StackSize > 0 && StackValue % StackSize == 0
 			? StackValue / StackSize : 0;
+	}
+
+	/** The weenie class of pyreals, which the session's DATs name. */
+	inline int64 PyrealClass()
+	{
+		const std::shared_ptr<const AcCore::FDatNames> Names = AcCore::GetSessionDatNames();
+		return Names && Names->PyrealClass ? static_cast<int64>(Names->PyrealClass) : AcInventoryHelpers::PyrealWcid;
+	}
+
+	/**
+	 * What one of Item is worth as a Trade Note, 0 when it isn't one. Retail's HouseSystem_IsTradeNote asks the DAT's
+	 * Trade Note table, whatever the item is called; without the session's DATs its name and value serve.
+	 */
+	inline int64 FindTradeNoteValue(const FAcUiInventoryItem& Item)
+	{
+		const std::shared_ptr<const AcCore::FDatNames> Names = AcCore::GetSessionDatNames();
+		if (Names)
+		{
+			const auto Note = Names->TradeNoteValues.find(static_cast<uint32>(Item.Wcid));
+			return Note == Names->TradeNoteValues.end() ? 0 : static_cast<int64>(Note->second);
+		}
+		return Item.Name.Contains(TEXT("Trade Note"))
+			? TradeNoteUnitValue(Item.BaseValue, FMath::Max<int64>(1, Item.StackSize)) : 0;
 	}
 
 	/** Credit Notes (largest denomination first) toward Requirement without making change. */
@@ -75,14 +100,10 @@ namespace AcHousingPaymentRules
 				OutPayment.Wcid = Payment.Wcid;
 				return true;
 			}
-			if (Payment.Wcid == AcInventoryHelpers::PyrealWcid && Item.BaseValue > 0 &&
-				Item.Name.Contains(TEXT("Trade Note")))
+			const int64 NoteValue = Payment.Wcid == PyrealClass() ? FindTradeNoteValue(Item) : 0;
+			if (NoteValue > 0)
 			{
-				OutPayment.UnitValue = TradeNoteUnitValue(Item.BaseValue, OutPayment.Quantity);
-				if (OutPayment.UnitValue <= 0)
-				{
-					return false;
-				}
+				OutPayment.UnitValue = NoteValue;
 				OutPayment.Wcid = Payment.Wcid;
 				OutPayment.bTradeNote = true;
 				return true;
@@ -121,7 +142,7 @@ namespace AcHousingPaymentRules
 		for (const FAcHousingPaymentValue& Payment : Requirements)
 		{
 			int64 Credit = Exact.FindRef(Payment.Wcid);
-			if (Payment.Wcid == AcInventoryHelpers::PyrealWcid)
+			if (Payment.Wcid == PyrealClass())
 			{
 				Credit += CreditTradeNotes(Notes, Payment.Remaining());
 			}

@@ -3,11 +3,13 @@
 #include "Containers/Map.h"
 #include "Containers/Set.h"
 #include "Containers/Array.h"
+#include "Math/Box.h"
 #include "Math/Transform.h"
 #include "Templates/Function.h"
 #include "Templates/SharedPointer.h"
 
 struct FAcEnvCell;
+struct FAcEnvCellPatch;
 struct FProcMeshSection;
 struct FProcMeshVertex;
 namespace AcDungeonGeneration { struct FBlockSnapshot; }
@@ -59,6 +61,7 @@ struct FWalkFold
 	FVector End = FVector::ZeroVector;
 	FVector Normal = FVector::ZeroVector;
 	bool bBankFoot = false;
+	bool bShoulder = false;
 };
 
 // A retail mounting face in the same room centimetres as the relief.
@@ -67,6 +70,15 @@ struct FWallFixture
 	FVector Plate = FVector::ZeroVector;
 	FVector Normal = FVector::ZeroVector;
 	double Scale = 1.;
+};
+
+// One quarter of a closed, four-cell mound. All faces sample the same
+// height field in the room frame, including the shared ridge vertices.
+struct FBankOutcrop
+{
+	int32 PatchIndex = INDEX_NONE;
+	FVector Peak = FVector::ZeroVector;
+	FVector2D Phase = FVector2D::ZeroVector;
 };
 
 struct FTile
@@ -81,6 +93,9 @@ struct FTile
 	// An irregular chamber keeps the exact edge of every retail opening.
 	bool bPinnedPortals = false;
 	bool bIronBank = false;
+	// Local portal bounds in retail metres where the mineral finish ends.
+	TArray<FBox> CharcoalJoins;
+	TArray<FBankOutcrop> Outcrops;
 	// Pool centres in room centimetres whose reflected light reaches this lid.
 	TArray<FVector> ReflectedPools;
 	EGallery Gallery = EGallery::None;
@@ -96,6 +111,10 @@ struct FTile
 	TArray<FVector> LowerLids;
 
 	FVector LocalSeat(const FVector& Point) const;
+	double BankFootDistance(const FVector& Point) const;
+	void RollBankLedge(const FVector& Point, const FVector& Host, FVector& OutOffset, FVector& OutNormal,
+		double& OutEdge, double& OutCourse) const;
+	double BlendWalkFolds(const FVector& Point, FVector& OutNormal, double& OutEdge, bool bIncludeWalk) const;
 	bool IsGallery() const { return Gallery != EGallery::None; }
 	bool UsesPoolLight() const { return bFlooded || !ReflectedPools.IsEmpty(); }
 	bool IsMine() const { return Gallery == EGallery::OchreMine || Gallery == EGallery::DarkMine; }
@@ -122,6 +141,11 @@ struct FTile
 		return bTallOctagon || bDroppedCenter ? 1000. : 600.;
 	}
 };
+
+TArray<FVector> BankOutline(const FAcEnvCellPatch& Patch);
+void FindBankOutcrops(TConstArrayView<uint16> Members, TFunctionRef<const FAcEnvCell*(uint16)> FindCell,
+	TMap<uint16, FTile>& Tiles);
+void ShapeBankOutcrop(const FBankOutcrop& Rock, const FTransform& Frame, const FVector& Local, FProcMeshVertex& Vertex);
 
 struct FMineRun;
 

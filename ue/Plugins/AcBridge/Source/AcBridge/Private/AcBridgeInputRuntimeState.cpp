@@ -52,11 +52,31 @@ static TOptional<bool> ReadPhysicalKeyDown(const FKey& Key)
 // Use the same physical state when arming and clearing the gate. PlayerInput can cache a press after
 // its release went to another window or a focused text field (#7462, #7742). The OS also sees keys
 // held through focus changes, after PlayerInput has been flushed.
-static bool IsKeyHeldForReleaseGate(const APlayerController& PlayerController, const FKey& Key)
+bool UAcBridgeInput::IsKeyHeldForReleaseGate(const APlayerController& PlayerController, const FKey& Key) const
 {
+#if WITH_EDITOR
+	if (DiagnosticPhysicalKeys.Contains(Key))
+	{
+		return true;
+	}
+#endif
 	const TOptional<bool> Physical = ReadPhysicalKeyDown(Key);
 	return Physical.IsSet() ? Physical.GetValue() : PlayerController.IsInputKeyDown(Key);
 }
+
+#if WITH_EDITOR
+void UAcBridgeInput::SetDiagnosticPhysicalKeyHeld(const FKey& Key, bool bHeld)
+{
+	if (bHeld)
+	{
+		DiagnosticPhysicalKeys.Add(Key);
+	}
+	else
+	{
+		DiagnosticPhysicalKeys.Remove(Key);
+	}
+}
+#endif
 
 bool UAcBridgeInput::HasActionPressed(FName ActionId) const
 {

@@ -98,7 +98,8 @@ metadata.
 a wide archive string. Other kinds carry a u32 string ID followed by a u32
 table ID. A u8 token-present flag follows. When set, it introduces three
 archive strings for token, English text, and comment. The last field is an
-archive hash table of variables, empty in datpipe's supported layout data.
+archive hash table of variables, empty in datpipe's supported layout data. The core reads past them
+([player-description.md](player-description.md) has their fields).
 
 Each media entry begins with two u32 type codes. The allocator's type code
 comes first and agrees with the descriptor's own type code. The payload is

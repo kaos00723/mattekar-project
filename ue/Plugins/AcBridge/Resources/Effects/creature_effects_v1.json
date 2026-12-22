@@ -116,6 +116,18 @@
       "setups": {
         "0x020007CB": ["0x3200047A", "0x3200048D"]
       }
+    },
+    {
+      "name": "diamondgolem",
+      "pilot": "golem-diamond",
+      "creature": "Diamond Golem (setup 0x020007D7, default script 0x3300086D): crisp diamond facet glints, drifting prism motes and cool crystal sheen; Ice/Frost/Crystal variants stay retail",
+      "system": "/Game/Mattekar/RuntimeContent/Effects/Creatures/NS_AcCreatureDiamondAura.NS_AcCreatureDiamondAura",
+      "tint": "#E8F6FF",
+      "height_cm": 300,
+      "radius_cm": 95,
+      "setups": {
+        "0x020007D7": ["0x3200048C", "0x32000481"]
+      }
     }
   ]
 }

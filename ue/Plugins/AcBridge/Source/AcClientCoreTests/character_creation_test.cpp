@@ -120,6 +120,7 @@ namespace AcCore::Tests
 		Check(EError::Heritage, [](auto& Changed) { Changed.Heritage = 14; });
 		Check(EError::Heritage, [](auto& Changed) { Changed.Heritage = 4; });
 		Check(EError::Gender, [](auto& Changed) { Changed.Gender = 3; });
+		Check(EError::Clothing, [](auto& Changed) { Changed.Shirt.PaletteTemplateId = 8; });
 		for (auto Field : {&FCharacterCreation::Eyes, &FCharacterCreation::Nose, &FCharacterCreation::Mouth,
 			&FCharacterCreation::HairColor, &FCharacterCreation::EyeColor, &FCharacterCreation::HairStyle})
 		{
@@ -139,17 +140,16 @@ namespace AcCore::Tests
 		Check(EError::Shade, [](auto& Changed) { Changed.Headgear.Shade = -0.01; });
 		Check(EError::Shade, [](auto& Changed) { Changed.SkinShade = 1.01; });
 		Check(EError::None, [](auto& Changed) { Changed.HairShade = std::numeric_limits<double>::quiet_NaN(); });
-		Check(EError::AttributeRange, [](auto& Changed) { Changed.Attributes[1] = 9; });
-		Check(EError::AttributeRange, [](auto& Changed) { Changed.Attributes[0] = 101; });
+		Check(EError::AttributeRange, [](auto& Changed) { Changed.Attributes[1] = -1; });
+		Check(EError::None, [](auto& Changed) { Changed.Attributes = {5, 125, 50, 50, 50, 50}; });
 		Check(EError::AttributeBudget, [](auto& Changed) { ++Changed.Attributes[0]; });
 		Check(EError::None, [](auto& Changed) { Changed.Attributes = {10, 100, 50, 50, 60, 59}; });
-		Check(EError::SkillClasses, [](auto& Changed) { Changed.Skills[0] = ECreationSkill::Untrained; });
-		Check(EError::SkillClasses, [](auto& Changed) { Changed.Skills[2] = ECreationSkill::Undefined; });
 		Check(EError::SkillClasses, [](auto& Changed) { Changed.Skills[2] = static_cast<ECreationSkill>(4); });
 		Check(EError::SkillBudget, [](auto& Changed) { Changed.Skills[2] = ECreationSkill::Specialized; });
 		Check(EError::None, [](auto& Changed) { Changed.Skills[0] = ECreationSkill::Untrained; Changed.Skills[2] = ECreationSkill::Undefined; });
 		Check(EError::None, [](auto& Changed) { Changed.Skills[0] = ECreationSkill::Trained; Changed.Skills[2] = ECreationSkill::Undefined; });
-		Check(EError::SkillBudget, [](auto& Changed)
+		// A template may train a skill the table lacks or prices at -1, which gives a credit rather than overspending.
+		Check(EError::None, [](auto& Changed)
 		{
 			Changed.Skills.assign(7, ECreationSkill::Undefined);
 			Changed.Skills[0] = ECreationSkill::Trained;
@@ -176,6 +176,47 @@ namespace AcCore::Tests
 		Extended.ClassId = 123;
 		assert(ValidateCharacterCreation(Tables, Extended, {true, {123}}) == EError::None);
 		assert(ValidateCharacterCreation(Tables, Extended, {true, {456}}) == EError::AdminClass);
+	}
+
+	// #9049: a server's DATs may number heritages and genders its own way, disable a skill, and leave lists empty.
+	static void CheckCustomTables(FCharacterGenerationTables Tables)
+	{
+		FCreationHeritage Heritage = Tables.CharacterGeneration.Heritages.at(1);
+		FCreationGender Gender = Heritage.Genders.at(1);
+		Gender.Eyes.clear();
+		Gender.HairPaletteSetIds.clear();
+		Gender.Headgear.clear();
+		Gender.Shirts.clear();
+		Gender.Trousers[0].ClothingTableId = 0x10000002; // Not in the DAT.
+		Gender.ClothingColors = {11};
+		Heritage.Genders = {{5, Gender}};
+		Heritage.Templates[0].Attributes = {5, 125, 50, 50, 50, 50};
+		Tables.CharacterGeneration.Heritages.emplace(40, Heritage);
+		Tables.Skills[2].Costs = {-1, -1};
+		Tables.Skills[200].Costs = {2, 4};
+		FCharacterCreation Choice{};
+		Choice.Name = "Alice";
+		Choice.Heritage = 40;
+		Choice.Gender = 5;
+		Choice.Template = 0;
+		Choice.Eyes = Choice.HairColor = Choice.Shirt.Style = -1;
+		Choice.Trousers = {0, 0, 0.0};
+		Choice.Footwear = {0, 11, 0.0};
+		assert(ApplyCharacterCreationTemplate(Tables, Choice));
+		assert(Choice.Skills.size() == 201 && Choice.Skills[200] == ECreationSkill::Untrained);
+		Tables.CharacterGeneration.Heritages.at(40).Templates[0].TrainedSkills = {200};
+		Tables.CharacterGeneration.Heritages.at(40).Templates[0].SpecializedSkills.clear();
+		assert(ApplyCharacterCreationTemplate(Tables, Choice));
+		assert(Choice.Skills[2] == ECreationSkill::Undefined && Choice.Skills[200] == ECreationSkill::Trained);
+		assert(ValidateCharacterCreation(Tables, Choice) == ECharacterCreationError::None);
+		assert(Tables.GetClothingColors(Gender, Gender.Footwear[0]) == std::vector<uint32_t>{11});
+		assert(Tables.GetClothingColors(Gender, Gender.Trousers[0]).empty());
+		// An empty list has only -1, and a style with colours needs one of them.
+		Choice.Eyes = 0;
+		assert(ValidateCharacterCreation(Tables, Choice) == ECharacterCreationError::Appearance);
+		Choice.Eyes = -1;
+		Choice.Footwear.PaletteTemplateId = 0;
+		assert(ValidateCharacterCreation(Tables, Choice) == ECharacterCreationError::Clothing);
 	}
 
 	static void CheckProfessionFit(FCharacterGenerationTables Tables, FCharacterCreation Choice)
@@ -289,6 +330,7 @@ int main()
 	CheckNameFormatting();
 	CheckBudgets(Tables, Choice);
 	CheckValidation(Tables, Choice);
+	CheckCustomTables(Tables);
 	CheckProfessionFit(Tables, Choice);
 	CheckEncoding(Choice);
 }

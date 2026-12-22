@@ -412,6 +412,31 @@ bool FAcCharacterSheetBuildsAllTabsTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("a retired skill (not in the client's skill table) has no row"),
 		Find<UAcUiListRow>(*Sheet, TEXT("CharacterSkillRow2")));
 	{
+		// #9101: the native projection keeps a skill that must be trained first untrained (so it stays trainable) and
+		// marks it; it lists under Unusable Untrained. Each group is in name order, whatever order the source gives.
+		TArray<FAcCharacterSkillValue> Native = Domain->GetModel()->GetSkills();
+		FAcCharacterSkillValue Healing = Skill(21, TEXT("Healing"), EAcCharacterAdvancementClass::Untrained, 2, 5, 5);
+		Healing.bNeedsTraining = true;
+		Healing.TrainCreditCost = 6;
+		Native.Add(Healing);
+		Native.Add(Skill(20, TEXT("Deception"), EAcCharacterAdvancementClass::Untrained, 1, 30, 30));
+		FAcUiModelTestAccess::SetCharacter(*Domain->GetModel(), 10, 600, 250, 6, Domain->GetModel()->GetPrimaries(),
+			Domain->GetModel()->GetVitals(), MoveTemp(Native), Domain->GetModel()->GetAugmentations(),
+			Domain->GetModel()->GetLevelThresholds());
+		TestEqual(TEXT("skills: a skill that needs training lists as unusable, each group by name"),
+			Outline(*this, *Sheet, TEXT("skills, native")),
+			FString(TEXT("H:Specialized ; R3:6 ; H:Trained ; R3:14 ; R3:16 ; H:Usable untrained ; R3:34 ; R3:38 ; ")
+				TEXT("R3:20 ; H:Unusable untrained ; R3:1 ; R3:21")));
+		const UAcUiListRow* HealingRow = Find<UAcUiListRow>(*Sheet, TEXT("CharacterSkillRow21"));
+		TestTrue(TEXT("its row reads as unusable"), HealingRow != nullptr && HealingRow->IsUnavailable());
+		Sheet->SelectRow(EAcCharacterSheetRowKind::Skill, 21);
+		TestTrue(TEXT("and it still shows Train"), IsShown(*Sheet, TEXT("CharacterTrain")));
+		TestEqual(TEXT("with its credit cost"), Access::StatFooter(*Sheet),
+			FString(TEXT("Healing: 5 | Skill credits to train: 6 | Skill credits available: 6")));
+		Sheet->SelectRow(EAcCharacterSheetRowKind::Skill, 14);
+		FillCharacter(*Domain->GetModel());
+	}
+	{
 		// Every heading shows, as retail's, even one with no skills under it.
 		const TArray<FAcCharacterSkillValue> Kept = Domain->GetModel()->GetSkills();
 		TArray<FAcCharacterSkillValue> NoSpecialized = Kept;

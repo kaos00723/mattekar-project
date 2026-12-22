@@ -66,7 +66,7 @@ currency is `profile trade number (+0x20) - last sale (+0x644)`, floored at zero
 | `+0x04` | `uint32` | Accepted item-type mask |
 | `+0x08` | `int32` | Minimum accepted value |
 | `+0x0C` | `int32` | Maximum accepted value |
-| `+0x10` | `uint32` | Accepts magical items |
+| `+0x10` | `uint32` | Accepts magical items (retail's acceptability check never reads it; the server decides) |
 | `+0x14` | `float` | Vendor-buy multiplier, applied when the player sells |
 | `+0x18` | `float` | Vendor-sell multiplier, applied when the player buys |
 | `+0x1C` | `uint32` | Alternate currency WCID; zero means Pyreal (WCID 273) |

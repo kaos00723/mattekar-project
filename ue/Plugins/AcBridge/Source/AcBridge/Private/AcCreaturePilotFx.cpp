@@ -208,7 +208,7 @@ static bool ReadBindings(const FJsonObject& Object, TConstArrayView<FName> BoneN
 		FString StyleName;
 		if (!Object.TryGetStringField(TEXT("style"),StyleName))
 		{
-			OutError = TEXT("fx.json bindings style must be stone or magma");
+			OutError = TEXT("fx.json bindings style must be stone, magma or crystal");
 			return false;
 		}
 		if (StyleName == TEXT("stone"))
@@ -219,9 +219,13 @@ static bool ReadBindings(const FJsonObject& Object, TConstArrayView<FName> BoneN
 		{
 			OutBindings.Style = EAcCreatureBindingStyle::Magma;
 		}
+		else if (StyleName == TEXT("crystal"))
+		{
+			OutBindings.Style = EAcCreatureBindingStyle::Crystal;
+		}
 		else
 		{
-			OutError = TEXT("fx.json bindings style must be stone or magma");
+			OutError = TEXT("fx.json bindings style must be stone, magma or crystal");
 			return false;
 		}
 		ExpectedFields += 1;
@@ -361,7 +365,8 @@ bool AcReadCreaturePilotFx(const FString& Json, TConstArrayView<FName> BoneNames
 			!(bFx6 && (Field.Key == TEXT("surface_specular") || Field.Key == TEXT("emissive_tint_cloth") ||
 				Field.Key == TEXT("glow_wave_speed") || Field.Key == TEXT("wet_coat") ||
 				Field.Key == TEXT("drool_style"))) &&
-			!(bFx7 && (Field.Key == TEXT("bindings") || Field.Key == TEXT("magma_flow"))))
+			!(bFx7 && (Field.Key == TEXT("bindings") || Field.Key == TEXT("magma_flow") ||
+				Field.Key == TEXT("crystal_optical"))))
 		{ OutError = FString::Printf(TEXT("fx.json has an unknown field %s"),*Field.Key); return false; }
 	}
 	FAcCreaturePilotFx Parsed;
@@ -393,6 +398,13 @@ bool AcReadCreaturePilotFx(const FString& Json, TConstArrayView<FName> BoneNames
 		if (!ReadBoundedNumber(*Root,TEXT("magma_flow"),0.0,FAcCreaturePilotFx::MaxMagmaFlow,MagmaFlow))
 		{ OutError = TEXT("fx.json magma_flow is 0 to 2"); return false; }
 		Parsed.MagmaFlow = static_cast<float>(MagmaFlow);
+	}
+	if (Root->HasField(TEXT("crystal_optical")))
+	{
+		double CrystalOptical = 0.0;
+		if (!ReadBoundedNumber(*Root,TEXT("crystal_optical"),0.0,FAcCreaturePilotFx::MaxCrystalOptical,CrystalOptical))
+		{ OutError = TEXT("fx.json crystal_optical is 0 to 2"); return false; }
+		Parsed.CrystalOptical = static_cast<float>(CrystalOptical);
 	}
 	if (Root->HasField(TEXT("drool_style")))
 	{

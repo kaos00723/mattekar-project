@@ -3,6 +3,7 @@
 #include "AcCore/AcCoreApi.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <string_view>
 
@@ -54,13 +55,17 @@ namespace AcCore
 	};
 
 	inline constexpr FClientRuleProfile RetailClientRules{};
-	/** Dark Destiny numbers its DAT releases from this portal iteration (DD 1.3 is 10086); retail ended at 2072. */
-	inline constexpr uint32_t DarkDestinyFirstPortalIteration = 10000;
+	/**
+	 * Whether a portal DAT is a Dark Destiny release, told by scenery only Dark Destiny ships. The iteration says
+	 * nothing: any custom server may number its DATs above retail's 2072 (#9037). With bWithOverlay the active
+	 * overlay's records come first (AcDatOverlay.h).
+	 */
+	AC_CORE_API bool IsDarkDestinyPortalDat(const std::filesystem::path& PortalDatPath, bool bWithOverlay = false);
 	/**
 	 * The rules of the server the player connects to: Dark Destiny's for its public endpoint, or for any server when
-	 * the player's portal DAT is a Dark Destiny release (PortalIteration, the installed portal DAT's iteration, 0 when
-	 * unknown), so a local or mirrored Dark Destiny server reached by address gets them too.
+	 * the player's installed portal DAT is a Dark Destiny release, so a local or mirrored Dark Destiny server reached
+	 * by address gets them too.
 	 */
 	AC_CORE_API const FClientRuleProfile& FindClientRuleProfile(std::string_view Host, uint16_t Port,
-		uint32_t PortalIteration = 0);
+		bool bDarkDestinyDats = false);
 }

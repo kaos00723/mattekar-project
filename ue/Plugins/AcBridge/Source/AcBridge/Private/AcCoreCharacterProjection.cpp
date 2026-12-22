@@ -3,6 +3,7 @@
 #include "AcCore/AcCharacterAdvancement.h"
 #include "AcCore/AcDatContainer.h"
 #include "AcCore/AcShadowState.h"
+#include "AcBookCodePage.h"
 #include "AcNativeCharacterData.h"
 #include "AcOriginalViewUiLayout.h"
 #include "Misc/Paths.h"
@@ -153,11 +154,23 @@ static bool AcProjectCharacterQualities(const AcCore::FPlayerDescriptionQualitie
 		{
 			continue;
 		}
-		const std::optional<uint32> Value = Effective.GetSkill(Skill.Id);
+		const auto Definition = Tables.Qualities.Skills.find(Skill.Id);
+		if (Definition == Tables.Qualities.Skills.end())
+		{
+			return false;
+		}
+		// A table skill whose formula has no divisor has no value in retail either: it reads 0.
+		const bool bNoFormula = !Definition->second.Formula.Divisor;
+		const auto ReadSkill = [&Skill, bNoFormula](const AcCore::FDerivedQualities& Qualities, bool bRaw = false)
+		{
+			const std::optional<uint32> Read = Qualities.GetSkill(Skill.Id, bRaw);
+			return Read || !bNoFormula ? Read : std::optional<uint32>(0u);
+		};
+		const std::optional<uint32> Value = ReadSkill(Effective);
 		// Base is retail's raw skill (InqSkill raw = 1): unbuffed attributes, no skill enchantment, no vitae,
 		// so it is the number a wield requirement on base skill checks (#8810).
-		const std::optional<uint32> Base = Effective.GetSkill(Skill.Id, true);
-		const std::optional<uint32> Unenchanted = Neutral.GetSkill(Skill.Id);
+		const std::optional<uint32> Base = ReadSkill(Effective, true);
+		const std::optional<uint32> Unenchanted = ReadSkill(Neutral);
 		if (!Value || !Base || !Unenchanted)
 		{
 			return false;
@@ -183,8 +196,9 @@ static bool AcProjectCharacterQualities(const AcCore::FPlayerDescriptionQualitie
 		Skill.EffectiveValue = *Value;
 		Skill.Level = Effective.GetSkillLevel(Skill.Id);
 		Skill.bLevelKnown = true;
-		AcAddCharacterSplit(Skill.Id, *Value, *Base, *Unenchanted, Helpful.GetSkill(Skill.Id).value(),
-			Harmful.GetSkill(Skill.Id).value(), Split.Skills);
+		Skill.bNeedsTraining = !Effective.IsSkillUsable(Skill.Id);
+		AcAddCharacterSplit(Skill.Id, *Value, *Base, *Unenchanted, ReadSkill(Helpful).value(),
+			ReadSkill(Harmful).value(), Split.Skills);
 	}
 
 	OutCharacter = MoveTemp(Character);
@@ -295,18 +309,41 @@ bool AcProjectNativeCharacter(const FAcNativeCharacterData& Source, const FAcCor
 	{
 		Seed.Vitals.Add({1 + 2 * Index, AC_CHARACTER_STAT_VITAL, AC_CHARACTER_RECORD_VALID});
 	}
-	// The supported client publishes skill slots 1..54, including unavailable slots in the DAT.
+	// The supported client publishes skill slots 1..54, including unavailable slots in the DAT. A server's skill table
+	// may go past them: retail's skill page lists every entry the table has (0x49C610).
 	constexpr uint32 RetailSkillCount = 54;
+	TArray<uint32> SkillIds;
 	for (uint32 Id = 1; Id <= RetailSkillCount; ++Id)
+	{
+		SkillIds.Add(Id);
+	}
+	for (const auto& [Id, Definition] : Tables.Qualities.Skills)
+	{
+		if (Id > RetailSkillCount && Id <= static_cast<uint32>(MAX_int32))
+		{
+			SkillIds.Add(Id);
+		}
+	}
+	for (const uint32 Id : SkillIds)
 	{
 		FAcCharacterSkillState& Skill = Seed.Skills.AddDefaulted_GetRef();
 		Skill.Id = Id;
-		Skill.DisplayOrder = Id - 1;
+		Skill.DisplayOrder = static_cast<uint32>(Seed.Skills.Num() - 1);
 		Skill.Flags = AC_CHARACTER_RECORD_VALID;
-		if (Tables.Qualities.Skills.find(Id) == Tables.Qualities.Skills.end())
+		const auto Definition = Tables.Qualities.Skills.find(Id);
+		if (Definition == Tables.Qualities.Skills.end())
 		{
 			Skill.Flags |= AC_CHARACTER_RECORD_UNAVAILABLE;
+			continue;
 		}
+		const AcCore::FSkillFormula& TableSkill = Definition->second;
+		Skill.Name = AcBookCodePage::Decode(TableSkill.Name.c_str(), static_cast<int32>(TableSkill.Name.size()));
+		Skill.Description = AcBookCodePage::Decode(TableSkill.Description.c_str(), static_cast<int32>(TableSkill.Description.size()));
+		Skill.bInSkillTable = true;
+		Skill.Category = TableSkill.Category;
+		Skill.Attribute1 = TableSkill.Formula.FirstAttribute;
+		Skill.Attribute2 = TableSkill.Formula.SecondAttribute;
+		Skill.FormulaDivisor = TableSkill.Formula.Divisor;
 	}
 	const auto& Properties = AcCharacterCatalog::AugmentationProperties;
 	for (uint32 Index = 0; Index < UE_ARRAY_COUNT(Properties); ++Index)

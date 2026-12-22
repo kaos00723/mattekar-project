@@ -719,7 +719,7 @@ internal sealed class TerrainBaker
         }
         if (codes.Count == 0) throw new InvalidDataException("The selected blocks contain no terrain");
 
-        string temporary = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string temporary = FileReplace.TemporaryPathFor(file);
         try
         {
             using (var output = new BinaryWriter(File.Open(temporary, FileMode.CreateNew)))
@@ -740,12 +740,12 @@ internal sealed class TerrainBaker
                     WriteOriginalViewMipChain(output, rgba, tileSize, flipRows: !coarse);
                 }
             }
-            File.Move(temporary, file, overwrite: true);
+            FileReplace.Move(temporary, file);
             Console.WriteLine($"Original View terrain tiles: {codes.Count} full and coarse tiles, full size {size}x{size}");
         }
         finally
         {
-            if (File.Exists(temporary)) File.Delete(temporary);
+            if (File.Exists(temporary)) FileReplace.TryDelete(temporary);
         }
     }
 

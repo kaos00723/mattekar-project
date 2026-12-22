@@ -3,6 +3,7 @@
 
 #include "AcCreaturePilotComponent.h"
 #include "AcBridgeLog.h"
+#include "AcPresentationFrameDomain.h"
 #include "AcWorldPick.h"
 #include "AnimationRuntime.h"
 #include "Engine/SkinnedAsset.h"
@@ -17,9 +18,14 @@ static TAutoConsoleVariable<int32> CVarCreatureFlares(
 	TEXT("ac.CreatureFlares"), 1,
 	TEXT("1 draws authored creatures' fx.json flares (the Virindi's crystal); 0 hides them."));
 
+static constexpr uint32 FlareCorpseWeenieClassId = 21;
+
 void UAcCreaturePilotComponent::UpdateFlares()
 {
-	const bool bDraw = Fx && !Fx->Flares.IsEmpty() && !bFailed && IsVisible() && !LastPose.IsEmpty() &&
+	const auto Frame = Presentation.IsValid() ? Presentation->GetPresentationFrame() : nullptr;
+	const bool bDying = Frame.IsValid() && Frame->DyingCreatures.Contains(TargetObjectId);
+	const bool bAlive = (TargetClassId != FlareCorpseWeenieClassId) && !bDying;
+	const bool bDraw = bAlive && Fx && !Fx->Flares.IsEmpty() && !bFailed && IsVisible() && !LastPose.IsEmpty() &&
 		CVarCreatureFlares.GetValueOnGameThread() != 0;
 	if (!bDraw)
 	{

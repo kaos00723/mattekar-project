@@ -70,10 +70,18 @@ static void AddElement(FBytes& Bytes, bool bParent)
 	}
 	if (bParent)
 	{
-		// An inline StringInfo: kind 1, two UTF-16 units, no token, no variables.
+		// An inline StringInfo: kind 1, two UTF-16 units, no token, then a nested string and a formatted integer.
 		AddWord(Bytes, 3);
 		AddWord(Bytes, 5);
-		Bytes.insert(Bytes.end(), {1, 2, 'H', 0, 'i', 0, 0, 0, 0});
+		Bytes.insert(Bytes.end(), {1, 2, 'H', 0, 'i', 0, 0, 0, 2});
+		AddWord(Bytes, 100);
+		Bytes.insert(Bytes.end(), {1, 0, 1, 0});
+		AddWord(Bytes, 100);
+		Bytes.insert(Bytes.end(), {1, 1, 'x', 0, 0, 0, 0});
+		AddWord(Bytes, 101);
+		Bytes.insert(Bytes.end(), {5, 0, 5, 0});
+		AddWord(Bytes, 101);
+		Bytes.insert(Bytes.end(), {9, 0, 0, 0, 0, 0, 0, 0, 1, 10, 0});
 	}
 	Bytes.push_back(1); // Media count.
 	AddWord(Bytes, 5); // Image type, repeated.

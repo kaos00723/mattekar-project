@@ -54,7 +54,8 @@ namespace AcCore
 	{
 		std::string OtherName;
 		uint32_t DamageType = 0;
-		double HealthFraction = 0.0;
+		// Share of the defender's maximum health removed by this hit (retail php; selects the hit verb).
+		double DamageFraction = 0.0;
 		int32_t DamageAmount = 0;
 		std::optional<int32_t> HitPart;
 		int32_t WireCritical = 0;

@@ -33,6 +33,18 @@ namespace AcCore
 		return Reader.Count(Reader.PackedCount(), MinimumEntrySize);
 	}
 
+	static std::string ReadNarrowString(FDatReader& Reader)
+	{
+		const size_t Length = Reader.Count(Reader.PackedCount(), 1);
+		std::string Text;
+		Text.reserve(Length);
+		for (size_t Index = 0; Index < Length && Reader.IsValid(); ++Index)
+		{
+			Text.push_back(static_cast<char>(Reader.U8()));
+		}
+		return Text;
+	}
+
 	static std::u16string ReadWideString(FDatReader& Reader)
 	{
 		const size_t Units = Reader.Count(Reader.PackedCount(), 2);
@@ -201,6 +213,29 @@ namespace AcCore
 		return Text;
 	}
 
+	bool DecodeEnumNames(const uint8_t* Bytes, size_t Size, std::map<uint32_t, std::string>& OutNames, uint32_t& OutBaseId)
+	{
+		OutNames.clear();
+		OutBaseId = 0;
+		FDatReader Reader(Bytes, Size);
+		std::map<uint32_t, std::string> Names;
+		Reader.U32(); // Object id.
+		const uint32_t BaseId = Reader.U32();
+		const size_t Count = ReadHashCount(Reader, 5);
+		for (size_t Index = 0; Index < Count && Reader.IsValid(); ++Index)
+		{
+			const uint32_t Value = Reader.U32();
+			Names.emplace(Value, ReadNarrowString(Reader));
+		}
+		if (!Reader.IsComplete())
+		{
+			return false;
+		}
+		OutNames = std::move(Names);
+		OutBaseId = BaseId;
+		return true;
+	}
+
 	bool FUiEnumIdMap::Decode(const uint8_t* Bytes, size_t Size, FUiEnumIdMap& OutMap)
 	{
 		OutMap = {};
@@ -223,8 +258,8 @@ namespace AcCore
 			const size_t Names = ReadHashCount(Reader, 5);
 			for (size_t Index = 0; Index < Names && Reader.IsValid(); ++Index)
 			{
-				Reader.U32();
-				Reader.Skip(Reader.Count(Reader.PackedCount(), 1));
+				const uint32_t Enum = Reader.U32();
+				Map.NamesByEnum.emplace(Enum, ReadNarrowString(Reader));
 			}
 		}
 		if (!Reader.IsComplete())

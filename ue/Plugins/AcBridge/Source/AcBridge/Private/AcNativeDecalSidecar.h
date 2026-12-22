@@ -1,13 +1,36 @@
 #pragma once
 
 #include "Containers/Array.h"
+#include "Containers/StringView.h"
 #include "Containers/UnrealString.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/DateTime.h"
 #include "Misc/Optional.h"
 #include "Misc/Timespan.h"
 
+#include <utility>
+
 class UAcBridgeSubsystem;
+
+/**
+ * #9030: whether a plugin host that ended on its own is started again. A few times, and only one that ran for a while:
+ * a plugin that crashes at every start must not loop.
+ */
+class FAcDecalHostRestartPolicy final
+{
+public:
+	static constexpr double DelaySeconds = 3.0;
+	static constexpr double HealthySeconds = 60.0;
+	static constexpr double WindowSeconds = 600.0;
+	static constexpr int32 MaximumInWindow = 2;
+
+	/** True when the host that ran from StartedAt to Now should be started again; the restart then counts. */
+	bool Allow(double StartedAt, double Now);
+	void Reset() { Restarts.Reset(); }
+
+private:
+	TArray<double> Restarts;
+};
 
 /**
  * The x86 Decal plugin host (tools/decal_plugin_host, MattekarPlugins.exe) for one native login whose player
@@ -43,6 +66,10 @@ public:
 	void Release(double Now);
 	/** Ask a running host to unload its plugins without closing the native session. */
 	void Stop(double Now);
+	/** #9030: the host ended by itself during this login, by a crash, a hang or a fatal error; true once for each. */
+	bool TakeUnexpectedExit() { return std::exchange(bUnexpectedExit, false); }
+	/** When the last host started, in the clock Tick is given. */
+	double GetStartTime() const { return StartTime; }
 	bool IsRunning() const { return Process.IsValid(); }
 	bool IsStopping() const { return StopDeadline.IsSet(); }
 	bool HasWineAddressConflict() const { return bWineAddressConflict; }
@@ -80,11 +107,23 @@ public:
 	static constexpr int32 ReportHeadLines = 150;
 	static constexpr int32 ReportTailLines = 100;
 
+	/** #9033: a longer line from the host is cut here, so output without a line break never piles up. */
+	static constexpr int32 MaximumLineCharacters = 4096;
+	/** #9033: how many of the host's lines the log takes a second; the rest are counted and left out. */
+	static constexpr int32 MaximumLinesPerSecond = 500;
+	/** Lines past that for the host's own "Decal plugin host ..." lines. */
+	static constexpr int32 ReservedLinesPerSecond = 10;
+
 private:
 	friend struct FAcNativeDecalChoiceTestAccess;
 	friend struct FAcNativeDecalReportTestAccess;
 	void DrainOutput();
+	/** Splits the host's output into lines, within the limits above. */
+	void ConsumeOutput(FStringView Output, double Now);
+	void ReportLeftOutLines();
 	void LogLine(const FString& Line);
+	/** What a line says of the host itself, noticed even when the log leaves the line out. */
+	void NoteHostState(const FString& Line);
 	/** Keeps Text's summary for the report, when it has one (a game line about the host or one of the host's). */
 	void RecordReportLine(const FString& Text);
 	void Reap();
@@ -105,6 +144,9 @@ private:
 	void* WritePipe = nullptr;
 	void* StopEvent = nullptr;
 	FString PartialLine;
+	double LineWindowStart = 0.0;
+	int32 LinesInWindow = 0;
+	int32 LinesLeftOut = 0;
 	TOptional<double> StopDeadline;
 	TArray<FString> FailedComponents;
 	TArray<FString> ReportHead;
@@ -118,4 +160,6 @@ private:
 	bool bAnnouncedWineAddressConflict = false;
 	/** The running process is an earlier login's host, still exiting: it reports nothing into this login's report. */
 	bool bEarlierLoginHost = false;
+	bool bUnexpectedExit = false;
+	double StartTime = 0.0;
 };

@@ -92,11 +92,19 @@ def build():
             material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
                 'M_AcademyRug', ROOT, unreal.Material, unreal.MaterialFactoryNew())
         from academy_rug_material import build as build_material
-        build_material(material, textures, checked_file(records[0]['shader']),
-            recipe['base_color_gain'], recipe['tint_linear'], recipe['desaturation'])
-        # Every placement is an interior cell static, so the finish stays dry (#4202).
-        from material_weather_intent import exempt
-        exempt(material, 'interior')
+        # The same rug is also placed as a direct model in surface rooms.
+        import authored_roof_weather as weather
+        import material_weather_intent
+        from material_graph_edit import batch
+        with batch(material) as graph:
+            build_material(material, textures, checked_file(records[0]['shader']),
+                recipe['base_color_gain'], recipe['tint_linear'], recipe['desaturation'])
+            material_weather_intent.clear(material)
+            weather.compose(material, weather.OAK, allow_snow=True)
+        errors = graph.errors or unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(material)
+        if errors:
+            raise RuntimeError('Rug weather compile failed: '+str(errors))
+        material_weather_intent.require(material, MATERIAL)
         assert unreal.EditorAssetLibrary.save_loaded_asset(material, only_if_is_dirty=False)
         mesh.set_material(0, material)
         import temperate_conifer_authored_lods

@@ -21,6 +21,7 @@
 #include "Json.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Util/AcAtomicFile.h"
 
 static int32 InventoryViewIndex(EAcInventoryView View)
 {
@@ -532,11 +533,9 @@ void UAcInventoryDomain::SavePresentationPreferences()
 	const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Text);
 	if (!FJsonSerializer::Serialize(Root, Writer)) return;
 	const FString Path = InventoryPreferencesPath(PresentationScope);
-	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
-	PlatformFile.CreateDirectoryTree(*FPaths::GetPath(Path));
-	const FString Temporary = Path + TEXT(".tmp");
-	if (!FFileHelper::SaveStringToFile(Text, *Temporary) ||
-		!IFileManager::Get().Move(*Path, *Temporary, true, true))
+	const FTCHARToUTF8 Utf8(*Text);
+	if (AcUtil::AcWriteFileAtomically(Path, TArrayView<const uint8>(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length()))
+		!= AcUtil::EAcAtomicWriteResult::Written)
 	{
 		UE_LOG(LogAcInventory, Warning, TEXT("Inventory: could not save presentation state: %s"), *Path);
 		return;

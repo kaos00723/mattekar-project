@@ -20,7 +20,30 @@ SOURCE = trees.SOURCE.with_name('PaleCliffs')
 ROOT = '/Game/Mattekar/Rendition/WorldArt/PaleCliffs'
 
 
+def import_detail(name, filename):
+    task = unreal.AssetImportTask()
+    for key, value in dict(filename=str(SOURCE/filename), destination_path=ROOT,
+                           destination_name=name, automated=True, replace_existing=True,
+                           save=False, factory=unreal.TextureFactory()).items():
+        task.set_editor_property(key, value)
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+    texture = unreal.load_asset(ROOT+'/'+name)
+    if not texture:
+        raise RuntimeError('Cannot import '+name)
+    # Value, tangent normal XY and the fourth mask share linear mip filtering.
+    texture.set_editor_property('srgb', False)
+    texture.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_BC7)
+    texture.set_editor_property('compression_no_alpha', False)
+    texture.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_SIMPLE_AVERAGE)
+    texture.set_editor_property('never_stream', False)
+    if not unreal.EditorAssetLibrary.save_loaded_asset(texture, only_if_is_dirty=False):
+        raise RuntimeError('Cannot save '+name)
+    return texture
+
+
 def material():
+    detail = import_detail('T_PaleCliffs_Detail', 'stone-detail.png')
+    beds = import_detail('T_PaleCliffs_Beds', 'stone-beds.png')
     path = ROOT+'/M_PaleCliffs'
     if unreal.EditorAssetLibrary.does_asset_exist(path):
         result = unreal.load_asset(path)
@@ -39,8 +62,17 @@ def material():
         quiet(result, 'dithered_lod_transition', True)
         pigment = node(unreal.MaterialExpressionVertexColor)
         position = node(unreal.MaterialExpressionWorldPosition)
-        bindings = dict(Color=pigment,
-                        P=position, Model=interpolated(result, mesh_position(result, position)),
+
+        def texture_object(texture):
+            obj = node(unreal.MaterialExpressionTextureObject)
+            quiet(obj, 'texture', texture)
+            quiet(obj, 'sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+            return obj
+
+        bindings = dict(Color=pigment, Stone=texture_object(detail), Beds=texture_object(beds),
+                        P=interpolated(result, position),
+                        Model=interpolated(result, mesh_position(result, position)),
+                        ModelNormal=interpolated(result, node(unreal.MaterialExpressionPreSkinnedNormal)),
                         NormalWS=node(unreal.MaterialExpressionVertexNormalWS))
         surface = surface_node(result, (SOURCE/'cliff.hlsl').read_text(encoding='ascii'), bindings,
                                (('Colour', 3), ('Normal', 3), ('Roughness', 1)))
@@ -50,7 +82,7 @@ def material():
             if not editing.connect_material_property(surface[name], '', prop):
                 raise RuntimeError('Cannot connect cliff surface '+name)
         specular = node(unreal.MaterialExpressionConstant)
-        quiet(specular, 'r', .24)
+        quiet(specular, 'r', .15)
         editing.connect_material_property(specular, '', unreal.MaterialProperty.MP_SPECULAR)
         # The cliff fragments are rigid. Only the exterior weather layer can deposit snow.
         weather.compose(result, weather.STONE, walls=True, allow_snow=True)

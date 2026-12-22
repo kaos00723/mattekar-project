@@ -18,7 +18,6 @@ namespace AcCore
 	static constexpr uint32_t PlayerFlag = 0x08;
 	static constexpr uint32_t DoorDescription = 0x1000;
 	static constexpr uint32_t CapacityContainer = 1u << 23;
-	static constexpr uint32_t RequiresConfirmation = 0x10000C00;
 	static constexpr uint32_t NotUseable = 0x01;
 	static constexpr uint32_t WieldedUse = 0x04;
 	static constexpr uint32_t GameBoardItemType = 0x80000000u;
@@ -556,7 +555,7 @@ namespace AcCore
 	static FInventoryDecision PlanUseRequest(const FShadowState& State, const FInventoryIntent& Intent,
 		const FPublicWeenieDesc& Item, bool bOwned, bool bWielded, const FSalvagePanel* Salvage)
 	{
-		if ((Item.DescriptionFlags & RequiresConfirmation) || (Item.ItemType & (GameBoardItemType | SalvageToolItemType)))
+		if (Item.ItemType & (GameBoardItemType | SalvageToolItemType))
 		{
 			return Refuse(EInventoryRefusal::Unsupported);
 		}

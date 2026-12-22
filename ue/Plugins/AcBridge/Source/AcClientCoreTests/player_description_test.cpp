@@ -1,5 +1,7 @@
 // PlayerDescription fixtures built from re/wire/player-description.md.
 #include "AcCore/AcPlayerDescription.h"
+#include "AcCore/AcPlayerStateActions.h"
+#include "AcCore/AcShadowState.h"
 
 #include <cassert>
 #include <cstdio>
@@ -655,12 +657,16 @@ static void PutArchiveProperties(std::vector<uint8_t>& Bytes)
 	Put<uint16_t>(Bytes, 5);
 	Put<uint16_t>(Bytes, 5);
 	Put<uint32_t>(Bytes, 16);
-	Put<int64_t>(Bytes, -5678912345LL); // Retail uses the unformatted integer layout for tag 5.
+	Put<int64_t>(Bytes, -5678912345LL);
+	Put<uint8_t>(Bytes, 1);
+	Put<uint16_t>(Bytes, 10);
 	Put<uint32_t>(Bytes, 17);
 	Put<uint16_t>(Bytes, 7);
 	Put<uint16_t>(Bytes, 7);
 	Put<uint32_t>(Bytes, 18);
 	Put<uint64_t>(Bytes, 0xf123456789abcdef);
+	Put<uint8_t>(Bytes, 0);
+	Put<uint16_t>(Bytes, 16);
 }
 
 static void CheckArchiveProperties(const AcCore::FPlayerDescriptionGameplayProperties& Properties)
@@ -689,12 +695,15 @@ static void CheckArchiveProperties(const AcCore::FPlayerDescriptionGameplayPrope
 	assert(NestedTitle.WireOverride == 2 && NestedTitle.StringId == 0x01234567 && NestedTitle.TableId == 0x23000001);
 	assert(!NestedTitle.TokenTexts && NestedTitle.Variables.empty());
 	assert(std::get<int64_t>(Title.Variables[2].Value) == -5678912345LL);
+	assert(Title.Variables[2].WireGrouping == 1 && Title.Variables[2].Base == 10);
 	assert(std::get<uint64_t>(Title.Variables[3].Value) == 0xf123456789abcdef);
+	assert(Title.Variables[3].WireGrouping == 0 && Title.Variables[3].Base == 16);
 }
 
-static void CheckArchiveRead(const std::vector<uint8_t>& Bytes, FPlayerDescription& OutMessage)
+static void CheckArchiveRead(const std::vector<uint8_t>& Bytes, FPlayerDescription& OutMessage,
+	const AcCore::FUiPropertyTypes* Types = nullptr)
 {
-	assert(DecodePlayerDescription(Bytes.data(), Bytes.size(), OutMessage));
+	assert(DecodePlayerDescription(Bytes.data(), Bytes.size(), OutMessage, Types));
 	assert(OutMessage.Options.GameplayOptions);
 	assert(OutMessage.Inventory.size() == 1 && OutMessage.Inventory[0].ObjectId == 0x80001111);
 	assert(OutMessage.Equipment.size() == 1 && OutMessage.Equipment[0].ObjectId == 0x80002222);
@@ -762,6 +771,86 @@ static void TestGameplayOptions()
 	}
 }
 
+// A custom server's options hold properties this client has no name for (#9036): the DAT types them, as in retail.
+static void TestCustomGameplayOptions()
+{
+	using AcCore::EUiPropertyType;
+	const AcCore::FUiPropertyTypes Types = {
+		{0x20000001u, EUiPropertyType::Integer}, {0x20000002u, EUiPropertyType::String},
+		{0x20000003u, EUiPropertyType::Vector}, {0x20000004u, EUiPropertyType::LongInteger},
+		{0x20000005u, EUiPropertyType::Array}, {0x20000006u, EUiPropertyType::Bool},
+		{0x20000007u, EUiPropertyType::InstanceId}};
+	std::vector<uint8_t> Properties;
+	Properties.insert(Properties.end(), {2, 7});
+	PutArchivePropertyName(Properties, 1, 0x20000001);
+	Put<int32_t>(Properties, -9);
+	PutArchivePropertyName(Properties, 2, 0x20000002);
+	Properties.insert(Properties.end(), {3, 'a', 'b', 'c'});
+	PutArchivePropertyName(Properties, 3, 0x20000003);
+	for (const float Axis : {1.0f, 2.0f, 3.0f})
+	{
+		Put(Properties, Axis);
+	}
+	PutArchivePropertyName(Properties, 4, 0x20000004);
+	Put<uint64_t>(Properties, 0x1122334455667788);
+	PutArchivePropertyName(Properties, 5, 0x20000005);
+	Put<uint32_t>(Properties, 1);
+	Put<uint32_t>(Properties, 0x20000006);
+	Put<uint8_t>(Properties, 1);
+	PutArchivePropertyName(Properties, 6, 0x20000007);
+	Put<uint32_t>(Properties, 0x80003333);
+	PutArchivePropertyName(Properties, 7, 0x10000080);
+	Put(Properties, 0.25f);
+
+	std::vector<uint8_t> Bytes = MakeArchivePrefix();
+	const size_t ArchiveStart = Bytes.size();
+	Put<uint32_t>(Bytes, 2);
+	Bytes.insert(Bytes.end(), Properties.begin(), Properties.end());
+	const std::vector<uint8_t> Archive(Bytes.begin() + ArchiveStart, Bytes.end());
+	PutArchiveEnd(Bytes);
+	FPlayerDescription Message;
+	CheckArchiveRead(Bytes, Message, &Types);
+	const auto& Entries = Message.Options.GameplayOptions->Properties.Entries;
+	assert(Entries.size() == 7 && std::get<int32_t>(Entries[0].Value) == -9);
+	assert(std::get<uint64_t>(Entries[3].Value) == 0x1122334455667788);
+	assert(std::get<uint32_t>(Entries[5].Value) == 0x80003333 && std::get<float>(Entries[6].Value) == 0.25f);
+	// Saving the options sends the server's own properties back unchanged.
+	assert(AcCore::EncodeGameplayOptionsArchive(*Message.Options.GameplayOptions) == Archive);
+
+	// The session's state decodes with the DAT's types, for its next character too.
+	AcCore::FShadowState State;
+	State.SetPropertyTypes(Types);
+	State.Reset();
+	AcCore::FInboundMessage Inbound;
+	assert(State.Consume(Bytes.data(), Bytes.size(), Inbound) == AcCore::EInboundDecode::Decoded);
+	assert(State.GetPlayerOptions()->GameplayOptions->Properties.Entries.size() == 7);
+
+	// A property the DAT does not type either ends the options, not the login.
+	AcCore::FUiPropertyTypes Partial = Types;
+	Partial.erase(0x20000004u);
+	assert(DecodePlayerDescription(Bytes.data(), Bytes.size(), Message, &Partial) && Message.bOwnedItemsUnread);
+	assert(Message.Options.GameplayOptions->Properties.Entries.size() == 3);
+	assert(Message.Inventory.empty() && Message.Equipment.empty());
+	// The items placed so far keep their places.
+	State.SetPropertyTypes(Partial);
+	assert(State.Consume(Bytes.data(), Bytes.size(), Inbound) == AcCore::EInboundDecode::Decoded);
+	assert(State.IsItemOwned(0x80001111) && State.GetItems().at(0x80002222).bWielded);
+	assert(DecodePlayerDescription(Bytes.data(), Bytes.size(), Message) && Message.bOwnedItemsUnread);
+	assert(Message.Options.GameplayOptions->Properties.Entries.empty());
+
+	// With a version footer the archive has a length.
+	Bytes = MakeArchivePrefix();
+	Put(Bytes, 0xc0000000u | static_cast<uint32_t>(Properties.size() + 4u));
+	Bytes.insert(Bytes.end(), Properties.begin(), Properties.end());
+	Put<uint32_t>(Bytes, 1);
+	Put<uint32_t>(Bytes, 0x436f7265);
+	Put<uint32_t>(Bytes, 2);
+	PutArchiveEnd(Bytes);
+	CheckArchiveRead(Bytes, Message, &Partial);
+	assert(Message.Options.GameplayOptions->Properties.Entries.size() == 3);
+	assert(Message.Options.GameplayOptions->Versions.size() == 1 && !Message.bOwnedItemsUnread);
+}
+
 static void TestMalformedAddedBlocks()
 {
 	FPlayerDescription Message;
@@ -780,7 +869,10 @@ static void TestMalformedAddedBlocks()
 		Bytes.insert(Bytes.end(), PropertyHeader.begin(), PropertyHeader.end());
 		if (PropertyHeader[1] == 1)
 		{
-			PutArchivePropertyName(Bytes, 1, 0x12345678); // Unknown property type.
+			PutArchivePropertyName(Bytes, 1, 0x000000d6); // An enum without its value, up to the end of the message.
+			Bytes.resize(Bytes.size() + 1);
+			assert(!DecodePlayerDescription(Bytes.data(), Bytes.size(), Message));
+			continue;
 		}
 		if (PropertyHeader[1] == 2)
 		{
@@ -859,6 +951,7 @@ int main()
 
 	TestFavoritePrecedence();
 	TestGameplayOptions();
+	TestCustomGameplayOptions();
 	TestMalformedAddedBlocks();
 	TestRejectedMessages();
 	std::puts("PlayerDescription layouts and truncations passed");

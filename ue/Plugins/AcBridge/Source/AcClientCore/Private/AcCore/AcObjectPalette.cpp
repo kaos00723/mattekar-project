@@ -174,4 +174,57 @@ namespace AcCore
 		}
 		return 0;
 	}
+
+	bool FindDatPartTextures(const FDatContainer& Portal, uint32_t GfxObjId, std::vector<uint32_t>& OutTextures)
+	{
+		OutTextures.clear();
+		std::vector<uint8_t> Bytes;
+		if (GfxObjId >> 24 != 1 || !Portal.ReadBytes(GfxObjId, Bytes))
+		{
+			return false;
+		}
+		FDatReader Reader(Bytes.data(), Bytes.size());
+		if (Reader.U32() != GfxObjId)
+		{
+			return false;
+		}
+		Reader.Skip(4); // Geometry flags.
+		const size_t Count = Reader.Count(Reader.PackedCount(), 4);
+		std::vector<uint32_t> Surfaces;
+		Surfaces.reserve(Count);
+		for (size_t Index = 0; Index < Count; ++Index)
+		{
+			Surfaces.push_back(Reader.U32());
+		}
+		if (!Reader.IsValid())
+		{
+			return false;
+		}
+		for (uint32_t Surface : Surfaces)
+		{
+			if (!Portal.ReadBytes(Surface, Bytes))
+			{
+				OutTextures.clear();
+				return false;
+			}
+			FDatReader Material(Bytes.data(), Bytes.size());
+			const uint32_t Flags = Material.U32();
+			const uint32_t Texture = Material.U32(); // Color when the surface is solid.
+			if (Flags & 6u)
+			{
+				Material.Skip(4); // Original palette ID.
+			}
+			Material.Skip(12); // Translucency, luminosity and diffuse.
+			if (!Material.IsValid())
+			{
+				OutTextures.clear();
+				return false;
+			}
+			if ((Flags & 6u) && (Texture >> 24) == 0x05u)
+			{
+				OutTextures.push_back(Texture);
+			}
+		}
+		return true;
+	}
 }

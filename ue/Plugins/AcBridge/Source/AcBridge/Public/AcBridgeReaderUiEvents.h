@@ -27,7 +27,7 @@ struct FAcUiCombatEvent
 	uint32  OtherIid = 0;
 	uint32  DamageType = 0;   // DAMAGE_TYPE mask (0 for evasion)
 	int32   Amount = 0;       // hp removed (0 for evasion)
-	float   HealthFraction = 0.0f; // php: fraction of the other party's MAX health removed [0,1]
+	float   DamageFraction = 0.0f; // php: fraction of the other party's MAX health removed [0,1]
 	int32   HitPart = -1;     // struck body part (defender path); -1 if absent
 	uint32  AttackConditions = 0; // AcUiCombatConditions bits (v110); 0 = none
 	FString Name;             // the other party's name (display only)
@@ -153,6 +153,7 @@ enum class EAcUiEventKind : uint8
 	VitalChange, // v126
 	ComponentRestock, // Native local command; never a shared-memory record.
 	FrameRateToggle, // Native presentation request; never a shared-memory record.
+	DecalRestart, // Native /decal restart; never a shared-memory record.
 	ChatFileRequest, // Native /loadfile or /log (#5983, #5984); never a shared-memory record.
 };
 

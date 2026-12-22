@@ -3,6 +3,7 @@
 #include "AcBridgeLog.h"
 #include "AcFoliageCanopy.h"
 #include "AcFoliageTrunkCore.h"
+#include "AcStretchedHideComponent.h"
 
 #include "Components/StaticMeshComponent.h"
 #include "Engine/HitResult.h"
@@ -11,6 +12,7 @@
 #include "Materials/MaterialInterface.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "StaticMeshResources.h"
+#include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
 
 namespace AcUtil
@@ -40,17 +42,48 @@ namespace AcUtil
 		}
 	}
 
+	// Removing simple hulls on import still leaves the triangle query above. Keep that query
+	// (or an authored core) for weather, but let the camera pass through thin WorldArt on
+	// every placement route, including scenery instances. Never infer this from blend mode.
+	static bool IsThinDressing(const UStaticMesh* Mesh)
+	{
+		if (!Mesh || Mesh->HasAnyFlags(RF_Transient))
+		{
+			return false;
+		}
+		const FNameBuilder PackageName(Mesh->GetOutermost()->GetFName());
+		const FStringView Path = PackageName.ToView();
+		constexpr FStringView Root = TEXTVIEW("/Game/Mattekar/Rendition/WorldArt/");
+		if (!Path.StartsWith(Root))
+		{
+			return false;
+		}
+		// Vines and other trunkless foliage already save an empty camera core. Make the
+		// component policy agree with the absence of a body, including for the camera audit.
+		const UBodySetup* Body = Mesh->GetBodySetup();
+		if (Body && Body->CollisionTraceFlag == CTF_UseSimpleAsComplex && Body->AggGeom.GetElementCount() == 0)
+		{
+			return true;
+		}
+		const FStringView Asset = Path.RightChop(Root.Len());
+		return Asset.StartsWith(TEXTVIEW("HangingRoots/")) || Asset.StartsWith(TEXTVIEW("SilkWebs/")) ||
+			Asset.StartsWith(TEXTVIEW("SilkPods/")) || Asset.StartsWith(TEXTVIEW("TornHangings/")) ||
+			Asset.StartsWith(TEXTVIEW("AcademyBanner/")) || Asset.StartsWith(TEXTVIEW("Stains/")) ||
+			Asset.StartsWith(TEXTVIEW("FlowerStalks/")) || Asset.StartsWith(TEXTVIEW("MossBlooms/")) ||
+			Asset.StartsWith(TEXTVIEW("FringedBulbs/")) ||
+			(Asset.StartsWith(TEXTVIEW("SpottedFans/Plants/")) && Asset.EndsWith(TEXTVIEW("Fin"))) ||
+			(Asset.StartsWith(TEXTVIEW("CloudScenery/Plants/")) && !Asset.EndsWith(TEXTVIEW("Palm")) &&
+				!Asset.EndsWith(TEXTVIEW("Tree")));
+	}
+
 	void EnableCameraCollision(UStaticMeshComponent* Mesh)
 	{
 		if (Mesh == nullptr)
 		{
 			return;
 		}
-		PrepareCameraBodySetup(Mesh->GetStaticMesh());
+		PrepareCameraBody(*Mesh);
 		Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-		Mesh->SetCollisionObjectType(ECC_WorldStatic);
-		Mesh->SetCollisionResponseToAllChannels(ECR_Ignore);
-		Mesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Block);
 		Mesh->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Block); // WeatherBlocker
 		// Existing registered components already built a body using their earlier defaults and must
 		// recreate it. A streaming component configured before RegisterComponent has no body yet;
@@ -157,6 +190,11 @@ namespace AcUtil
 		PrepareCameraBodySetup(Mesh.GetStaticMesh());
 		Mesh.SetCollisionObjectType(ECC_WorldStatic);
 		Mesh.SetCollisionResponseToAllChannels(ECR_Ignore);
+		if (IsThinDressing(Mesh.GetStaticMesh()))
+		{
+			OptOutOfCameraCollision(Mesh);
+			return;
+		}
 		Mesh.SetCollisionResponseToChannel(ECC_Camera, ECR_Block);
 		Mesh.ComponentTags.Remove(NoCameraCollisionTag);
 	}
@@ -256,7 +294,8 @@ namespace AcUtil
 		if (UMaterialInterface* Material = Component->GetMaterialFromCollisionFaceIndex(
 			Hit.FaceIndex, SectionIndex))
 		{
-			return !IsTranslucentBlendMode(Material->GetBlendMode());
+			return !IsTranslucentBlendMode(Material->GetBlendMode()) &&
+				!UAcStretchedHideComponent::IsHideSection(*Component, SectionIndex);
 		}
 		return true;
 	}

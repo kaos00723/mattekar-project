@@ -1,6 +1,10 @@
-#include "AcCore/AcCharacterGenerationDat.h"
+#include "AcCore/AcCharacterCreationAppearance.h"
+#include "AcCore/AcDatContainer.h"
+#include "DatTestFile.h"
 
 #include <cassert>
+#include <chrono>
+#include <cstdio>
 #include <string_view>
 
 namespace AcCore::Tests
@@ -58,7 +62,7 @@ namespace AcCore::Tests
 		Align(Bytes);
 	}
 
-	static std::vector<uint8_t> MakeCharGen()
+	static std::vector<uint8_t> MakeCharGen(uint32_t HeritageId = 7, bool bHasHairStyle = true)
 	{
 		std::vector<uint8_t> Bytes;
 		Words(Bytes, {0x0E000002, 0x0E000002});
@@ -71,7 +75,7 @@ namespace AcCore::Tests
 			Append(Bytes, Value);
 		}
 		Bytes.insert(Bytes.end(), {2, 1}); // Archive hash bucket index and count.
-		Words(Bytes, {7}); // Heritage key.
+		Words(Bytes, {HeritageId});
 		ArchiveText(Bytes, "Heritage");
 		Words(Bytes, {20, 21, 22, 330, 50});
 		Bytes.push_back(1);
@@ -94,11 +98,14 @@ namespace AcCore::Tests
 		Appearance(Bytes, true);
 		Bytes.push_back(1); // Hair palettes.
 		Words(Bytes, {38});
-		Bytes.push_back(1); // Hair styles.
-		Words(Bytes, {39});
-		Bytes.push_back(1);
-		Words(Bytes, {40});
-		Appearance(Bytes);
+		Bytes.push_back(bHasHairStyle ? 1 : 0);
+		if (bHasHairStyle)
+		{
+			Words(Bytes, {39});
+			Bytes.push_back(1);
+			Words(Bytes, {40});
+			Appearance(Bytes);
+		}
 		Bytes.push_back(1); // Eye colors.
 		Words(Bytes, {41});
 		Bytes.push_back(1); // Eye strips.
@@ -179,6 +186,9 @@ namespace AcCore::Tests
 		const FCreationSkillDefinition& Skill = Skills.at(14);
 		assert(Skill.Name == "Name" && Skill.Description == "Description");
 		assert(Skill.Costs.Trained == 5 && Skill.Costs.Specialized == 10 && Skill.CreationUse == 1);
+		assert(Skill.MinimumLevel == 4 && Skill.Formula.Constant == 1 && Skill.Formula.FirstFactor == 2);
+		assert(Skill.Formula.SecondFactor == 3 && Skill.Formula.Divisor == 4);
+		assert(Skill.Formula.FirstAttribute == 5 && Skill.Formula.SecondAttribute == 6);
 		for (size_t Length = 0; Length < Bytes.size(); ++Length)
 		{
 			Skills[14] = {};
@@ -200,12 +210,152 @@ namespace AcCore::Tests
 			assert(!DecodeCreationClothingTableDat(Bytes.data(), Length, 0x10000001, Palettes) && Palettes.empty());
 		}
 	}
+
+	static FCharacterCreation MakeFirstChoice(const FCharacterGenerationTables& Tables, uint32_t HeritageId, uint32_t GenderId)
+	{
+		const FCreationGender& Gender = *Tables.FindGender(HeritageId, GenderId);
+		FCharacterCreation Choice{};
+		Choice.Name = "Alice";
+		Choice.Heritage = HeritageId;
+		Choice.Gender = GenderId;
+		Choice.Template = 0;
+		const auto First = [](const auto& List) { return List.empty() ? -1 : 0; };
+		Choice.Eyes = First(Gender.Eyes);
+		Choice.Nose = First(Gender.Noses);
+		Choice.Mouth = First(Gender.Mouths);
+		Choice.HairColor = First(Gender.HairPaletteSetIds);
+		Choice.EyeColor = First(Gender.EyePaletteIds);
+		Choice.HairStyle = First(Gender.HairStyles);
+		const auto Wear = [&](const std::vector<FCreationClothingStyle>& Styles)
+		{
+			FCreationClothing Clothing{First(Styles), 0, 0.0};
+			if (!Styles.empty())
+			{
+				const std::vector<uint32_t> Colors = Tables.GetClothingColors(Gender, Styles[0]);
+				Clothing.PaletteTemplateId = Colors.empty() ? 0u : Colors.front();
+			}
+			return Clothing;
+		};
+		Choice.Headgear = Wear(Gender.Headgear);
+		Choice.Shirt = Wear(Gender.Shirts);
+		Choice.Trousers = Wear(Gender.Trousers);
+		Choice.Footwear = Wear(Gender.Footwear);
+		assert(ApplyCharacterCreationTemplate(Tables, Choice));
+		return Choice;
+	}
+
+	// #9049: a clothing table and a hair palette set the DAT lacks leave the creator and the barber working.
+	static void CheckMissingRecords()
+	{
+		std::map<uint32_t, std::vector<uint8_t>> Records;
+		Records[CharacterGenerationDatId] = MakeCharGen();
+		std::vector<uint8_t>& Skills = Records[CharacterSkillTableDatId];
+		Words(Skills, {0x0E000004, 0x00400001, 14});
+		PackedText(Skills, "Description");
+		PackedText(Skills, "Name");
+		Words(Skills, {0x06000002, 5, 10, 3, 1, 4, 1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0});
+		Words(Records[34], {34, 1, 0x04000001}); // The skin set; the hair set, 38, is missing.
+		const std::filesystem::path Directory = std::filesystem::temp_directory_path() /
+			("mattekar-creation-missing-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+		std::filesystem::create_directories(Directory);
+		assert(AcCoreTest::WriteMovementDat(Directory / "client_portal.dat", Records));
+		{
+			FDatContainer Portal;
+			assert(Portal.Open(Directory / "client_portal.dat"));
+			FCharacterGenerationTables Tables;
+			assert(LoadCharacterGenerationTables(Portal, Tables) && Tables.ClothingPaletteTemplates.empty());
+			const FCharacterCreation Choice = MakeFirstChoice(Tables, 7, 2);
+			assert(ValidateCharacterCreation(Tables, Choice) == ECharacterCreationError::None);
+			uint32_t SetupId = 0;
+			FBarberPreview Preview;
+			assert(BuildCharacterCreationPreview(Portal, Tables, Choice, SetupId, Preview) && SetupId == 40);
+			FBarberCatalog Barber;
+			assert(Barber.Load(Portal, 7, 2) && Barber.GetCounts().HairColor == 1);
+			FBarberAppearance Appearance;
+			assert(Barber.Build({}, Appearance, Preview));
+			assert(Appearance.SkinPaletteId == 0x04000001 && Appearance.HairPaletteId == 0 && Appearance.EyesPaletteId == 41);
+			assert(!Barber.Build({1}, Appearance, Preview));
+		}
+		std::filesystem::remove_all(Directory);
+	}
+
+	// #9049: a body with no hair styles keeps the hair, head and body the server sent, and its body option still works.
+	static void CheckBarberWithoutHairStyles()
+	{
+		constexpr uint32_t WithFlame = 0x02001A9D;
+		constexpr uint32_t WithoutFlame = 0x02001A96;
+		std::map<uint32_t, std::vector<uint8_t>> Records;
+		Records[CharacterGenerationDatId] = MakeCharGen(11, false);
+		Words(Records[34], {34, 1, 0x04000001});
+		const std::filesystem::path Directory = std::filesystem::temp_directory_path() /
+			("mattekar-barber-no-hair-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+		std::filesystem::create_directories(Directory);
+		assert(AcCoreTest::WriteMovementDat(Directory / "client_portal.dat", Records));
+		{
+			FDatContainer Portal;
+			FBarberCatalog Barber;
+			assert(Portal.Open(Directory / "client_portal.dat") && Barber.Load(Portal, 11, 2));
+			assert(Barber.GetCounts().HairStyle == 0 && Barber.HasBodyOption());
+			const auto SetupFor = [&Barber](uint32_t ServerSetup, bool bBodyOption)
+			{
+				FBarberAppearance Server;
+				Server.SetupId = ServerSetup;
+				Server.HeadObjectId = 0x01000123;
+				Server.Hair.TextureId = 0x05000123;
+				FBarberLook Look = Barber.Resolve(Server);
+				Look.bBodyOption = bBodyOption;
+				FBarberAppearance Appearance;
+				FBarberPreview Preview;
+				assert(Barber.Build(Look, Appearance, Preview));
+				Barber.KeepUnoffered(Look, Server, Appearance);
+				assert(Appearance.HeadObjectId == Server.HeadObjectId && Appearance.Hair.TextureId == Server.Hair.TextureId);
+				return Appearance.SetupId;
+			};
+			assert(SetupFor(0x02000123, false) == 0x02000123);
+			assert(SetupFor(WithFlame, false) == WithFlame && SetupFor(WithFlame, true) == WithoutFlame);
+			assert(SetupFor(WithoutFlame, true) == WithoutFlame && SetupFor(WithoutFlame, false) == WithFlame);
+		}
+		std::filesystem::remove_all(Directory);
+	}
+
+	// Optional local check on installed DATs: every body they offer can be made and shown.
+	static void CheckInstalled(const std::filesystem::path& Directory)
+	{
+		FDatContainer Portal;
+		FCharacterGenerationTables Tables;
+		assert(Portal.Open(Directory / "client_portal.dat") && LoadCharacterGenerationTables(Portal, Tables));
+		for (const auto& [HeritageId, Heritage] : Tables.CharacterGeneration.Heritages)
+		{
+			for (const auto& [GenderId, Gender] : Heritage.Genders)
+			{
+				FCharacterCreation Choice = MakeFirstChoice(Tables, HeritageId, GenderId);
+				const ECharacterCreationError Error = ValidateCharacterCreation(Tables, Choice, {true, {}});
+				size_t Shown = 0;
+				for (size_t Hair = 0; Hair < Gender.HairStyles.size(); ++Hair)
+				{
+					Choice.HairStyle = static_cast<int32_t>(Hair);
+					uint32_t SetupId = 0;
+					FBarberPreview Preview;
+					Shown += BuildCharacterCreationPreview(Portal, Tables, Choice, SetupId, Preview);
+				}
+				std::printf("%u/%u %s: error %d, %zu of %zu hair styles shown\n", HeritageId, GenderId,
+					Heritage.Name.c_str(), static_cast<int>(Error), Shown, Gender.HairStyles.size());
+				assert(Error == ECharacterCreationError::None && Shown == Gender.HairStyles.size());
+			}
+		}
+	}
 }
 
-int main()
+int main(int ArgumentCount, char** Arguments)
 {
 	using namespace AcCore::Tests;
 	CheckCharGen();
 	CheckSkillTable();
 	CheckClothingTable();
+	CheckMissingRecords();
+	CheckBarberWithoutHairStyles();
+	if (ArgumentCount == 2)
+	{
+		CheckInstalled(Arguments[1]);
+	}
 }

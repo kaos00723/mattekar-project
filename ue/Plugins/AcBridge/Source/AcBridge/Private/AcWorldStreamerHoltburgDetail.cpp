@@ -521,10 +521,11 @@ void UAcHoltburgDetailStreamer::ResetCache()
 	HoltburgDetailMeshes.Reset();
 }
 
-void UAcWorldStreamer::FinishCragstoneStructure(UMeshComponent& Source, uint32 Identity, const TArray<uint32>* CellSurfaces)
+void UAcWorldStreamer::FinishCragstoneStructure(UMeshComponent& Source, uint32 Identity, const TArray<uint32>* CellSurfaces,
+	uint32 FullCellId)
 {
 	UMaterialInterface* NativeWeather = Source.GetMaterial(0);
-	const TArray<UStaticMeshComponent*> Visuals = AcCragstoneStructures::Attach(Source, Identity, CellSurfaces);
+	const TArray<UStaticMeshComponent*> Visuals = AcCragstoneStructures::Attach(Source, Identity, CellSurfaces, FullCellId);
 	if (AcCragstoneStructures::HasWeather(Identity))
 	{
 		for (UStaticMeshComponent* Visual : Visuals)

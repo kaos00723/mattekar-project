@@ -27,8 +27,14 @@ struct FBiomeTiers
 const FString& GetTierRoot();
 const FString& GetSourceIdentity();
 bool IsRetailWorld();
+// The world's portal DAT, with the server's patches, is a Dark Destiny release.
+bool IsDarkDestinyWorld();
 FSimpleMulticastDelegate& OnSourceChanged();
 void RefreshSource(const FString& SessionDatDirectory = {});
+#if WITH_EDITOR
+// Call once the session's content is selected: warns when no custom slot matched and retail scenery draws (#9088).
+void WarnIfCustomWorldDrawsRetailScenery(const FString& SessionDatDirectory);
+#endif
 FBiomeTiers LoadBiomeTiers(const FString& TierRoot);
 
 #if WITH_DEV_AUTOMATION_TESTS

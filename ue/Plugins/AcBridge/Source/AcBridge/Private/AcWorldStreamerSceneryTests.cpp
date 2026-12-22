@@ -123,21 +123,60 @@ bool FAcSceneryAmbientReceiverTest::RunTest(const FString&)
 		ReceiverOf(*Boulder) == AcDungeonAmbientChannels::EReceiver::Prop);
 	TestTrue(TEXT("a retail-derived mesh keeps the native ambient"),
 		ReceiverOf(*Cube) == AcDungeonAmbientChannels::EReceiver::Native);
+	using AcWorldStreamerPrivate::EStaticPlace;
 	// A landblock or cell static placed whole (the Holtburg menhirs were left on the native share).
-	const auto StaticReceiverOf = [&](UStaticMesh& Mesh)
+	const auto StaticReceiverOf = [&](UStaticMesh& Mesh, uint32 ModelId = 0, EStaticPlace Place = EStaticPlace::Outdoors)
 	{
 		UStaticMeshComponent* Placed = NewObject<UStaticMeshComponent>(Actor);
 		Placed->SetStaticMesh(&Mesh);
-		AcWorldStreamerPrivate::SelectStaticAmbient(Mesh, *Placed, *Placed, /*bInDungeonCell=*/false);
+		AcWorldStreamerPrivate::SelectStaticAmbient(Mesh, ModelId, *Placed, *Placed, Place);
 		return AcDungeonAmbientChannels::ReceiverFor(GetLightingChannelMaskForStruct(Placed->LightingChannels));
 	};
 	TestTrue(TEXT("an authored static takes the prop ambient"),
 		StaticReceiverOf(*Boulder) == AcDungeonAmbientChannels::EReceiver::Prop);
 	TestTrue(TEXT("a retail-derived static keeps the native ambient"),
 		StaticReceiverOf(*Cube) == AcDungeonAmbientChannels::EReceiver::Native);
+	FAcConsoleVariableOverride WallArt;
+	ON_SCOPE_EXIT { WallArt.Restore(); };
+	if (TestTrue(TEXT("applies ac.WallArtAmbient"), WallArt.Apply(TEXT("ac.WallArtAmbient"), TEXT("0"))))
+	{
+		TestTrue(TEXT("a mural takes the prop ambient while the wall art list is off"),
+			StaticReceiverOf(*Boulder, 0x020011FD) == AcDungeonAmbientChannels::EReceiver::Prop);
+		WallArt.Set(TEXT("1"));
+		TestTrue(TEXT("a listed mural is lit as the wall it is painted on"),
+			StaticReceiverOf(*Boulder, 0x020011FD) == AcDungeonAmbientChannels::EReceiver::Architecture);
+		TestTrue(TEXT("the Lugian painting takes the native ambient"),
+			StaticReceiverOf(*Boulder, 0x02000A22) == AcDungeonAmbientChannels::EReceiver::Native);
+		TestTrue(TEXT("a mural's Classic art keeps the native ambient"),
+			StaticReceiverOf(*Cube, 0x020011FD) == AcDungeonAmbientChannels::EReceiver::Native);
+		TestTrue(TEXT("an unlisted authored static keeps the prop ambient"),
+			StaticReceiverOf(*Boulder, 0x020005C9) == AcDungeonAmbientChannels::EReceiver::Prop);
+	}
+	// A crest banner in the open takes its own share, from the native set; the same cloth in a room is a prop.
+	FAcConsoleVariableOverride BannerShare;
+	FAcConsoleVariableOverride LumenIndirect;
+	ON_SCOPE_EXIT { LumenIndirect.Restore(); BannerShare.Restore(); };
+	if (TestTrue(TEXT("applies ac.OutdoorBannerAmbientScale"), BannerShare.Apply(TEXT("ac.OutdoorBannerAmbientScale"), TEXT("0.6"))) &&
+		TestTrue(TEXT("applies r.Lumen.DiffuseIndirect.Allow"), LumenIndirect.Apply(TEXT("r.Lumen.DiffuseIndirect.Allow"), TEXT("1"))))
+	{
+		constexpr uint32 Bull = 0x02001259;
+		TestTrue(TEXT("a crest banner in the open starts from the native ambient"),
+			StaticReceiverOf(*Boulder, Bull) == AcDungeonAmbientChannels::EReceiver::Native);
+		TestTrue(TEXT("a crest banner in a room takes the prop ambient"),
+			StaticReceiverOf(*Boulder, Bull, EStaticPlace::Room) == AcDungeonAmbientChannels::EReceiver::Prop);
+		TestTrue(TEXT("a crest banner in a dungeon takes the prop ambient"),
+			StaticReceiverOf(*Boulder, Bull, EStaticPlace::DungeonCell) == AcDungeonAmbientChannels::EReceiver::Prop);
+		LumenIndirect.Set(TEXT("0"));
+		TestTrue(TEXT("a crest banner is a prop where Lumen shares out no ambient"),
+			StaticReceiverOf(*Boulder, Bull) == AcDungeonAmbientChannels::EReceiver::Prop);
+		LumenIndirect.Set(TEXT("1"));
+		BannerShare.Set(TEXT("-1"));
+		TestTrue(TEXT("a crest banner is a prop while its share is off"),
+			StaticReceiverOf(*Boulder, Bull) == AcDungeonAmbientChannels::EReceiver::Prop);
+	}
 	// A landblock placement standing in a dungeon cell keeps the dungeon's policy, as a cell's own statics do.
 	UStaticMeshComponent* Underground = NewObject<UStaticMeshComponent>(Actor);
-	AcWorldStreamerPrivate::SelectStaticAmbient(*Cube, *Underground, *Underground, /*bInDungeonCell=*/true);
+	AcWorldStreamerPrivate::SelectStaticAmbient(*Cube, 0, *Underground, *Underground, EStaticPlace::DungeonCell);
 	TestTrue(TEXT("a static in a dungeon cell is marked as one"), AcDungeonAmbientChannels::IsInDungeonCell(*Underground));
 	// Regional scenery and biome ground cover (#8872): authored art takes the prop share, retail art keeps native.
 	const auto DressingReceiverOf = [&](UStaticMesh& Mesh)
@@ -216,7 +255,7 @@ bool FAcSceneryWinterBroadleafSplitTest::RunTest(const FString&)
 		MakePlacement(ConiferModel, 5, 80.0),
 	};
 	TArray<AcWorldStreamerPrivate::FSceneryBatchGroup> Groups;
-	AcWorldStreamerPrivate::BuildSceneryBatchGroups(Placements, nullptr,
+	AcWorldStreamerPrivate::BuildSceneryBatchGroups(Placements, {},
 		[](uint32 ModelId) { return ModelId == BroadleafModel; },
 		[](uint32, const FVector& Pos) { return Pos.X < 50.0 ? 0.8f : 0.05f; },
 		[](uint32, const FVector&) { return false; }, Groups);
@@ -239,12 +278,27 @@ bool FAcSceneryWinterBroadleafSplitTest::RunTest(const FString&)
 	TestFalse(TEXT("Conifer has no split flag"), Groups[2].bLeafySplitBatch);
 	TestEqual(TEXT("Conifer retains both placements"), Groups[2].Placements.Num(), 2);
 
+	// The readiness pass selected the retail rig for only the conifer. A model with
+	// authored motion must still follow the ordinary static batching rules.
+	TSet<uint32> AnimatedModels;
+	AnimatedModels.Add(ConiferModel);
+	AcWorldStreamerPrivate::BuildSceneryBatchGroups(Placements, AnimatedModels,
+		[](uint32) { return false; },
+		[](uint32, const FVector&) { return 0.0f; },
+		[](uint32, const FVector&) { return false; }, Groups);
+	if (!TestEqual(TEXT("One static and one rig group"), Groups.Num(), 2))
+	{
+		return false;
+	}
+	TestFalse(TEXT("Mesh-owned motion stays static"), Groups[0].bDefaultAnimated);
+	TestTrue(TEXT("Only the selected group gets a retail rig"), Groups[1].bDefaultAnimated);
+
 	// Homogeneous snowy broadleaf does not split.
 	TArray<FAcScenePlacement> Homogeneous = {
 		MakePlacement(BroadleafModel, 1, 10.0),
 		MakePlacement(BroadleafModel, 2, 20.0),
 	};
-	AcWorldStreamerPrivate::BuildSceneryBatchGroups(Homogeneous, nullptr,
+	AcWorldStreamerPrivate::BuildSceneryBatchGroups(Homogeneous, {},
 		[](uint32 ModelId) { return ModelId == BroadleafModel; },
 		[](uint32, const FVector&) { return 0.9f; },
 		[](uint32, const FVector&) { return false; }, Groups);
@@ -260,7 +314,7 @@ bool FAcSceneryWinterBroadleafSplitTest::RunTest(const FString&)
 		MakePlacement(BroadleafModel, 4, 80.0),
 		MakePlacement(ConiferModel, 5, 120.0),
 	};
-	AcWorldStreamerPrivate::BuildSceneryBatchGroups(Sheltered, nullptr,
+	AcWorldStreamerPrivate::BuildSceneryBatchGroups(Sheltered, {},
 		[](uint32 ModelId) { return ModelId == BroadleafModel; },
 		[](uint32, const FVector& Pos) { return Pos.X < 50.0 ? 0.8f : 0.05f; },
 		[this, Broadleaf = BroadleafModel](uint32 ModelId, const FVector& Pos)

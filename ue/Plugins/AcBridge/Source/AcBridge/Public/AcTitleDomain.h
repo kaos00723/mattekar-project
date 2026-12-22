@@ -23,11 +23,12 @@ public:
 	UAcTitleModel* GetModel() const { return Model; }
 	bool CanSelectTitle(int32 TitleId, FString& OutReason) const;
 	bool SelectTitle(int32 TitleId);
+	/** The title's name, or one that says its number. */
+	FString ResolveName(uint32 TitleId) const;
 
 private:
 	bool LoadCatalog();
 	void ApplySnapshot(const struct FAcTitleSnapshotState& Snapshot);
-	FString ResolveName(uint32 TitleId) const;
 	void AnswerPending(uint32 TerminalState, uint32 ErrorCode);
 	void FinishPending(EAcTitleOperationStatus Status, const FString& Message,
 		uint32 TerminalState);
@@ -41,7 +42,6 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UAcNotificationsDomain> Notifications = nullptr;
 	/** What came of the last change, said at the end of the next tick that shows the world. */
 	FString DeferredNotice;
-	TMap<uint32, FString> Catalog;
 	uint32 LastTitleSeq = 0;
 	uint64 NextRequestId = 0;
 	bool bCatalogValid = false;

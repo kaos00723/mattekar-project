@@ -3,11 +3,14 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcBridgeInput.h"
+#include "AcBridgeReader.h"
 #include "AcBridgeSubsystem.h"
 #include "AcCameraDomain.h"
 #include "AcInventoryDomain.h"
 #include "AcInventoryWidget.h"
+#include "AcNativeOriginalViewFrame.h"
 #include "AcPreWorldDomain.h"
+#include "AcPresentationFrameDomain.h"
 #include "Misc/App.h"
 #if WITH_EDITOR
 #include "Tests/AutomationEditorCommon.h"
@@ -30,9 +33,12 @@ THIRD_PARTY_INCLUDES_END
 // #6113: the owner has hit Original View not appearing on G and a first Original View frame pitched away from the
 // rest. This soak plays its own native PIE session (the active profile's character on the local server), then
 // switches views the way G does, 50 times while the player walks forward on a held W, then through two teleport
-// holds. Each switch must arrive, keep the camera's pitch steady over its first frames, leave the key set of the view
-// it shows, keep the walk, and leave the inventory window in the view's mode. It needs the live stack, so a headless
-// run (the headless suite) skips it; run it from an editor that renders.
+// holds. Each switch must arrive, show the view's own camera from its first frame, leave the key set of the view it
+// shows, keep the walk, and leave the inventory window in the view's mode.
+// #9212: Original View's camera tilts with the slope under the player and eases as they walk, so its pitch may change
+// between two frames, most of all across a slow entry frame. Each of its frames is therefore held to the native
+// viewer's pose for that frame, and the switch must not restart that viewer. The Remastered pitch stays put.
+// It needs the live stack, so a headless run (the headless suite) skips it; run it from an editor that renders.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcOriginalViewSwitchSoakTest, "Mattekar.Live.OriginalView.SwitchSoak",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -40,9 +46,11 @@ namespace AcOriginalViewSwitchSoak
 {
 	constexpr int32 WalkSwitches = 50;
 	constexpr int32 SwitchFrameLimit = 300;     // a switch that has not shown in this many frames did not appear
-	constexpr int32 PitchFrames = 4;            // the switch frame and the frames after it share one pitch
+	constexpr int32 CameraFrames = 4;           // the switch frame and the frames after it, whose camera is checked
 	constexpr int32 SettleFrames = 6;           // frames after the pitch check before the next switch
 	constexpr double PitchToleranceDegrees = 1.5;
+	constexpr double PoseToleranceDegrees = 0.05;
+	constexpr double PoseToleranceCm = 1.0;
 	constexpr double TeleportStartSeconds = 15.0;
 	constexpr double TeleportHoldSeconds = 60.0;
 	constexpr int32 HoldToggleFrames = 15;      // a toggle this often while the hold lasts
@@ -51,10 +59,12 @@ namespace AcOriginalViewSwitchSoak
 
 	enum class EPhase : uint8
 	{
+		RouteSend,
+		RouteWait,
 		Settle,
 		Walk,
 		Switch,
-		Pitch,
+		CheckCamera,
 		AfterSwitch,
 		StopWalk,
 		TeleportSend,
@@ -68,18 +78,20 @@ namespace AcOriginalViewSwitchSoak
 	{
 		TWeakObjectPtr<UWorld> World;
 		TWeakObjectPtr<UAcBridgeSubsystem> Bridge;
-		EPhase Phase = EPhase::Settle;
+		EPhase Phase = EPhase::RouteSend;
 		int32 Frames = 0;
 		int32 Switches = 0;
 		bool bTargetOriginal = false;
 		double FirstPitch = 0.0;
-		int32 PitchSamples = 0;
+		int32 CameraSamples = 0;
+		uint32 ViewerGeneration = 0;
 		FVector WalkStart{FVector::ZeroVector};
 		int32 Teleports = 0;
 		int32 HoldToggles = 0;
 		bool bOriginalInHold = false;
 		double HoldSeconds = 0.0;
 		double PhaseStartSeconds = 0.0;
+		bool bRouteHeld = false;
 		bool bLoginSent = false;
 		bool bFailed = false;
 	};
@@ -102,11 +114,16 @@ namespace AcOriginalViewSwitchSoak
 		return nullptr;
 	}
 
-	void SendKey(APlayerController& Controller, const FKey& Key, EInputEvent Event)
+#if WITH_EDITOR
+	/** Press or release Key as a player's keyboard would. The key never goes through the OS, so the input object is told
+	 * what the OS would have said (#9209): the release gate asks Windows whether a key is still held. */
+	void SendKey(UAcBridgeInput& Input, APlayerController& Controller, const FKey& Key, EInputEvent Event)
 	{
+		Input.SetDiagnosticPhysicalKeyHeld(Key, Event != IE_Released);
 		const FInputDeviceId Device = IPlatformInputDeviceMapper::Get().GetDefaultInputDevice();
 		Controller.InputKey(FInputKeyEventArgs(nullptr, Device, Key, Event, FPlatformTime::Cycles64()));
 	}
+#endif
 
 	/** The G key's request: enter from a settled Remastered view, otherwise leave (a pending entry is cancelled). */
 	bool PressToggle(UAcLegacyViewDomain& Legacy)
@@ -118,6 +135,18 @@ namespace AcOriginalViewSwitchSoak
 		}
 		Legacy.RequestExit(TEXT("toggle"), Now);
 		return true;
+	}
+
+	/** The native viewer's pose for the frame on screen; null while it has none. */
+	const FAcNativeViewerPose* FindViewer(const UAcBridgeSubsystem& Bridge)
+	{
+		const UAcPresentationFrameDomain* Domain = Bridge.GetDomain<UAcPresentationFrameDomain>();
+		const TSharedPtr<const FAcCoherentPresentationFrameV1, ESPMode::ThreadSafe> Frame =
+			Domain ? Domain->GetPresentationFrame() : nullptr;
+		const FAcBridgeReader* Reader = Bridge.GetReader();
+		const FAcNativeOriginalViewFrame* Native =
+			Frame && Reader ? Reader->ReadNativePresentation(Frame->SourceFrameIndex) : nullptr;
+		return Native ? Native->Viewer.GetPtrOrNull() : nullptr;
 	}
 
 	double CameraPitch(const UAcCameraDomain& Camera)
@@ -142,7 +171,7 @@ bool FAcOriginalViewSwitchSoakTest::RunTest(const FString& Parameters)
 	// login of the active profile's character against the local server. A headless (-nullrhi) run skips it.
 	if (!FApp::CanEverRender())
 	{
-		AddInfo(TEXT("The switch soak plays a live native session and is skipped in a headless run."));
+		AddWarning(TEXT("SKIPPED: the switch soak plays a live native session, which a headless run cannot."));
 		return true;
 	}
 	const TSharedRef<FState> State = MakeShared<FState>();
@@ -229,10 +258,62 @@ bool FAcOriginalViewSwitchSoakTest::RunTest(const FString& Parameters)
 					Widget->IsRetailWindowMode(), bShown);
 			}
 		};
+		const auto CheckCamera = [this, &State, Bridge, World, Camera, bOriginal]()
+		{
+			++State->CameraSamples;
+			const FString When = FString::Printf(TEXT("switch %d: frame %d"), State->Switches, State->CameraSamples);
+			const double Pitch = CameraPitch(*Camera);
+			if (!bOriginal)
+			{
+				State->FirstPitch = State->CameraSamples == 1 ? Pitch : State->FirstPitch;
+				TestTrue(FString::Printf(TEXT("%s keeps the switch frame's pitch (%.2f vs %.2f)"), *When, Pitch,
+					State->FirstPitch),
+					FMath::Abs(FRotator::NormalizeAxis(Pitch - State->FirstPitch)) <= PitchToleranceDegrees);
+				return;
+			}
+			const FAcNativeViewerPose* Viewer = FindViewer(*Bridge);
+			const AActor* Actor = Camera->GetCameraActor();
+			if (!Viewer || !Actor)
+			{
+				AddError(FString::Printf(TEXT("%s has no native viewer pose"), *When));
+				return;
+			}
+			TestEqual(FString::Printf(TEXT("%s: the switch did not restart the viewer"), *When), Viewer->Generation,
+				State->ViewerGeneration);
+			const double Degrees = FMath::RadiansToDegrees(
+				Actor->GetActorQuat().AngularDistance(Viewer->Realized.GetRotation()));
+			TestTrue(FString::Printf(TEXT("%s looks along the viewer's pose (pitch %.2f vs %.2f)"), *When, Pitch,
+				Viewer->Realized.Rotator().Pitch), Degrees <= PoseToleranceDegrees);
+			// The camera falls back to the player's own position without a cell; a walk outdoors always has one.
+			TestTrue(FString::Printf(TEXT("%s: the viewer has a cell"), *When), Viewer->Cell != 0);
+			const double Distance = FVector::Dist(Actor->GetActorLocation() + FVector(World->OriginLocation),
+				Viewer->Realized.GetLocation());
+			TestTrue(FString::Printf(TEXT("%s stands at the viewer's pose (%.1f cm off)"), *When, Distance),
+				Distance <= PoseToleranceCm);
+		};
 		++State->Frames;
 
 		switch (State->Phase)
 		{
+		case EPhase::RouteSend:
+			// Walk the same ground every run: west from Holtburg, over hills and clear of portals.
+			GEngine->Exec(World, TEXT("ac.Native.Say @telepoi Holtburg"));
+			Enter(EPhase::RouteWait);
+			return false;
+
+		case EPhase::RouteWait:
+			State->bRouteHeld = State->bRouteHeld || Gate->IsHolding();
+			if (State->bRouteHeld && !Gate->IsHolding())
+			{
+				Enter(EPhase::Settle);
+			}
+			else if (Elapsed > (State->bRouteHeld ? TeleportHoldSeconds : TeleportStartSeconds))
+			{
+				AddError(TEXT("The teleport to the start of the route never finished"));
+				return true;
+			}
+			return false;
+
 		case EPhase::Settle:
 			// Start from a settled Remastered view with a warm entry pose.
 			if (bOriginal && State->Frames == 1)
@@ -244,7 +325,7 @@ bool FAcOriginalViewSwitchSoakTest::RunTest(const FString& Parameters)
 				// The editor runs in the background, and held input is dropped while the app is
 				// unfocused; the diagnostic override lets the injected key hold as a player's would.
 				Input->SetDiagnosticPlatformFocusOverride(true);
-				SendKey(*Controller, EKeys::W, IE_Pressed);
+				SendKey(*Input, *Controller, EKeys::W, IE_Pressed);
 				State->WalkStart = CameraLocation(*Camera);
 				Enter(EPhase::Walk);
 			}
@@ -262,7 +343,7 @@ bool FAcOriginalViewSwitchSoakTest::RunTest(const FString& Parameters)
 			}
 			if (!TestTrue(TEXT("held W walks forward"), (Input->GetHeldButtonMaskForDiagnostics() & AC_IN_FORWARD) != 0))
 			{
-				SendKey(*Controller, EKeys::W, IE_Released);
+				SendKey(*Input, *Controller, EKeys::W, IE_Released);
 				return true;
 			}
 			[[fallthrough]];
@@ -284,6 +365,11 @@ bool FAcOriginalViewSwitchSoakTest::RunTest(const FString& Parameters)
 				return false;
 			}
 			State->bTargetOriginal = !bOriginal;
+			if (State->bTargetOriginal)
+			{
+				const FAcNativeViewerPose* Warm = FindViewer(*Bridge);
+				State->ViewerGeneration = Warm ? Warm->Generation : 0;
+			}
 			TestTrue(FString::Printf(TEXT("switch %d is accepted"), State->Switches + 1), PressToggle(*Legacy));
 			++State->Switches;
 			Enter(EPhase::Switch);
@@ -292,27 +378,23 @@ bool FAcOriginalViewSwitchSoakTest::RunTest(const FString& Parameters)
 		case EPhase::Switch:
 			if (bOriginal == State->bTargetOriginal && !Legacy->IsEmulationEntryPending())
 			{
-				State->FirstPitch = CameraPitch(*Camera);
-				State->PitchSamples = 1;
-				Enter(EPhase::Pitch);
+				State->CameraSamples = 0;
+				CheckCamera();
+				Enter(EPhase::CheckCamera);
 			}
 			else if (State->Frames > SwitchFrameLimit)
 			{
 				AddError(FString::Printf(TEXT("switch %d to %s never appeared"), State->Switches,
 					State->bTargetOriginal ? TEXT("Original View") : TEXT("Remastered")));
-				SendKey(*Controller, EKeys::W, IE_Released);
+				SendKey(*Input, *Controller, EKeys::W, IE_Released);
 				return true;
 			}
 			return false;
 
-		case EPhase::Pitch:
-			if (State->PitchSamples < PitchFrames)
+		case EPhase::CheckCamera:
+			if (State->CameraSamples < CameraFrames)
 			{
-				const double Pitch = CameraPitch(*Camera);
-				TestTrue(FString::Printf(TEXT("switch %d: frame %d keeps the switch frame's pitch (%.2f vs %.2f)"),
-					State->Switches, State->PitchSamples + 1, Pitch, State->FirstPitch),
-					FMath::Abs(FRotator::NormalizeAxis(Pitch - State->FirstPitch)) <= PitchToleranceDegrees);
-				++State->PitchSamples;
+				CheckCamera();
 				return false;
 			}
 			Enter(EPhase::AfterSwitch);
@@ -323,7 +405,7 @@ bool FAcOriginalViewSwitchSoakTest::RunTest(const FString& Parameters)
 				FVector::Dist(CameraLocation(*Camera), State->WalkStart) > 100.0);
 			AddInfo(FString::Printf(TEXT("%d switches mid-walk over %.0f cm"), State->Switches,
 				FVector::Dist(CameraLocation(*Camera), State->WalkStart)));
-			SendKey(*Controller, EKeys::W, IE_Released);
+			SendKey(*Input, *Controller, EKeys::W, IE_Released);
 			Enter(EPhase::TeleportSend);
 			return false;
 
@@ -426,13 +508,14 @@ bool FAcOriginalViewSwitchSoakTest::RunTest(const FString& Parameters)
 			if (UAcBridgeInput* Input = Bridge->GetInputSource())
 			{
 				Input->SetDiagnosticPlatformFocusOverride(false);
+				Input->SetDiagnosticPhysicalKeyHeld(EKeys::W, false);
 			}
 		}
 		return true;
 	}));
 	ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
 #else
-	AddInfo(TEXT("The switch soak plays a session in the editor and is skipped here."));
+	AddWarning(TEXT("SKIPPED: the switch soak plays its session in the editor."));
 #endif
 	return true;
 }

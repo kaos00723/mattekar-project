@@ -17,11 +17,11 @@ cookless content pack no longer invokes it or lists its output in the Local set.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shutil
 import sys
-import tempfile
 import uuid
 from pathlib import Path
 
@@ -136,12 +136,27 @@ def write_preworld_manifest(source_dir, loose_root):
     preworld_path.parent.mkdir(parents=True, exist_ok=True)
     # The atomic JSON writer adds its own temporary suffix. Stage under a short
     # same-volume directory so the two names together still fit a player install.
-    with tempfile.TemporaryDirectory(prefix="pw-", dir=preworld_path.parent) as temporary:
-        fresh = Path(temporary) / "m"
+    # One mkdir, not tempfile.mkdtemp: on Windows that retries a folder this account cannot write
+    # in thousands of times (#9056).
+    temporary = preworld_path.parent / f"pw-{uuid.uuid4().hex[:8]}"
+    temporary.mkdir()
+    try:
+        fresh = temporary / "m"
         _write_json(fresh, build_preworld_art(source_dir / "preworld_art.json"))
-        if not (preworld_path.is_file() and preworld_path.read_bytes() == fresh.read_bytes()):
+        if not _same_bytes(preworld_path, fresh):
             replace_name(fresh, preworld_path)
+    finally:
+        # A scanner still holding the staged file must not fail a manifest already published.
+        shutil.rmtree(temporary, ignore_errors=True)
     return preworld_path
+
+
+def _same_bytes(target: Path, fresh: Path) -> bool:
+    """Whether target already holds fresh's bytes; an unreadable target is simply replaced."""
+    try:
+        return target.is_file() and target.read_bytes() == fresh.read_bytes()
+    except OSError:
+        return False
 
 
 def stage_particle_playback_manifests(source_dir, loose_root, allow_staged_fallback=False):
@@ -180,7 +195,7 @@ def stage_particle_playback_manifests(source_dir, loose_root, allow_staged_fallb
     for source, target in validated:
         if source.resolve() != target.resolve():
             # An unchanged map stays the file it is, so a Local set that links it keeps sharing it.
-            if target.is_file() and target.read_bytes() == source.read_bytes():
+            if _same_bytes(target, source):
                 continue
             # Replace the destination, never rewrite it: an activated Local set may hard-link
             # (and has sealed) the file currently at this name (ADR 0028 section 9).
@@ -190,7 +205,8 @@ def stage_particle_playback_manifests(source_dir, loose_root, allow_staged_fallb
                 # The name being replaced may be a sealed file, read-only under Wine (#7802).
                 replace_name(temporary, target)
             finally:
-                remove_name(temporary, missing_ok=True)
+                with contextlib.suppress(OSError):
+                    remove_name(temporary, missing_ok=True)
     return tuple(target for _, target in validated)
 
 

@@ -29,6 +29,9 @@ struct FAcNativeLobbySession
 	bool bDecalHostEntry = false;
 	// The same for the current stay at the character list (#5956: filters act there, before any entry).
 	bool bDecalHostList = false;
+	FAcDecalHostRestartPolicy DecalRestarts;
+	/** #9030: when a host that ended on its own, or that the player asked to restart, is started again. */
+	TOptional<double> DecalRestartAt;
 
 	bool HasWorldEpoch(uint32 Epoch) const
 	{

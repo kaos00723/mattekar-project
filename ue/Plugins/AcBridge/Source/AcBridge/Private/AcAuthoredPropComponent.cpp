@@ -8,6 +8,7 @@
 #include "AcWallTorchComponent.h"
 #include "AcAuthoredPropPolicy.h"
 #include "AcContainedWaterComponent.h"
+#include "AcDefaultAnimatedSceneryComponent.h"
 #include "AcDungeonAmbientChannels.h"
 #include "AcFireComponent.h"
 #include "AcFireProfiles.h"
@@ -466,6 +467,15 @@ void UAcAuthoredPropComponent::Release(UMeshComponent& Source)
 
 // Hide native part-swap followers individually. They share the rig with the replacement's own
 // parts (including the settlement marker's 17 server swaps, #3380).
+// The teal jar is round and shops shelve it in rows at one heading: each stands turned its own way, so the herbs
+// against the glass never repeat along a row.
+static FTransform TealJarTurn(const FVector& Location, const UWorld& World)
+{
+	const FVector Absolute = Location + FVector(World.OriginLocation);
+	const uint32 Turn = GetTypeHash(FIntVector(Absolute.GridSnap(1.))) % 360;
+	return FTransform(FRotator(0., Turn, 0.));
+}
+
 static void SetPartFollowersHidden(const USceneComponent& Source, bool bHidden)
 {
 	for (USceneComponent* Child : Source.GetAttachChildren())
@@ -484,6 +494,11 @@ void UAcAuthoredPropComponent::Restore()
 	UpdateFlowerFrost(false);
 	if (AcidMotion) { AcidMotion->Update(false, false, 0.f); }
 	if (GeyserMotion) { GeyserMotion->Update(false, false, 0.f); }
+	if (UStaticMeshComponent* Proxy = ReleasedSilkProxy.Get())
+	{
+		Proxy->SetCollisionResponseToChannel(ECC_Camera, ECR_Block);
+	}
+	ReleasedSilkProxy.Reset();
 	if (IsValid(Source))
 	{
 		Source->ComponentTags.Remove(AcUtil::CameraProxyTag);
@@ -764,6 +779,12 @@ FTransform UAcAuthoredPropComponent::PartMount() const
 	{
 		Mount = FTransform(FQuat::Identity, FVector::ZeroVector, FVector(1., 1., 100. / 99.)) * Mount;
 	}
+	// A server-moved jar keeps retail's heading, and LoadParts turns each instance of an instanced one.
+	if (AcAuthoredProp::Role(Identity) == AcAuthoredProp::ERole::TealJar && !Source->IsA<USkeletalMeshComponent>() &&
+		!Source->IsA<UInstancedStaticMeshComponent>())
+	{
+		Mount = TealJarTurn(Source->GetComponentLocation(), *GetWorld()) * Mount;
+	}
 	return Mount;
 }
 
@@ -1024,7 +1045,10 @@ bool UAcAuthoredPropComponent::LoadParts()
 			{
 				FTransform Transform;
 				Instances->GetInstanceTransform(I, Transform, false);
-				Replacement->AddInstance(Mount * Transform);
+				const FTransform InstanceMount = Role == AcAuthoredProp::ERole::TealJar
+					? TealJarTurn(Source->GetComponentTransform().TransformPosition(Transform.GetLocation()), *GetWorld()) * Mount
+					: Mount;
+				Replacement->AddInstance(InstanceMount * Transform);
 			}
 		}
 		if (((AcAuthoredProp::IsHearth(Role) || Role == AcAuthoredProp::ERole::FortBrazier) &&
@@ -1305,10 +1329,24 @@ void UAcAuthoredPropComponent::Present(float DeltaSeconds, bool bArt, bool bEffe
 	// leaving the retained smoke primitives and attached replacement independent.
 	// Composition can rebuild followers on any frame, so hide them every tick.
 	if (Skeletal) { Source->SetHiddenInGame(true, false); SetPartFollowersHidden(*Source, true); }
-	if (bSupportSurface)
+	const bool bAnimatedSilk = AcAuthoredProp::IsAnimatedSilk(CurrentRole);
+	if (bAnimatedSilk && Source->IsA<UAcDefaultAnimatedSceneryComponent>())
 	{
-		// Supporting furniture answers ECC_Camera through its drawn replacement parts so resting props
-		// settle onto the Remastered tabletop or shelf (#8444).
+		// PresentOver keeps the hidden static placement as the rig's camera proxy. A
+		// standalone rig has none. Restore only a proxy whose response we changed.
+		UStaticMeshComponent* Proxy = Cast<UStaticMeshComponent>(Source->GetAttachParent());
+		if (Proxy && Proxy->ComponentHasTag(AcUtil::CameraProxyTag) &&
+			!Proxy->ComponentHasTag(AcUtil::ArtPreviewCameraBodyTag) &&
+			Proxy->GetCollisionResponseToChannel(ECC_Camera) == ECR_Block)
+		{
+			ReleasedSilkProxy = Proxy;
+			Proxy->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+		}
+	}
+	if (bSupportSurface || bAnimatedSilk)
+	{
+		// Supporting furniture answers through the drawn tabletop or shelf (#8444).
+		// Silk panels have no camera body, including their hidden skeletal source.
 		Source->ComponentTags.Remove(AcUtil::CameraProxyTag);
 		AcUtil::ReleaseSourceCamera(*Source, bSourceBlockedCamera);
 	}

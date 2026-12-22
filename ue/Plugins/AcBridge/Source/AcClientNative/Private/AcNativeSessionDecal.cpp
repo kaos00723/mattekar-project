@@ -429,6 +429,7 @@ void FAcNativeSessionWorker::HandleDecalRequest(double Now)
 	{
 		return;
 	}
+	LastDecalRequestTime = Now;
 	// Any request shows the host's pump is running (#8419): UtilityBelt types /myquests at login before the
 	// host has answered a chat offer, and its reply must get the stall window, not the no-host one.
 	NoteChatHostAnswered();

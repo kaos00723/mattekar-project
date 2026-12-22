@@ -233,6 +233,13 @@ void UMattekarSettingsSubsystem::SetDraftCompassContourLines(bool bValue)
 	SettingsModel->RefreshDirty();
 }
 
+void UMattekarSettingsSubsystem::SetDraftLetScreenTurnOff(bool bValue)
+{
+	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }
+	SettingsModel->EditDraft().bLetScreenTurnOff = bValue;
+	SettingsModel->RefreshDirty();
+}
+
 void UMattekarSettingsSubsystem::SetDraftWindowDocking(bool bValue)
 {
 	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }

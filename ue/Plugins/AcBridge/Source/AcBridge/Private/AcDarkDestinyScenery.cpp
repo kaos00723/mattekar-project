@@ -1,13 +1,11 @@
 #include "AcDarkDestinyScenery.h"
 
-#include "AcCore/AcClientRuleProfile.h"
 #include "AcWorldSet.h"
 #include "Util/AcSceneryExactAliases.h"
 #include "Util/AcSeasonVegetation.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
-#include "Misc/CString.h"
 
 // Dark Destiny numbers its copy of retail Setup 0x02000xxx / 0x02001xxx as 0x02002xxx / 0x02003xxx.
 static constexpr uint32 DarkDestinySetupOffset = 0x2000;
@@ -71,6 +69,14 @@ uint32 AcDarkDestinyScenery::FindRetailSetup(uint32 SetupId)
 	case 0x02002C68: case 0x02002C69: case 0x02002C6A: case 0x02002C6B: case 0x02002CA4:
 	case 0x02002CA5: case 0x02002CA6: case 0x02002D66: case 0x02002D67: case 0x02002D68:
 	case 0x02003063: case 0x02003064:
+	// Orange groundcover and the amber, pink, purple and vermilion moss blooms.
+	// DD renumbered the surfaces but retained the meshes, textures and material settings.
+	case 0x020027A5: case 0x02002A37: case 0x02002B2D: case 0x02002B2E: case 0x02002B2F:
+	// Marsh: the three weeping snags, the dry, crimson and patch rushes, the cattails, the cycad, and the two
+	// parasols and two spires. The same meshes and textures.
+	case 0x020030C5: case 0x020030C7: case 0x020030CD:
+	case 0x020030C6: case 0x020030CC: case 0x020030D0:
+	case 0x020030C4: case 0x020030CB: case 0x020030C9: case 0x020030CF: case 0x020030C8: case 0x020030CE:
 		return SetupId - DarkDestinySetupOffset;
 	default:
 		return FindSpringTree(SetupId) ? SetupId - DarkDestinySetupOffset : 0;
@@ -98,18 +104,10 @@ void AcDarkDestinyScenery::ApplySpringTree(uint32 SetupId, UInstancedStaticMeshC
 	}
 }
 
-bool AcDarkDestinyScenery::IsDarkDestinySource(const FString& SourceIdentity)
-{
-	const int32 Separator = SourceIdentity.Find(TEXT("-"));
-	const FString Portal = Separator == INDEX_NONE ? SourceIdentity : SourceIdentity.Left(Separator);
-	return !Portal.IsEmpty() && Portal.IsNumeric() &&
-		FCString::Strtoui64(*Portal, nullptr, 10) >= AcCore::DarkDestinyFirstPortalIteration;
-}
-
 uint32 AcDarkDestinyScenery::FindRetailSetupForWorld(uint32 SetupId)
 {
 	const uint32 RetailSetup = FindRetailSetup(SetupId);
-	return RetailSetup != 0 && IsDarkDestinySource(AcWorldSet::GetSourceIdentity()) ? RetailSetup : 0;
+	return RetailSetup != 0 && AcWorldSet::IsDarkDestinyWorld() ? RetailSetup : 0;
 }
 
 uint32 AcDarkDestinyScenery::PresentationSetup(uint32 SetupId)
@@ -134,6 +132,14 @@ bool FAcDarkDestinySceneryTest::RunTest(const FString&)
 	TestEqual(TEXT("flowering shrub keeps its own art"), FindRetailSetup(0x02002246), 0u);
 	TestEqual(TEXT("small flowering shrub keeps its own art"), FindRetailSetup(0x02002240), 0u);
 	TestEqual(TEXT("flowering bush keeps its own art"), FindRetailSetup(0x020027A3), 0u);
+	TestTrue(TEXT("mapped orange groundcover keeps the ground flower response"),
+		AcSeasonVegetation::IsGroundFlower(FindRetailSetup(0x020027A5)));
+	TestEqual(TEXT("pink moss bloom keeps its colour"), FindRetailSetup(0x02002B2D), 0x02000B2Du);
+	TestTrue(TEXT("mapped marsh rush keeps the standing frost"),
+		AcSeasonVegetation::IsWinterResponsiveScenery(FindRetailSetup(0x020030D0)));
+	TestEqual(TEXT("marsh parasol maps to retail"), FindRetailSetup(0x020030C9), 0x020010C9u);
+	TestTrue(TEXT("mapped marsh cycad keeps the standing frost"),
+		AcSeasonVegetation::IsWinterResponsiveScenery(FindRetailSetup(0x020030CB)));
 	TestEqual(TEXT("retail Setup is not remapped"), FindRetailSetup(0x020002D3), 0u);
 	TestTrue(TEXT("mapped fir keeps the winter response"),
 		AcSeasonVegetation::IsWinterResponsiveScenery(FindRetailSetup(0x020022D3)));
@@ -173,11 +179,6 @@ bool FAcDarkDestinySceneryTest::RunTest(const FString&)
 	TestEqual(TEXT("GfxObj alias presents as its Setup donor"), PresentationSetup(0x01001085), 0x020003E3u);
 	TestEqual(TEXT("a donor is itself"), PresentationSetup(0x020003EB), 0x020003EBu);
 	TestEqual(TEXT("an unrelated model is itself"), PresentationSetup(0x020003EA), 0x020003EAu);
-
-	TestTrue(TEXT("Dark Destiny 1.3"), IsDarkDestinySource(TEXT("10086-10009-10002")));
-	TestFalse(TEXT("retail"), IsDarkDestinySource(TEXT("2072-982-994")));
-	TestFalse(TEXT("unknown"), IsDarkDestinySource(FString()));
-	TestFalse(TEXT("malformed"), IsDarkDestinySource(TEXT("x10086-1-1")));
 	return true;
 }
 #endif

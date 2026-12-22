@@ -13,7 +13,10 @@ namespace AcCore
 	{
 	public:
 		FState(bool bInRecordedDrive, FRemoteMovementScene* const& InRemoteScene, bool bInDeferTeleportCompletion)
-			: RemoteScene(InRemoteScene), bRecordedDrive(bInRecordedDrive), bDeferTeleportCompletion(bInDeferTeleportCompletion) {}
+			: RemoteScene(InRemoteScene), bRecordedDrive(bInRecordedDrive), bDeferTeleportCompletion(bInDeferTeleportCompletion)
+		{
+			Dat.SetCollisionOccupant([this]() { return FindCollisionOccupant(); });
+		}
 		bool Open(const std::filesystem::path& Directory) { return Dat.Open(Directory); }
 		uint32_t Observe(const FShadowState& World, const FInboundMessage& Message, double Now);
 		void UpdateCollisionObject(uint32_t Id, const FCreateObject* Description,
@@ -69,6 +72,7 @@ namespace AcCore
 		{
 			return Dat.CopyResidentSoundPlacements(CellId, Out);
 		}
+		void CopyHeldEthereal(std::vector<uint32_t>& Out) const { Dat.CopyHeldEthereal(Out); }
 		bool CopyEnclosedVisibleCells(uint32_t CellId, std::vector<uint16_t>& Out) const
 		{
 			const FSphereTransitionWorld* World = Dat.GetResidentWorld();
@@ -95,6 +99,8 @@ namespace AcCore
 
 		bool Initialize(const FShadowState& World, double Now);
 		void SetPosition(const FObjectPosition& Position, double Now);
+		// #9103: the player's body where it stands, which keeps a door closing on it passable until it has left.
+		std::optional<FResidentOccupant> FindCollisionOccupant() const;
 		void SetHeading(float Degrees);
 		void ApplyPosition(const FPositionPack& Position, double Now);
 		uint32_t ApplyMovement(const FMovementUpdate& Update, uint16_t Instance, const FShadowState& World, double Now);

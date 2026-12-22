@@ -67,7 +67,7 @@ static void CheckQualityTables(const std::filesystem::path& Path)
 	AppendWords(Skills, {0, 6, 6, 1, 0, 2, 1, 2, 3, 2, 1, 2, 0, 0, 0, 0, 0, 0});
 	std::vector<uint8_t> Experience;
 	AppendWords(Experience, {ExperienceRecord, 0, 1, 2, 2, 1, 0, 0, 10,
-		0, 200, 400, 0, 100, 300, 0, 0, 450, 1, 1, 2});
+		0, 200, 400, 0, 300, 100, 0, 0, 450, 1, 1, 2, 7}); // A curve that falls, and a trailing word.
 
 	AcCore::FQualityTables Tables{};
 	for (bool bTruncateSkill : {false, true})
@@ -99,9 +99,9 @@ static void CheckQualityTables(const std::filesystem::path& Path)
 		}
 		assert(Tables.VitalFormulas[0].Divisor == 2 && Tables.VitalFormulas[2].FirstAttribute == 6);
 		const AcCore::FSkillFormula& Skill = Tables.Skills.at(44);
-		assert(Skill.Name == "X" && Skill.MinimumClass == 2 && Skill.Formula.SecondFactor == 3 && Skill.Formula.Divisor == 2);
+		assert(Skill.Name == "X" && Skill.Description == "Tests" && Skill.Category == 1 && Skill.MinimumClass == 2 && Skill.Formula.SecondFactor == 3 && Skill.Formula.Divisor == 2);
 		assert((Tables.TrainedExperience == std::vector<uint32_t>{0, 200, 400}));
-		assert((Tables.SpecializedExperience == std::vector<uint32_t>{0, 100, 300}));
+		assert((Tables.SpecializedExperience == std::vector<uint32_t>{0, 300, 100}));
 		assert((Tables.CharacterLevelExperience == std::vector<uint64_t>{0, 0x1000001c2ull}));
 	}
 }

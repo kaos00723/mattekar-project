@@ -32,8 +32,8 @@ namespace AcCore
 		std::vector<uint8_t> Jpeg;
 	};
 
-	// Decodes the RenderSurface formats the UI and its fonts use: R8G8B8 (expanded with opaque
-	// alpha), A8R8G8B8, A8 and raw JPEG. Other formats, a short payload or trailing bytes fail.
+	// Decodes the RenderSurface formats retail's UI blit draws: every masked color format (opaque
+	// where it has no alpha), A8 and raw JPEG. Palette and DXT formats and a short payload fail.
 	AC_CORE_API bool DecodeUiSurface(const uint8_t* Bytes, size_t Size, FUiSurface& OutSurface);
 
 	struct FUiGlyph

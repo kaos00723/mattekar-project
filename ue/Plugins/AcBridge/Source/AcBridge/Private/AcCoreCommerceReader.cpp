@@ -128,13 +128,23 @@ void FAcBridgeReader::PublishCoreTrade(const AcCore::FShadowState& State)
 		return;
 	}
 	AcTradeSession& Snapshot = *GetScratch().GetTrade();
-	AcProjectCoreTrade(State, Snapshot);
+	TArray<AcInventoryNode> SelfItems;
+	TArray<AcInventoryNode> PartnerItems;
+	AcProjectCoreTrade(State, Snapshot, SelfItems, PartnerItems);
+	// This is the bridge's trade: it shows as many items as the bridge's own lists hold, and is not accepted past that.
+	constexpr int32 BridgeItems = AC_TRADE_MAX_ITEMS;
+	SelfItems.SetNum(FMath::Min(SelfItems.Num(), BridgeItems));
+	PartnerItems.SetNum(FMath::Min(PartnerItems.Num(), BridgeItems));
+	Snapshot.self_count = static_cast<uint32>(SelfItems.Num());
+	Snapshot.partner_count = static_cast<uint32>(PartnerItems.Num());
+	Snapshot.flags |= RetailTrade.bSelfOverflow ? AC_TRADE_SESSION_SELF_OVERFLOW : 0u;
+	Snapshot.flags |= RetailTrade.bPartnerOverflow ? AC_TRADE_SESSION_PARTNER_OVERFLOW : 0u;
 	Snapshot.bridge_epoch = CommerceBridgeEpoch;
 	Snapshot.session_generation = RetailTrade.SessionGeneration;
 	Snapshot.last_request_seq = RetailTrade.LastRequestSeq;
 	Snapshot.last_result = RetailTrade.LastResult;
 	Snapshot.last_refusal = RetailTrade.LastRefusal;
-	DecodeTradeSnapshot(&Snapshot, CoreTrade);
+	DecodeTradeSnapshot(Snapshot, SelfItems, PartnerItems, CoreTrade);
 	CoreTrade.bServerClearedOffers = State.GetTrade().Source.Event ==
 		static_cast<uint32>(AcCore::EInventoryEventType::ClearTradeAcceptance);
 	CoreTrade.bValid &= CoreTrade.bOpen == RetailTrade.bOpen;

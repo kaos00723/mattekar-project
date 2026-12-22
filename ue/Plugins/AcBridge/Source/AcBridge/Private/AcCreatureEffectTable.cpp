@@ -16,7 +16,9 @@ bool FAcCreatureEffectTable::LoadFromString(const FString& Json, FString& OutErr
 {
 	Looks.Reset();
 	Claims.Reset();
-	ClaimedSetups.Reset();
+	UnscopedClaimedSetups.Reset();
+	PilotClaimedSetups.Reset();
+	PilotScopedSetups.Reset();
 	TSharedPtr<FJsonObject> Root;
 	FString Schema;
 	const TArray<TSharedPtr<FJsonValue>>* LookValues = nullptr;
@@ -31,7 +33,9 @@ bool FAcCreatureEffectTable::LoadFromString(const FString& Json, FString& OutErr
 	{
 		Looks.Reset();
 		Claims.Reset();
-		ClaimedSetups.Reset();
+		UnscopedClaimedSetups.Reset();
+		PilotClaimedSetups.Reset();
+		PilotScopedSetups.Reset();
 		OutError = Error;
 		return false;
 	};
@@ -58,6 +62,13 @@ bool FAcCreatureEffectTable::LoadFromString(const FString& Json, FString& OutErr
 		}
 		Look.HeightCm = static_cast<float>(Height);
 		Look.RadiusCm = static_cast<float>(Radius);
+		if ((*Object)->HasField(TEXT("pilot")))
+		{
+			if (!(*Object)->TryGetStringField(TEXT("pilot"), Look.PilotName) || Look.PilotName.IsEmpty())
+			{
+				return Fail(FString::Printf(TEXT("look %s: pilot must be a non-empty payload directory name"), *Look.Name));
+			}
+		}
 		if (Looks.ContainsByPredicate([&Look](const FAcCreatureEffectLook& Other) { return Other.Name == Look.Name; }))
 		{
 			return Fail(FString::Printf(TEXT("look %d repeats the name %s"), LookIndex, *Look.Name));
@@ -81,14 +92,27 @@ bool FAcCreatureEffectTable::LoadFromString(const FString& Json, FString& OutErr
 					return Fail(FString::Printf(TEXT("look %s: setup %s lists an emitter that is not a 0x32 id"),
 						*Look.Name, *Setup.Key));
 				}
+				const int32 CurrentLookIndex = Looks.Num();
 				const uint64 Key = (static_cast<uint64>(SetupId) << 32) | InfoId;
-				if (Claims.Contains(Key))
+				TArray<int32, TInlineAllocator<2>>& Existing = Claims.FindOrAdd(Key);
+				for (const int32 OtherIndex : Existing)
 				{
-					return Fail(FString::Printf(TEXT("look %s: setup %s emitter %s is already claimed"), *Look.Name,
-						*Setup.Key, *Text));
+					if (OtherIndex == CurrentLookIndex || Looks[OtherIndex].PilotName == Look.PilotName)
+					{
+						return Fail(FString::Printf(TEXT("look %s: setup %s emitter %s is already claimed"), *Look.Name,
+							*Setup.Key, *Text));
+					}
 				}
-				Claims.Add(Key, Looks.Num());
-				ClaimedSetups.Add(SetupId);
+				Existing.Add(CurrentLookIndex);
+				if (Look.PilotName.IsEmpty())
+				{
+					UnscopedClaimedSetups.Add(SetupId);
+				}
+				else
+				{
+					PilotClaimedSetups.FindOrAdd(SetupId).Add(Look.PilotName);
+					PilotScopedSetups.Add(SetupId);
+				}
 			}
 		}
 		Looks.Add(MoveTemp(Look));
@@ -96,10 +120,43 @@ bool FAcCreatureEffectTable::LoadFromString(const FString& Json, FString& OutErr
 	return true;
 }
 
-int32 FAcCreatureEffectTable::Classify(uint32 SetupId, uint32 EmitterInfoId) const
+int32 FAcCreatureEffectTable::Classify(uint32 SetupId, uint32 EmitterInfoId, const FString& ActivePilotName) const
 {
-	const int32* Look = Claims.Find((static_cast<uint64>(SetupId) << 32) | EmitterInfoId);
-	return Look ? *Look : INDEX_NONE;
+	const TArray<int32, TInlineAllocator<2>>* Candidates = Claims.Find((static_cast<uint64>(SetupId) << 32) | EmitterInfoId);
+	if (!Candidates)
+	{
+		return INDEX_NONE;
+	}
+	int32 FallbackUnscoped = INDEX_NONE;
+	for (const int32 LookIndex : *Candidates)
+	{
+		const FString& RequiredPilot = Looks[LookIndex].PilotName;
+		if (RequiredPilot.IsEmpty())
+		{
+			FallbackUnscoped = LookIndex;
+		}
+		else if (!ActivePilotName.IsEmpty() && RequiredPilot == ActivePilotName)
+		{
+			return LookIndex;
+		}
+	}
+	return FallbackUnscoped;
+}
+
+bool FAcCreatureEffectTable::ClaimsSetup(uint32 SetupId, const FString& ActivePilotName) const
+{
+	if (UnscopedClaimedSetups.Contains(SetupId))
+	{
+		return true;
+	}
+	if (!ActivePilotName.IsEmpty())
+	{
+		if (const TSet<FString>* Pilots = PilotClaimedSetups.Find(SetupId))
+		{
+			return Pilots->Contains(ActivePilotName);
+		}
+	}
+	return false;
 }
 
 const FAcCreatureEffectLook* FAcCreatureEffectTable::GetLook(int32 Look) const

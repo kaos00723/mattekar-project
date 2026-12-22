@@ -768,7 +768,7 @@ EAcCraftingSubmit UAcCraftingDomain::ValidateSalvage(bool bConfirmed, FText& Out
 			"Salvage is paused while the game reconnects. You can still add items.");
 		return EAcCraftingSubmit::Refused;
 	}
-	if (StagedIids.Num() > static_cast<int32>(AC_CRAFTING_MAX_ITEMS))
+	if (StagedIids.Num() > GetMaxStagedItems())
 	{
 		OutText = FText::FromString(BatchLimitRefusal());
 		return EAcCraftingSubmit::Refused;

@@ -370,6 +370,7 @@ void UAcEffectsDomain::OnBridgeLost()
 	DissolveStuckSeconds.Reset();
 	DissolveOverrides.Reset();
 	DissolveMidSources.Reset();
+	DissolveSourceRoots.Reset();
 	FrontSurfaceStencils.Reset();
 	FrontSurfaceComponents.Reset();
 	ScriptEventsLastSeq = ~0u;
@@ -1109,7 +1110,7 @@ void UAcEffectsDomain::RevokeObject(uint32 ObjectId)
 	CameraDissolveHold.Remove(ObjectId);
 	TranslucencyHold.Remove(ObjectId);
 	DissolveStuckSeconds.Remove(ObjectId);
-	DissolveOverrides.Remove(ObjectId);
+	DropDissolveOverrides(ObjectId);
 	EffectStates.Remove(ObjectId);
 }
 

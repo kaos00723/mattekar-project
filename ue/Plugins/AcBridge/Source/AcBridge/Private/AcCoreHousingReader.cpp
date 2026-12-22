@@ -2,6 +2,7 @@
 
 #include "AcBookCodePage.h"
 #include "AcCore/AcShadowState.h"
+#include "AcCoreHousingProjection.h"
 #include "AcDomainSources.h"
 #include "AcLobbyNativeHousing.h"
 #include "AcNativeHousingState.h"
@@ -55,19 +56,36 @@ static bool ProjectHousePayments(const std::vector<AcCore::FHousePayment>& Wire,
 	return true;
 }
 
-static bool ProjectNativePayments(const std::vector<AcCore::FHousePayment>& Wire,
-	TArray<FAcHousingPaymentState>& Out)
+void AcProjectNativeHousePayments(const std::vector<AcCore::FHousePayment>& Wire, TArray<FAcHousingPaymentState>& Out)
 {
 	Out.Reserve(static_cast<int32>(Wire.size()));
 	for (const AcCore::FHousePayment& Payment : Wire)
 	{
-		if (!Payment.WeenieClassId || Payment.Required <= 0 || Payment.Paid < 0 || Payment.Paid > Payment.Required)
-		{
-			return false;
-		}
-		Out.Add(ProjectHousePayment(Payment));
+		FAcHousingPaymentState& Row = Out.Add_GetRef(ProjectHousePayment(Payment));
+		Row.Required = static_cast<uint32>(std::max(Payment.Required, 0));
+		Row.Paid = static_cast<uint32>(std::max(Payment.Paid, 0));
 	}
-	return true;
+}
+
+void AcProjectNativeHouseAccess(const AcCore::FHouseAccessRestrictions& Access, FAcHousingAccessState& InOutAccess)
+{
+	InOutAccess.bValid = InOutAccess.bComplete = true;
+	InOutAccess.Flags = AC_HOUSING_ACCESS_VALID | AC_HOUSING_ACCESS_COMPLETE;
+	InOutAccess.HarVersion = Access.WireHeader;
+	InOutAccess.MonarchIid = Access.MonarchId;
+	InOutAccess.RoommateCount = static_cast<uint32>(Access.RoommateIds.size());
+	InOutAccess.bOpenHouse = (Access.Bitmask & AC_HOUSING_HAR_OPEN) != 0;
+	InOutAccess.bAllegianceGuest = (Access.Bitmask & AC_HOUSING_HAR_ALLEGIANCE_GUEST) != 0;
+	InOutAccess.bAllegianceStorage = (Access.Bitmask & AC_HOUSING_HAR_ALLEGIANCE_STORAGE) != 0;
+	InOutAccess.Guests.Reset(static_cast<int32>(Access.Guests.size()));
+	for (const AcCore::FHouseGuest& Guest : Access.Guests)
+	{
+		FAcHousingGuestState& Row = InOutAccess.Guests.AddDefaulted_GetRef();
+		Row.Iid = Guest.ObjectId;
+		Row.bStorage = Guest.StoragePermission != 0;
+		Row.Flags = Row.bStorage ? AC_HOUSING_GUEST_STORAGE : 0;
+		Row.Name = AcBookCodePage::Decode(Guest.Name.data(), static_cast<int32>(Guest.Name.size()));
+	}
 }
 
 bool FAcBridgeReader::ReadNativeHousing(uint32& InOutSequence, FAcHousingSnapshotState& Out) const
@@ -94,8 +112,9 @@ bool FAcBridgeReader::ReadNativeHousing(uint32& InOutSequence, FAcHousingSnapsho
 		Out.Origin = FVector3f(Data.Position.Origin.X, Data.Position.Origin.Y, Data.Position.Origin.Z);
 		Out.HookVisibility = Snapshot.HookVisibility;
 		Out.HookGeneration = Snapshot.HookGeneration;
-		Out.bComplete = !Out.Origin.ContainsNaN() && ProjectNativePayments(Data.Purchase, Out.Purchase) &&
-			ProjectNativePayments(Data.Rent, Out.Maintenance);
+		Out.bComplete = !Out.Origin.ContainsNaN();
+		AcProjectNativeHousePayments(Data.Purchase, Out.Purchase);
+		AcProjectNativeHousePayments(Data.Rent, Out.Maintenance);
 	}
 	return true;
 }
@@ -126,8 +145,9 @@ bool FAcBridgeReader::ReadNativeHousingProfile(uint32& InOutSequence, FAcHousing
 	Out.MaintenanceFree = static_cast<uint32>(Profile.MaintenanceFree);
 	Out.OwnerName = CopyHousingName(Profile.OwnerName, AC_HOUSING_OWNER_NAME_MAX,
 		AC_HOUSING_PROFILE_OWNER_NAME_TRUNCATED, Out.Flags);
-	Out.bComplete = ProjectNativePayments(Profile.Purchase, Out.Purchase) &&
-		ProjectNativePayments(Profile.Rent, Out.Maintenance);
+	AcProjectNativeHousePayments(Profile.Purchase, Out.Purchase);
+	AcProjectNativeHousePayments(Profile.Rent, Out.Maintenance);
+	Out.bComplete = true;
 	return true;
 }
 
@@ -146,35 +166,7 @@ bool FAcBridgeReader::ReadNativeHousingAccess(uint32& InOutSequence, FAcHousingA
 	{
 		return true;
 	}
-	const AcCore::FHouseAccessRestrictions& Access = *Snapshot.Restrictions;
-	Out.bValid = true;
-	Out.Flags = AC_HOUSING_ACCESS_VALID;
-	Out.HarVersion = Access.WireHeader;
-	Out.MonarchIid = Access.MonarchId;
-	Out.RoommateCount = static_cast<uint32>(Access.RoommateIds.size());
-	Out.bOpenHouse = (Access.Bitmask & AC_HOUSING_HAR_OPEN) != 0;
-	Out.bAllegianceGuest = (Access.Bitmask & AC_HOUSING_HAR_ALLEGIANCE_GUEST) != 0;
-	Out.bAllegianceStorage = (Access.Bitmask & AC_HOUSING_HAR_ALLEGIANCE_STORAGE) != 0;
-	if (Access.Guests.size() > AC_HOUSING_MAX_GUESTS)
-	{
-		Out.Flags |= AC_HOUSING_ACCESS_OVERFLOW;
-		return true;
-	}
-	Out.Guests.Reserve(static_cast<int32>(Access.Guests.size()));
-	for (const AcCore::FHouseGuest& Guest : Access.Guests)
-	{
-		if (!Guest.ObjectId || Guest.Name.empty() || Guest.Name.size() >= AC_HOUSING_GUEST_NAME_MAX)
-		{
-			return true;
-		}
-		FAcHousingGuestState& Row = Out.Guests.AddDefaulted_GetRef();
-		Row.Iid = Guest.ObjectId;
-		Row.bStorage = Guest.StoragePermission != 0;
-		Row.Flags = Row.bStorage ? AC_HOUSING_GUEST_STORAGE : 0;
-		Row.Name = AcBookCodePage::Decode(Guest.Name.data(), static_cast<int32>(Guest.Name.size()));
-	}
-	Out.bComplete = true;
-	Out.Flags |= AC_HOUSING_ACCESS_COMPLETE;
+	AcProjectNativeHouseAccess(*Snapshot.Restrictions, Out);
 	return true;
 }
 

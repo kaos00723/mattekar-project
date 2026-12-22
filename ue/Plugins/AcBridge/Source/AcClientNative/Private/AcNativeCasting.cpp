@@ -10,7 +10,7 @@ const TCHAR* AcNativeCastRefusal(AcCore::ESpellCastOutcome Outcome)
 	using AcCore::ESpellCastOutcome;
 	switch (Outcome)
 	{
-	case ESpellCastOutcome::UnknownSpell: return TEXT("That spell is not in your spellbook.");
+	case ESpellCastOutcome::UnknownSpell: return TEXT("That spell is not in the installed spell tables.");
 	case ESpellCastOutcome::InvalidFormula: return TEXT("That spell's component formula is unavailable.");
 	case ESpellCastOutcome::MissingComponents: return TEXT("You do not have all of this spell's components");
 	case ESpellCastOutcome::SelectTarget: return TEXT("You must select a suitable target before casting this spell");

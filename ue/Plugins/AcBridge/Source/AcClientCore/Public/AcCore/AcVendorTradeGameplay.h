@@ -26,8 +26,7 @@ namespace AcCore
 		Retained,
 		NoValue,
 		BelowMinimum,
-		AboveMaximum,
-		Magical
+		AboveMaximum
 	};
 
 	AC_CORE_API uint32_t GetVendorCurrency(const FShadowState& World, const FVendorInfo& Vendor);
@@ -40,8 +39,9 @@ namespace AcCore
 		const FPublicWeenieDesc& Item, uint32_t UnitValue);
 	AC_CORE_API uint32_t QuoteVendorItem(const FVendorInfo& Vendor, const FPublicWeenieDesc& Item,
 		uint32_t StackCount, uint32_t Quantity, bool bPlayerSells);
+	// Retail checks pack space only for its Buy Item button; whether a whole list fits is the server's to say (#9045).
 	AC_CORE_API EVendorRefusal CheckVendorOrder(const FShadowState& World, const FVendorOrder& Order,
-		uint32_t ExpectedTotal, bool bPlayerSells, bool bAllowEmptyOrder = false);
+		uint32_t ExpectedTotal, bool bPlayerSells, bool bAllowEmptyOrder = false, bool bSingleItemButton = false);
 
 	enum class ETradeIntent : uint8_t
 	{
@@ -72,6 +72,9 @@ namespace AcCore
 		ResponseTimeout,
 		EmptyOffer
 	};
+
+	// The most items retail's trade holds on each side (Trade_AddItem).
+	inline constexpr uint32_t MaxTradeItems = 6666;
 
 	struct FTradeDecision
 	{

@@ -4,9 +4,11 @@
 
 #include "AcCore/AcMagicCombatEvents.h"
 #include "AcNativeGameplay.h"
+#include "AcNativeUiEvent.h"
 #include "HAL/UnrealMemory.h"
 #include "Misc/AutomationTest.h"
 #include "SocketSubsystem.h"
+#include "Sockets.h"
 
 THIRD_PARTY_INCLUDES_START
 #include "ac_bridge_protocol.h"
@@ -117,6 +119,27 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeSelectionKeyTestAccessTag>
 	static uint32 Selection(const FAcNativeSessionWorker& Worker)
 	{
 		return Worker.SelectedObjectId;
+	}
+
+	static bool IsConfirmedCombatDeath(const FAcNativeSessionWorker& Worker, uint32 ObjectId)
+	{
+		return Worker.ConfirmedCombatDeaths.Contains(ObjectId);
+	}
+
+	static TArray<FAcNativeCombatFeedback> ReadCombatFeedback(const FAcNativeSessionWorker& Worker, uint32& InOutCursor)
+	{
+		TArray<FAcNativeUiEvent> Events;
+		uint32 Dropped = 0;
+		Worker.ReadUiEvents(InOutCursor, Events, Dropped);
+		TArray<FAcNativeCombatFeedback> Feedback;
+		for (const FAcNativeUiEvent& Event : Events)
+		{
+			if (const FAcNativeCombatFeedback* Hit = std::get_if<FAcNativeCombatFeedback>(&Event.Payload))
+			{
+				Feedback.Add(*Hit);
+			}
+		}
+		return Feedback;
 	}
 
 	static void Deliver(FAcNativeSessionWorker& Worker, std::initializer_list<uint32> Words, double Now = 0.0)
@@ -558,6 +581,59 @@ bool FAcNativeEarlyAutoTargetTest::RunTest(const FString& Parameters)
 	Access::SetCombatMode(*Worker, AcCore::ECombatMode::Missile, 2);
 	Access::PumpCombatAutoTarget(*Worker, 10.0);
 	TestEqual(TEXT("a new instance is eligible in missile stance"), Access::Selection(*Worker), First);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeEarlyAutoTargetZeroDamageHitTest,
+	"Mattekar.NativeCore.Selection.EarlyAutoTargetZeroDamageHit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeEarlyAutoTargetZeroDamageHitTest::RunTest(const FString& Parameters)
+{
+	using Access = FAcNativeSelectionKeyTestAccess;
+	constexpr uint32 First = 0x80001001;
+	constexpr uint32 Second = 0x80001002;
+	constexpr uint32 Attackable = 0x10;
+	constexpr uint32 PackedBo = 0x6F420002;
+	constexpr uint32 PackedJo = 0x6F4A0002;
+	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker();
+	Access::SetPhase(*Worker, EAcNativeSessionPhase::InWorld);
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 1, 0x13, 0, 1, 0, Access::Player, 0, 0, 0, 0, 0});
+	Access::PlaceCreature(*Worker, Access::Player, 10.0f, 0x8);
+	Access::PlaceCreature(*Worker, First, 12.0f, Attackable, PackedBo);
+	Access::PlaceCreature(*Worker, Second, 14.0f, Attackable, PackedJo);
+	Access::SetCombatMode(*Worker, AcCore::ECombatMode::Melee, 1);
+	TestTrue(TEXT("Auto Target is enabled"), Access::SetAutoTarget(*Worker, true));
+	Worker->SetAutoTargetOptions(true, false, false);
+	Access::PumpCombatAutoTarget(*Worker, 1.0);
+	TestEqual(TEXT("starts on the closest target"), Access::Selection(*Worker), First);
+	TestTrue(TEXT("the native health query is sent"), Access::QuerySelectionHealth(*Worker));
+
+	uint32 UiCursor = 0;
+	Access::ReadCombatFeedback(*Worker, UiCursor);
+
+	// 0x01B1 AttackerNotification: "Bo", bludgeoning (4), 0.0 damage fraction (two zero words), 0 damage, not crit, 0 conditions.
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 2, 0x01B1, PackedBo, 4, 0, 0, 0, 0, 0}, 2.0);
+	const TArray<FAcNativeCombatFeedback> Hits = Access::ReadCombatFeedback(*Worker, UiCursor);
+	if (TestEqual(TEXT("zero-damage attacker notification decodes into combat feedback"), Hits.Num(), 1))
+	{
+		TestEqual(TEXT("zero-damage hit amount"), Hits[0].Amount, 0);
+		TestEqual(TEXT("zero-damage hit fraction"), Hits[0].DamageFraction, 0.0f);
+		TestEqual(TEXT("zero-damage hit verb"), Hits[0].Text,
+			FString(TEXT("You graze Bo for 0 points of bludgeoning damage!")));
+	}
+	TestFalse(TEXT("zero-damage attacker notification does not confirm death"),
+		Access::IsConfirmedCombatDeath(*Worker, First));
+	Access::PumpCombatAutoTarget(*Worker, 2.0);
+	TestFalse(TEXT("zero-damage hit leaves target unconfirmed after pump"),
+		Access::IsConfirmedCombatDeath(*Worker, First));
+	TestEqual(TEXT("zero-damage hit keeps the selected target"), Access::Selection(*Worker), First);
+
+	// Confirm Early Auto Target is still armed for a real death on the same fixture.
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 3, 0x1C0, First, 0}, 3.0);
+	TestTrue(TEXT("zero health response confirms death"), Access::IsConfirmedCombatDeath(*Worker, First));
+	Access::PumpCombatAutoTarget(*Worker, 3.0);
+	TestEqual(TEXT("zero health response advances to the next target"), Access::Selection(*Worker), Second);
 	return true;
 }
 

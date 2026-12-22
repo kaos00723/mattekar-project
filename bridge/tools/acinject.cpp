@@ -317,8 +317,8 @@ namespace {
             PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ,
             FALSE, pid);
         if (!proc) {
-            fwprintf(stderr, L"OpenProcess(%lu) failed: %lu "
-                     L"(run elevated?)\n", pid, GetLastError());
+            // No "run elevated" hint: running Mattekar as administrator breaks later normal runs (#9053).
+            fwprintf(stderr, L"OpenProcess(%lu) failed: %lu\n", pid, GetLastError());
             return 1;
         }
 

@@ -2,7 +2,9 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -99,6 +101,31 @@ class LocalWorldMapsTests(unittest.TestCase):
             self.assertIn("warning: disk full", self.run_maps())
         self.assertEqual((directory / "active.json").read_bytes(), previous)
         self.assertEqual((directory.parent / "active.json").read_bytes(), active)
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACLs")
+    def test_a_map_cache_this_account_cannot_write_still_gives_a_map(self):
+        # #9056: an administrator run left cache/local-world-maps unwritable to this account.
+        directory, _ = self.prepare_slot("10086-10009-10002-" + "1" * 64)
+        cache = self.cache / "local-world-maps"
+        cache.mkdir(parents=True)
+        account = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
+        subprocess.run(["icacls", str(cache), "/deny", f"{account}:(OI)(CI)(WD,AD)"], check=True,
+                       capture_output=True)
+        self.addCleanup(subprocess.run, ["icacls", str(self.cache), "/reset", "/T"], capture_output=True)
+        with mock.patch.object(maps, "_footprints", side_effect=self.export_footprints):
+            output = self.run_maps()
+        self.assertIn("cannot be used", output)
+        self.assertIn("built", output)
+        self.assertTrue((directory / "active.json").is_file())
+
+    def test_a_map_cache_that_cannot_be_replaced_builds_uncached(self):
+        directory, _ = self.prepare_slot("10086-10009-10002-" + "1" * 64)
+        denied = PermissionError(13, "Access is denied")
+        with (mock.patch.object(maps, "_footprints", side_effect=self.export_footprints),
+              mock.patch.object(dat_source_v1, "require_writable_directory", side_effect=denied),
+              mock.patch.object(dat_source_v1, "set_aside", return_value=False)):
+            self.assertIn("built", self.run_maps())
+        self.assertTrue((directory / "active.json").is_file())
 
     def test_matching_signed_map_skips_local_generation(self):
         iterations = "10086-10009-10002"

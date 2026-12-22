@@ -335,7 +335,6 @@ bool UAcCharacterOperationController::RequestRaise(
 	Operation.TargetId = Request.TargetId;
 	Operation.BeforeValue = BeforeValue;
 	Operation.AdvancementClass = Request.ExpectedAdvancementClass;
-	Operation.MaximumRaise = bRaise10 ? 10u : 1u;
 	Operation.ExactCost = ExactCost;
 	Operation.BeforeInvestedXp = BeforeInvestedXp;
 	BeginPendingOperation(Operation);
@@ -695,7 +694,6 @@ bool UAcCharacterOperationController::ConfirmTrainProposal()
 	Operation.TargetId = Request.TargetId;
 	Operation.BeforeValue = Request.ExpectedBaseValue;
 	Operation.AdvancementClass = Request.ExpectedAdvancementClass;
-	Operation.MaximumRaise = 0u;
 	Operation.ExactCost = Proposal.ExactCreditCost;
 	FAcCharacterSkillValue Skill;
 	if (Model->FindSkill(static_cast<int32>(Request.TargetId), Skill))
@@ -1014,13 +1012,10 @@ void UAcCharacterOperationController::ReconcileLocalOperation()
 		const bool bFound = Model->FindSkill(
 			static_cast<int32>(QuarantinedOperation.TargetId), Skill);
 		// The skill itself says it was trained. The balances are not compared (#8679): XP earned or credits gained
-		// meanwhile move them too, which left a trained skill paused for good.
-		const bool bExactTrain = bFound &&
-			Skill.AdvancementClass ==
-				EAcCharacterAdvancementClass::Trained &&
-			static_cast<uint64>(Skill.InvestedXp) ==
-				QuarantinedOperation.BeforeInvestedXp;
-		if (bExactTrain)
+		// meanwhile move them too, which left a trained skill paused for good. Nor is the exact class or its XP: a
+		// custom server can specialize it at once or start it with XP (#9040).
+		if (bFound && static_cast<uint32>(Skill.AdvancementClass) >
+			QuarantinedOperation.AdvancementClass)
 		{
 			QuarantinedOperation =
 				FAcCharacterPendingOperation{};
@@ -1055,28 +1050,18 @@ void UAcCharacterOperationController::ReconcileLocalOperation()
 		FAcCharacterSkillValue Value;
 		bFound = Model->FindSkill(
 			static_cast<int32>(QuarantinedOperation.TargetId), Value);
-		bFound = bFound &&
-			static_cast<uint32>(Value.AdvancementClass) ==
-				QuarantinedOperation.AdvancementClass;
 		CurrentValue = bFound
 			? static_cast<uint32>(Value.BaseValue) : 0u;
 		CurrentInvestedXp =
 			bFound ? static_cast<uint64>(Value.InvestedXp) : 0u;
 	}
-	const uint32 Delta = bFound &&
-		CurrentValue > QuarantinedOperation.BeforeValue
-			? CurrentValue - QuarantinedOperation.BeforeValue : 0u;
-	// The target's own investment says the raise landed. The XP balance is not compared (#8679): XP earned, or a
-	// Decal plugin's raise spending at the same time, moves it too, which left a landed raise paused for good.
-	const bool bExactInvestment =
-		QuarantinedOperation.BeforeInvestedXp <=
-			MAX_uint64 - QuarantinedOperation.ExactCost &&
-		CurrentInvestedXp ==
-			QuarantinedOperation.BeforeInvestedXp +
-				QuarantinedOperation.ExactCost;
-	if (Delta >= 1u &&
-		Delta <= QuarantinedOperation.MaximumRaise &&
-		bExactInvestment)
+	// The target's own investment says the raise landed, or an attribute's value: a skill's or a vital's value also
+	// rises with the attributes behind it. The XP balance is not compared (#8679): XP earned, or
+	// a Decal plugin's raise spending at the same time, moves it too, which left a landed raise paused for good. Nor is
+	// the quoted cost: a custom server's can differ from the DAT's (#9040).
+	const bool bAttributeRose = QuarantinedOperation.Target == EAcCharacterAdvancementTarget::Primary &&
+		CurrentValue > QuarantinedOperation.BeforeValue;
+	if (bFound && (bAttributeRose || CurrentInvestedXp > QuarantinedOperation.BeforeInvestedXp))
 	{
 		QuarantinedOperation = FAcCharacterPendingOperation{};
 		SetOperationState(

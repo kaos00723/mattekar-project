@@ -8,6 +8,8 @@
 #include "AcCore/AcCommunicationEvents.h"
 #include "AcNativeDecalChannel.h"
 #include "AcNativeSpellbook.h"
+#include "Async/Async.h"
+#include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
 #include "Sockets.h"
 #include "ac_server_dialog_policy.h"
@@ -209,6 +211,47 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeRouteTestAccessTag>
 		CloseHandle(Client);
 		TickDecal(Worker, FPlatformTime::Seconds());
 		return Reply;
+	}
+
+	/** Requests from another thread, one after the other as the plugin host sends them, answered by passes that wait as
+	 *  the transport thread's do with a quiet socket. The seconds they took, or a negative number when one failed. */
+	static double TimeDecalBurst(FAcNativeSessionWorker& Worker, int32 Requests)
+	{
+		TickDecal(Worker, FPlatformTime::Seconds());
+		const FString Pipe = FString(AcDecal::ActionsPrefix) + Worker.Decal->GetEndpoint();
+		const double Started = FPlatformTime::Seconds();
+		TFuture<bool> Host = Async(EAsyncExecution::Thread, [&Pipe, Requests]()
+		{
+			for (int32 Index = 1; Index <= Requests; ++Index)
+			{
+				const AcDecal::FRequest Request{AcDecal::ActionVersion, static_cast<uint32>(Index), Player,
+					AcDecal::EAction::Appraise, 0, 0, 0, 0, GetTickCount64() + 5000};
+				AcDecal::FReply Reply{};
+				DWORD Read = 0;
+				HANDLE Client = INVALID_HANDLE_VALUE;
+				while (Client == INVALID_HANDLE_VALUE && GetTickCount64() < Request.DeadlineMilliseconds)
+				{
+					WaitNamedPipeW(*Pipe, 1000);
+					Client = CreateFileW(*Pipe, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+				}
+				const bool bAnswered = Client != INVALID_HANDLE_VALUE
+					&& WriteFile(Client, &Request, sizeof(Request), &Read, nullptr)
+					&& ReadFile(Client, &Reply, sizeof(Reply), &Read, nullptr) && Reply.RequestId == Request.RequestId;
+				CloseHandle(Client);
+				if (!bAnswered)
+				{
+					return false;
+				}
+			}
+			return true;
+		});
+		while (!Host.IsReady())
+		{
+			const double Now = FPlatformTime::Seconds();
+			TickDecal(Worker, Now);
+			FPlatformProcess::Sleep(static_cast<float>(Worker.GetSocketPollSeconds(Now)));
+		}
+		return Host.Get() ? FPlatformTime::Seconds() - Started : -1.0;
 	}
 
 	static constexpr uint32 MovementCell = 0x12340001;

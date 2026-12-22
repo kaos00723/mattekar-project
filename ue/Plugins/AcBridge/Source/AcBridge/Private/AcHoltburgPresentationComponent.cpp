@@ -27,6 +27,7 @@
 #include "GameFramework/Actor.h"
 #include "Materials/MaterialInterface.h"
 #include "MattekarRenditionSubsystem.h"
+#include "UObject/UObjectIterator.h"
 #include "AcRestingPropSettleComponent.h"
 #include "AcWallMountClearanceComponent.h"
 #include "Util/AcMeshCollision.h"
@@ -425,6 +426,24 @@ void UAcHoltburgPresentationComponent::RemoveWallTorch(UStaticMeshComponent& Sou
 		{
 			Light->DestroyComponent();
 			Component->Torches.RemoveAt(Index);
+		}
+	}
+}
+
+void UAcHoltburgPresentationComponent::ForEachDrawnAddition(const UWorld& World, TFunctionRef<void(UStaticMeshComponent&)> Visit)
+{
+	for (TObjectIterator<UAcHoltburgPresentationComponent> It; It; ++It)
+	{
+		if (It->GetWorld() != &World)
+		{
+			continue;
+		}
+		for (UStaticMeshComponent* Addition : It->Additions)
+		{
+			if (IsValid(Addition) && Addition->IsVisible())
+			{
+				Visit(*Addition);
+			}
 		}
 	}
 }

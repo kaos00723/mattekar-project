@@ -7,6 +7,7 @@
 #include "AcCharacterSheetInternal.h"
 #include "AcCharacterCantrips.h"
 #include "AcCharacterDomain.h"
+#include "AcCharacterTitleCatalog.h"
 #include "AcLuminanceCatalog.h"
 #include "AcTooltipWidget.h"
 #include "AcTextStyle.h"
@@ -84,27 +85,10 @@ void UAcCharacterSheetWidget::BuildSkills()
 	{
 		return (Skill.Flags & AC_CHARACTER_RECORD_UNAVAILABLE) != 0;
 	});
-	bool bExplicitOrder = Skills.Num() > 0;
-	TSet<int32> Orders;
-	for (const FAcCharacterSkillValue& Skill : Skills)
+	// #9101: retail lists each group by name.
+	Skills.Sort([](const FAcCharacterSkillValue& Left, const FAcCharacterSkillValue& Right)
 	{
-		if (Skill.DisplayOrder <= 0 || Orders.Contains(Skill.DisplayOrder))
-		{
-			bExplicitOrder = false;
-			break;
-		}
-		Orders.Add(Skill.DisplayOrder);
-	}
-	Skills.Sort([bExplicitOrder](
-		const FAcCharacterSkillValue& Left,
-		const FAcCharacterSkillValue& Right)
-	{
-		if (bExplicitOrder && Left.DisplayOrder != Right.DisplayOrder)
-		{
-			return Left.DisplayOrder < Right.DisplayOrder;
-		}
-		return CharacterNameLess(
-			Left.Name, Left.Id, Right.Name, Right.Id);
+		return CharacterNameLess(Left.Name, Left.Id, Right.Name, Right.Id);
 	});
 
 	// Retail's four headings over one list, none collapsing (#7636: "drop the collapsable headers"), every one shown
@@ -117,7 +101,7 @@ void UAcCharacterSheetWidget::BuildSkills()
 		int32 Matches = 0;
 		for (const FAcCharacterSkillValue& Skill : Skills)
 		{
-			Matches += Skill.AdvancementClass == Class && SkillMatchesSearch(Skill) ? 1 : 0;
+			Matches += Skill.GetListedClass() == Class && SkillMatchesSearch(Skill) ? 1 : 0;
 		}
 		TotalMatches += Matches;
 		UWidget* Heading = PlacePageHeading(FName(*FString::Printf(TEXT("CharacterSkillHeading%s"), Key)), Label,
@@ -131,7 +115,7 @@ void UAcCharacterSheetWidget::BuildSkills()
 		}
 		for (const FAcCharacterSkillValue& Skill : Skills)
 		{
-			if (Skill.AdvancementClass == Class)
+			if (Skill.GetListedClass() == Class)
 			{
 				AddSkillRow(Content, Skill, SkillMatchesSearch(Skill));
 			}
@@ -226,25 +210,41 @@ void UAcCharacterSheetWidget::BuildTitles()
 		return;
 	}
 	// #2418: the page's text blocks and rows are kept and placed again; the search hides the rows it leaves out.
-	if (!TitleModel->HasStaticCatalog())
+	TArray<FAcTitleValue> Values = TitleModel->GetTitles();
+	const auto IsUnnamed = [](int32 TitleId)
+	{
+		return TitleId > 0 && AcFindCharacterTitleName(static_cast<uint32>(TitleId)).IsEmpty();
+	};
+	// The session's DATs may name every title without the catalog.
+	if (!TitleModel->HasStaticCatalog() && (IsUnnamed(TitleModel->GetCurrentTitleId()) ||
+		Values.ContainsByPredicate([&IsUnnamed](const FAcTitleValue& Value) { return IsUnnamed(Value.Id); })))
 	{
 		PlacePageText(TEXT("CharacterTitlesNamesMissing"), NSLOCTEXT("MattekarCharacter", "TitleNamesMissing",
 			"Title names couldn't be loaded, so titles show by number."), 11, AcTextStyle::Warning(),
 			FMargin(0.0f, 0.0f, 0.0f, 8.0f))->SetAutoWrapText(true);
 	}
-	TArray<FAcTitleValue> Values = TitleModel->GetTitles();
-	if (Values.IsEmpty())
+	const FString CurrentName = TitleModel->GetCurrentTitleName();
+	const auto ShowNoTitles = [this]()
 	{
 		ShowState(EAcUiStateKind::Empty, NSLOCTEXT("MattekarCharacter", "NoTitles", "No titles yet"),
 			NSLOCTEXT("MattekarCharacter", "NoTitlesDetail", "Titles you earn appear here."));
+	};
+	if (Values.IsEmpty() && CurrentName.IsEmpty())
+	{
+		ShowNoTitles();
 		return;
 	}
 	PlacePageHeading(TEXT("CharacterTitlesCurrentHeading"),
 		NSLOCTEXT("MattekarCharacter", "CurrentTitleHeading", "Current Title"), FMargin(0.0f, 0.0f, 0.0f, 4.0f));
-	const FString CurrentName = TitleModel->GetCurrentTitleName();
 	PlacePageText(TEXT("CharacterTitlesCurrent"),
 		CurrentName.IsEmpty() ? NSLOCTEXT("MattekarCharacter", "NoTitle", "No title") : FText::FromString(CurrentName),
 		16, AcTextStyle::Info(), FMargin(0.0f, 3.0f, 0.0f, 4.0f));
+	if (Values.IsEmpty())
+	{
+		// A server may display a title it doesn't list as earned.
+		ShowNoTitles();
+		return;
+	}
 	int32 MatchCount = 0;
 	for (const FAcTitleValue& Value : Values)
 	{

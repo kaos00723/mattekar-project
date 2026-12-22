@@ -92,15 +92,43 @@ internal static class DatFolderSlots
 
     internal static IReadOnlyList<string> ServerOverlays(string root, string baseKey, string folderId, string defaultId)
     {
-        string overlays = Path.Combine(PlayerLayout.CacheDirectory(root), "dat-overlay");
-        if (!Directory.Exists(overlays))
+        string cache = PlayerLayout.CacheDirectory(root);
+        string overlays = Path.Combine(cache, "dat-overlay");
+        if (!IsPlainDirectory(cache) || !IsPlainDirectory(overlays))
             return [];
 
         var assigned = ReadEndpointFolders(root, defaultId);
-        return Directory.EnumerateDirectories(overlays)
-            .Where(endpoint => assigned.GetValueOrDefault(Path.GetFileName(endpoint), defaultId) == folderId)
-            .Select(endpoint => ScopedOverlay(endpoint, baseKey))
-            .Where(HasPatches).ToArray();
+        try
+        {
+            return Directory.EnumerateDirectories(overlays, "*", new EnumerationOptions
+                {
+                    AttributesToSkip = FileAttributes.ReparsePoint,
+                    IgnoreInaccessible = true,
+                })
+                .Where(endpoint => assigned.GetValueOrDefault(Path.GetFileName(endpoint), defaultId) == folderId)
+                .Where(endpoint => IsPlainDirectory(Path.Combine(endpoint, "dat-sources")))
+                .Select(endpoint => ScopedOverlay(endpoint, baseKey))
+                .Where(path => IsPlainDirectory(path) && HasPatches(path)).ToArray();
+        }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error))
+        {
+            return [];
+        }
+    }
+
+    private static bool IsPlainDirectory(string path)
+    {
+        try
+        {
+            FileAttributes attributes = File.GetAttributes(path);
+            return attributes.HasFlag(FileAttributes.Directory)
+                && !attributes.HasFlag(FileAttributes.ReparsePoint);
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException
+                                      || CacheAccess.IsAccessDenied(error))
+        {
+            return false;
+        }
     }
 
     internal static IEnumerable<DatWorldInput> WorldInputs(string root, string tools,
@@ -178,36 +206,57 @@ internal static class DatFolderSlots
             return;
         }
         RequirePlainPath(root);
-        foreach (string server in Directory.EnumerateDirectories(root))
+        string[] servers;
+        try
+        {
+            servers = Directory.EnumerateDirectories(root).ToArray();
+        }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error))
+        {
+            return;
+        }
+        foreach (string server in servers)
         {
             if (!HasPatches(server))
             {
                 continue;
             }
             RequirePlainPath(server);
-            DirectoryInfo sources = Directory.CreateDirectory(Path.Combine(server, "dat-sources"));
-            RequirePlainPath(sources.FullName);
-            string target = ScopedOverlay(server, baseKey);
-            if (Directory.Exists(target))
+            string? pending = null;
+            try
             {
-                RequirePlainPath(target);
-                continue;
-            }
-            // Publish each endpoint as a complete snapshot. Never hardlink live append-only patches.
-            string pending = Path.Combine(sources.FullName, ".import-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(pending);
-            foreach (string name in PatchFiles)
-            {
-                string original = Path.Combine(server, name);
-                if (File.Exists(original))
+                DirectoryInfo sources = Directory.CreateDirectory(Path.Combine(server, "dat-sources"));
+                RequirePlainPath(sources.FullName);
+                string target = ScopedOverlay(server, baseKey);
+                if (Directory.Exists(target))
                 {
-                    RequirePlainPath(original);
-                    File.Copy(original, Path.Combine(pending, name));
+                    RequirePlainPath(target);
+                    continue;
+                }
+                // Publish each endpoint as a complete snapshot. Never hardlink live append-only patches.
+                pending = Path.Combine(sources.FullName, ".import-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(pending);
+                foreach (string name in PatchFiles)
+                {
+                    string original = Path.Combine(server, name);
+                    if (File.Exists(original))
+                    {
+                        RequirePlainPath(original);
+                        File.Copy(original, Path.Combine(pending, name));
+                    }
+                }
+                Directory.Move(pending, target);
+                pending = null;
+            }
+            catch (Exception error) when (CacheAccess.IsAccessDenied(error))
+            {
+                if (pending is not null)
+                {
+                    CacheAccess.TryDeleteDirectory(pending);
                 }
             }
-            Directory.Move(pending, target);
         }
-        PlayerLayout.WriteAtomically(marker, System.Text.Encoding.ASCII.GetBytes(baseKey + "\n"));
+        CacheAccess.TryWriteFile(marker, System.Text.Encoding.ASCII.GetBytes(baseKey + "\n"), out _);
     }
 
     private static void RequirePlainPath(string path)

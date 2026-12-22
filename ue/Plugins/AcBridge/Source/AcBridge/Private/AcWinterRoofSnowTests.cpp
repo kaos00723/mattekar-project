@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcWinterRoofSnow.h"
+#include "Materials/Material.h"
 #include "Misc/AutomationTest.h"
 #include "ProceduralMeshComponent.h"
 
@@ -535,6 +536,27 @@ bool FAcWinterRoofOpenLadderTest::RunTest(const FString&)
 	});
 	TestTrue(TEXT("fort wall top retains its winter snow"), bWallHasSnow);
 	TestFalse(TEXT("open-riser ladder stays clear beside the snowy wall"), bLadderHasSnow);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterRoofFinishTest, "Mattekar.Seasons.WinterRoofSnow.Finish",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterRoofFinishTest::RunTest(const FString&)
+{
+	const auto Holds = [](EMaterialShadingModel Shading, EBlendMode Blend, bool bTwoSided)
+	{
+		UMaterial* Finish = NewObject<UMaterial>();
+		Finish->SetShadingModel(Shading);
+		Finish->BlendMode = Blend;
+		Finish->TwoSided = bTwoSided;
+		return UAcWinterRoofSnow::HoldsSlab(*Finish);
+	};
+	TestTrue(TEXT("a clipped hedge holds snow"), Holds(MSM_TwoSidedFoliage, BLEND_Opaque, false));
+	TestFalse(TEXT("an opaque leaf card stays bare"), Holds(MSM_TwoSidedFoliage, BLEND_Opaque, true));
+	TestFalse(TEXT("a cut-out leaf card stays bare"), Holds(MSM_TwoSidedFoliage, BLEND_Masked, false));
+	TestTrue(TEXT("a plain roof holds snow"), Holds(MSM_DefaultLit, BLEND_Opaque, false));
+	TestFalse(TEXT("a transparent effect stays bare"), Holds(MSM_DefaultLit, BLEND_Translucent, false));
 	return true;
 }
 

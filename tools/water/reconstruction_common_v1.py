@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
 import os
 import struct
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from tools.rendition import activation_v1 as activation
 from tools.water import contracts_v1
 
 
@@ -141,9 +144,15 @@ def _sha(value: bytes) -> bytes:
 
 
 def _write_atomic(path: Path, value: bytes) -> None:
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_bytes(value)
-    os.replace(temporary, path)
+    # A unique name, so a leftover an administrator run owns cannot block the write, and a
+    # retried replace, so a scanner briefly holding the target cannot fail it (#9056).
+    temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        temporary.write_bytes(value)
+        activation.replace_name(temporary, path)
+    finally:
+        with contextlib.suppress(OSError):
+            temporary.unlink()
 
 
 def _canonical(value: Any) -> bytes:

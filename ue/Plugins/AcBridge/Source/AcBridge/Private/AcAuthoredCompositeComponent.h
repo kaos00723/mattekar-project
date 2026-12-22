@@ -27,6 +27,9 @@ struct FAcRuntimeRigidRigData;
  *   part's PartNN socket so it follows the rig's animation (a chest lid opening), and collapses that part's bone.
  *   The parts without kits keep drawing on the rig, with the server's recolours.
  *
+ * A part on the opt-in list (AcCompositePartArt) draws its World Art model instead of its retail mesh, with no
+ * kit or role: the basalt cone of a floating platform, between its retail crystals.
+ *
  * World Art Classic, a held or no-draw object and a mesh change tear the split down and show the source whole.
  * A Setup another presenter owns whole keeps that owner (IsOwnedElsewhere): Cragstone's structure families, a
  * registered Remastered item, and a town remaster that replaces the static itself. A rig the server re-parts
@@ -46,7 +49,7 @@ public:
 		const UMeshComponent* RoomShell, FName ChestFinish = NAME_None);
 	/** End Mesh's split, if it has one, and show it whole (a fixture the mirror later finds is a character). */
 	static void Release(const UMeshComponent& Mesh);
-	/** Whether any drawn part of this table has a Remastered role of its own. */
+	/** Whether any drawn part of this table has a Remastered role or opted-in World Art of its own. */
 	static bool HasRoledPart(const FAcRuntimeRigidRigData& Parts);
 
 	void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
@@ -80,7 +83,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMeshComponent> Source = nullptr;
 
-	/** One retail part mesh per drawn part, attached to Source at the part's frame (a rig: on its bone). */
+	/** One part mesh per drawn part (retail, or its opted-in World Art), attached to Source at the part's frame (a rig: on its bone). */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMeshComponent>> PartMeshes;
 

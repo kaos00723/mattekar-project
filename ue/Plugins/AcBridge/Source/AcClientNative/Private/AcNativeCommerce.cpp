@@ -219,7 +219,6 @@ static uint32 VendorSellFlags(AcCore::EVendorSellAcceptance Acceptance)
 	case EVendorSellAcceptance::NoValue: return AC_VENDOR_ITEM_REJECTED_NO_VALUE;
 	case EVendorSellAcceptance::BelowMinimum: return AC_VENDOR_ITEM_REJECTED_BELOW_MIN;
 	case EVendorSellAcceptance::AboveMaximum: return AC_VENDOR_ITEM_REJECTED_ABOVE_MAX;
-	case EVendorSellAcceptance::Magical: return AC_VENDOR_ITEM_REJECTED_MAGIC;
 	default: return AC_VENDOR_ITEM_REJECTED_TYPE;
 	}
 }
@@ -289,7 +288,8 @@ void AcProjectCoreVendor(const AcCore::FShadowState& World, uint32 ActiveVendor,
 	Header.accepted_item_types = Vendor->ItemTypes;
 	Header.minimum_value = Vendor->MinimumValue;
 	Header.maximum_value = Vendor->MaximumValue;
-	Header.accepts_magic = Vendor->MagicItemPolicy != 0;
+	// Retail never reads the profile's magic field, so no item is refused for it (#9045).
+	Header.accepts_magic = 1u;
 	Header.buy_price_multiplier = Vendor->BuyPriceMultiplier;
 	Header.sell_price_multiplier = Vendor->SellPriceMultiplier;
 	CopyCommerceText(Vendor->CurrencyDataId ? Vendor->CurrencyName : std::string("Pyreal"),
@@ -316,11 +316,13 @@ void AcProjectNativeVendor(const AcCore::FShadowState& World, const FAcNativeVen
 }
 
 static void CopyTradeOffer(const AcCore::FShadowState& World, const std::map<uint32_t, uint32_t>& Items,
-	AcInventoryNode* Out)
+	TArray<AcInventoryNode>& Out)
 {
+	Out.Reset();
+	Out.SetNumZeroed(static_cast<int32>(Items.size()));
 	for (const auto& [Id, Ordinal] : Items)
 	{
-		if (Ordinal >= AC_TRADE_MAX_ITEMS)
+		if (Ordinal >= static_cast<uint32>(Out.Num()))
 		{
 			continue;
 		}
@@ -336,9 +338,12 @@ static void CopyTradeOffer(const AcCore::FShadowState& World, const std::map<uin
 	}
 }
 
-void AcProjectCoreTrade(const AcCore::FShadowState& World, AcTradeSession& Out)
+void AcProjectCoreTrade(const AcCore::FShadowState& World, AcTradeSession& Out,
+	TArray<AcInventoryNode>& OutSelfItems, TArray<AcInventoryNode>& OutPartnerItems)
 {
 	FMemory::Memzero(&Out, sizeof(Out));
+	OutSelfItems.Reset();
+	OutPartnerItems.Reset();
 	const AcCore::FShadowTrade& Trade = World.GetTrade();
 	Out.schema = AC_TRADE_SCHEMA;
 	Out.flags = AC_TRADE_SESSION_VALID;
@@ -351,23 +356,21 @@ void AcProjectCoreTrade(const AcCore::FShadowState& World, AcTradeSession& Out)
 	Out.flags |= Trade.InitiatorId == World.GetPlayerId() ? AC_TRADE_SESSION_INITIATOR : 0;
 	Out.flags |= Trade.bAccepted ? AC_TRADE_SESSION_ACCEPTED : 0;
 	Out.flags |= Trade.bPartnerAccepted ? AC_TRADE_SESSION_PARTNER_ACCEPTED : 0;
-	Out.flags |= Trade.SelfItems.size() > AC_TRADE_MAX_ITEMS ? AC_TRADE_SESSION_SELF_OVERFLOW : 0;
-	Out.flags |= Trade.PartnerItems.size() > AC_TRADE_MAX_ITEMS ? AC_TRADE_SESSION_PARTNER_OVERFLOW : 0;
 	Out.partner_iid = Trade.PartnerId;
-	Out.self_count = static_cast<uint32>(FMath::Min<size_t>(Trade.SelfItems.size(), AC_TRADE_MAX_ITEMS));
-	Out.partner_count = static_cast<uint32>(FMath::Min<size_t>(Trade.PartnerItems.size(), AC_TRADE_MAX_ITEMS));
+	Out.self_count = static_cast<uint32>(Trade.SelfItems.size());
+	Out.partner_count = static_cast<uint32>(Trade.PartnerItems.size());
 	if (const auto Partner = World.GetObjects().find(Trade.PartnerId); Partner != World.GetObjects().end())
 	{
 		CopyCommerceText(Partner->second.Description.Weenie.Name.Text, Out.partner_name, sizeof(Out.partner_name));
 	}
-	CopyTradeOffer(World, Trade.SelfItems, Out.self_items);
-	CopyTradeOffer(World, Trade.PartnerItems, Out.partner_items);
+	CopyTradeOffer(World, Trade.SelfItems, OutSelfItems);
+	CopyTradeOffer(World, Trade.PartnerItems, OutPartnerItems);
 }
 
 void AcProjectNativeTrade(const AcCore::FShadowState& World, const FAcNativeTradeStatus& Status,
-	AcTradeSession& Out)
+	AcTradeSession& Out, TArray<AcInventoryNode>& OutSelfItems, TArray<AcInventoryNode>& OutPartnerItems)
 {
-	AcProjectCoreTrade(World, Out);
+	AcProjectCoreTrade(World, Out, OutSelfItems, OutPartnerItems);
 	Out.seq = Status.Revision;
 	Out.last_request_seq = Status.Request;
 	Out.last_result = Status.Result;

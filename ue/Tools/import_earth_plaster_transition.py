@@ -8,6 +8,7 @@ import unreal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dungeon_lod
+import import_excavated_passage
 from import_cottage_props import save
 from import_earth_tunnel import correct_earth_winding
 from material_graph_edit import require_no_play_session
@@ -17,7 +18,7 @@ ROOT = '/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/PlasterTransition
 EARTH = '/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/'
 CHAMBER = '/Game/Mattekar/Rendition/WorldArt/Dungeons/FurnishedChamber/'
 FINISHES = {'Earth': EARTH + 'M_Earth', 'ArchStone': CHAMBER + 'Arches/M_ArchStone',
-            'Bedding': CHAMBER + 'M_Bedding', 'EarthFade': EARTH + 'M_MossTransition'}
+            'Bedding': CHAMBER + 'M_Bedding', 'EarthFade': ROOT + 'M_EarthFade'}
 
 
 def payload():
@@ -86,6 +87,7 @@ def mesh(name, row, finishes, *, source=SOURCE, root=ROOT):
 def build():
     require_no_play_session('Importing the earth/plaster connector')
     rows = payload()
+    import_excavated_passage.build(plaster_apron=True)
     finishes = {role: unreal.load_asset(path) for role, path in FINISHES.items()}
     if not all(finishes.values()):
         raise RuntimeError('The shared earth and furnished-room finishes must be installed first')

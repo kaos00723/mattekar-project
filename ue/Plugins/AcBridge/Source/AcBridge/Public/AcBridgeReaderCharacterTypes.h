@@ -9,6 +9,7 @@
 #include "AcCharacterVitae.h"
 #include "AcLuminanceCatalog.h"
 #include "Containers/Array.h"
+#include "Containers/UnrealString.h"
 #include "HAL/Platform.h"
 
 THIRD_PARTY_INCLUDES_START
@@ -48,6 +49,19 @@ struct FAcCharacterSkillState
 	// projection knows it; the bridge's skill record does not carry it.
 	uint32 Level = 0;
 	bool bLevelKnown = false;
+	// #9101: an untrained skill the skill table says must be trained first, listed as Unusable Untrained while it
+	// stays trainable. Only the core projection reads it; the bridge publishes such a skill with its own class.
+	bool bNeedsTraining = false;
+	// #9039: what the session's own skill table says of the skill, which a server's DATs may rename, rework or add.
+	// Only the core projection knows it, for a skill the table has; without an entry the installed definitions serve.
+	FString Name;
+	FString Description;
+	uint32 Category = 0;
+	uint32 Attribute1 = 0;
+	uint32 Attribute2 = 0;
+	uint32 FormulaDivisor = 0;
+	// The session's skill table has this skill, so the fields above hold its words even where they are empty.
+	bool bInSkillTable = false;
 };
 
 struct FAcCharacterAugmentationState

@@ -1,15 +1,18 @@
 #include "AcWallMountClearanceComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AcDungeonAmbientChannels.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcObjectMirror.h"
 #include "AcRuntimeStaticMesh.h"
-#include "Components/StaticMeshComponent.h"
+#include "AcWallReliefDepth.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Materials/Material.h"
 #include "Misc/AutomationTest.h"
+#include "UObject/UObjectGlobals.h"
 #include "Util/AcMeshCollision.h"
 
 // #3962 in miniature: a room whose wall stands at X = 0 with the floor running off to -X, an authored rail
@@ -186,6 +189,211 @@ bool FAcWallMountClearanceTest::RunTest(const FString& Parameters)
 	Clearance = nullptr;
 
 	World->DestroyWorld(false);
+	return !HasAnyErrors();
+}
+
+// #9097: a cloth on a rod whose bracket runs 10 cm into the wall at X = 0 and whose face hangs 8 cm out.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcClothClearanceTest,
+	"Mattekar.Rendering.Presentation.WallMountClearanceCloth",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcClothClearanceTest::RunTest(const FString& Parameters)
+{
+	const FVector3f Facing(-1, 0, 0);
+	UStaticMesh* RoomMesh = CreateClearanceTestMesh({AcClearanceFace(0, -200, 200, 0, 300),
+		{FVector3f(-400, -200, 0), FVector3f(0, -200, 0), FVector3f(0, 200, 0), FVector3f(-400, 200, 0)}}, Facing);
+	UStaticMesh* ClothMesh = CreateClearanceTestMesh({AcClearanceFace(-8, -40, 40, -100, 100),
+		AcClearanceFace(10, -40, -30, 90, 100)}, Facing);
+	// Stone courses across the wall: one behind the cloth's face, one 5 cm in front of it, one just past the cap.
+	UStaticMesh* ShallowMesh = CreateClearanceTestMesh({AcClearanceFace(-6, -200, 200, 80, 120)}, Facing);
+	UStaticMesh* ProudMesh = CreateClearanceTestMesh({AcClearanceFace(-13, -200, 200, 80, 120)}, Facing);
+	UStaticMesh* DeepMesh = CreateClearanceTestMesh({AcClearanceFace(-23.5f, -200, 200, 80, 120)}, Facing);
+	UStaticMesh* BeamMesh = CreateClearanceTestMesh({AcClearanceFace(-23.5f, -200, 200, 198, 220)}, Facing);
+	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
+	if (!TestNotNull(TEXT("Test meshes build"), RoomMesh) || !ClothMesh || !ShallowMesh || !ProudMesh || !DeepMesh || !BeamMesh ||
+		!TestNotNull(TEXT("Preview world"), World))
+	{
+		return false;
+	}
+	UStaticMeshComponent* Room = SpawnClearanceTestMesh(*World, *RoomMesh, FVector::ZeroVector);
+	Room->ComponentTags.Add(AcDungeonAmbientChannels::DungeonShellTag);
+	UStaticMeshComponent* Cloth = SpawnClearanceTestMesh(*World, *ClothMesh, FVector(0, 0, 100));
+	UAcWallMountClearanceComponent* Clearance =
+		UAcWallMountClearanceComponent::AttachIfHanging(*Room->GetOwner(), *Cloth->GetOwner());
+	if (TestNotNull(TEXT("The cloth is watched"), Clearance))
+	{
+		Clearance->bCloth = true;
+		TestNearlyEqual(TEXT("A clear cloth stays put, its bracket in the bare wall"), Clearance->MeasureReliefCm(), 0.0, 0.01);
+		const auto AddStone = [Room](UStaticMesh* Mesh)
+		{
+			UStaticMeshComponent* Stone = UAcHoltburgPresentationComponent::AddMesh(*Room, *Room, Mesh, EAcPresentationLighting::SourceProxy);
+			AcUtil::OptOutOfCameraCollision(*Stone);
+			AcUtil::SetDrawnWithCameraBody(*Stone, true);
+			return Stone;
+		};
+		AddStone(ShallowMesh);
+		TestNearlyEqual(TEXT("Stone behind the face hides nothing"), Clearance->MeasureReliefCm(), 0.0, 0.01);
+		// Two copies of that course as instances: one 4 cm farther out, which hides the face by 2 cm, one far above.
+		UInstancedStaticMeshComponent* Copies = NewObject<UInstancedStaticMeshComponent>(Room->GetOwner());
+		Copies->SetStaticMesh(ShallowMesh);
+		Copies->AddInstance(FTransform(FVector(0, 0, 1000)));
+		Copies->AddInstance(FTransform(FVector(-4, 0, 0)));
+		TestNearlyEqual(TEXT("Each instance is measured where it stands"), Clearance->MeasureReliefCm({Copies}), 2.0, 0.05);
+		UStaticMeshComponent* Proud = AddStone(ProudMesh);
+		TestNearlyEqual(TEXT("Stone no query sees hides the face by 5 cm"), Clearance->MeasureReliefCm(), 5.0, 0.05);
+		TestEqual(TEXT("and measuring it gives it no body"), Proud->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+		// #9177: a frame's budget stops a reading part way; the next frames go on with it, wherever the world has gone.
+		Clearance->BeginHidden(Clearance->FindWalls());
+		int32 Frames = 1;
+		while (!Clearance->ReadHidden(0.0) && Frames < 1000)
+		{
+			++Frames;
+			Proud->SetWorldLocation(FVector(0, 0, 500));
+		}
+		// The cloth and the stone are a few triangles, so this many stops means it also stops inside one.
+		TestTrue(TEXT("A reading out of time stops part way"), Frames > 10 && Frames < 1000);
+		TestNearlyEqual(TEXT("and comes to the same"), Clearance->GetHiddenCm(), 5.0, 0.05);
+		Proud->SetWorldLocation(FVector::ZeroVector);
+		Clearance->Apply(5.5);
+		TestNearlyEqual(TEXT("A moved cloth still needs the same push"), Clearance->MeasureReliefCm(), 5.0, 0.05);
+		Clearance->Apply(0.0);
+		// A saved mesh in a packaged game has no CPU triangles: it is read through its cooked geometry.
+		ProudMesh->bAllowCPUAccess = false;
+		TestNearlyEqual(TEXT("Cooked geometry measures the same"), Clearance->MeasureReliefCm(), 5.0, 0.05);
+		ProudMesh->bAllowCPUAccess = true;
+		UStaticMeshComponent* Beam = AddStone(BeamMesh);
+		TestNearlyEqual(TEXT("A beam across its top edge does not stop it"), Clearance->MeasureReliefCm(), 5.0, 0.05);
+		Beam->SetVisibility(false);
+		AddStone(DeepMesh);
+		TestTrue(TEXT("Stone past the cap is measured past it"), Clearance->MeasureReliefCm() > 15.0);
+		// The bare wall itself, for a cloth the client hung 12 cm deeper.
+		Proud->GetOwner()->FindComponentByClass<UAcHoltburgPresentationComponent>()->DestroyComponent();
+		Clearance->NativeLocation += FVector(12, 0, 0);
+		Cloth->SetWorldLocation(Clearance->NativeLocation);
+		TestNearlyEqual(TEXT("A bare native wall hides the face by 4 cm"), Clearance->MeasureReliefCm(), 4.0, 0.05);
+	}
+	World->DestroyWorld(false);
+
+	// A bare room watches the shipped cloth, bracket depth and all, but not a freestanding banner post.
+	const auto IsWatched = [this](const TCHAR* Name)
+	{
+		UWorld* Bare = UWorld::CreateWorld(EWorldType::EditorPreview, false);
+		UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(
+			TEXT("/Game/Mattekar/Rendition/WorldArt/TornHangings/%s/StaticMeshes/%s.%s"), Name, Name, Name));
+		UStaticMesh* Shell = CreateClearanceTestMesh({AcClearanceFace(0, -200, 200, 0, 300)}, FVector3f(-1, 0, 0));
+		bool bWatched = false;
+		if (TestNotNull(Name, Mesh) && Shell)
+		{
+			const AActor* Room = SpawnClearanceTestMesh(*Bare, *Shell, FVector::ZeroVector)->GetOwner();
+			AActor* Hung = SpawnClearanceTestMesh(*Bare, *Mesh, FVector(-50, 0, 100))->GetOwner();
+			UAcWallMountClearanceComponent::AttachCell(*Room, {Hung});
+			bWatched = Hung->FindComponentByClass<UAcWallMountClearanceComponent>() != nullptr;
+			if (bWatched)
+			{
+				// Its flat axis runs along the wall here, so either end will do; without a side the wind could push it in.
+				const TArray<float>& Data = Cast<UStaticMeshComponent>(Hung->GetRootComponent())->GetCustomPrimitiveData().Data;
+				TestTrue(TEXT("Its material knows which way the room is"),
+					Data.IsValidIndex(UAcWallMountClearanceComponent::WallSideData) && FMath::Abs(Data[UAcWallMountClearanceComponent::WallSideData]) == 1.f);
+			}
+		}
+		Bare->DestroyWorld(false);
+		return bWatched;
+	};
+	TestTrue(TEXT("The wolf banner is watched in a bare room"), IsWatched(TEXT("wolf-standard")));
+	TestFalse(TEXT("A banner post stands on its own"), IsWatched(TEXT("hand-post")));
+	return !HasAnyErrors();
+}
+
+/** #9177: a room of cloths before stone that stands 5 cm in front of their faces, and stone that stands 2 cm out. */
+struct FAcClothRoom
+{
+	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
+	UStaticMesh* ClothMesh = CreateClearanceTestMesh({AcClearanceFace(-8, -40, 40, -100, 100)}, FVector3f(-1, 0, 0));
+	UStaticMeshComponent* Room = nullptr;
+	UStaticMeshComponent* Proud = nullptr;
+	UStaticMeshComponent* Slight = nullptr;
+
+	FAcClothRoom()
+	{
+		const FVector3f Facing(-1, 0, 0);
+		Room = SpawnClearanceTestMesh(*World, *CreateClearanceTestMesh({AcClearanceFace(0, -200, 200, 0, 300),
+			{FVector3f(-400, -200, 0), FVector3f(0, -200, 0), FVector3f(0, 200, 0), FVector3f(-400, 200, 0)}}, Facing), FVector::ZeroVector);
+		Proud = SpawnClearanceTestMesh(*World, *CreateClearanceTestMesh({AcClearanceFace(-13, -200, 200, 80, 120)}, Facing), FVector::ZeroVector);
+		Slight = SpawnClearanceTestMesh(*World, *CreateClearanceTestMesh({AcClearanceFace(-10, -200, 200, 80, 120)}, Facing), FVector::ZeroVector);
+	}
+	AActor* Hang(double Y) const
+	{
+		return SpawnClearanceTestMesh(*World, *ClothMesh, FVector(0, Y, 100))->GetOwner();
+	}
+};
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcClothClearanceUnloadTest,
+	"Mattekar.Rendering.Presentation.WallMountClearanceUnload",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcClothClearanceUnloadTest::RunTest(const FString& Parameters)
+{
+	const auto Watch = [](const FAcClothRoom& In, double Y)
+	{
+		UAcWallMountClearanceComponent* Clearance =
+			UAcWallMountClearanceComponent::AttachIfHanging(*In.Room->GetOwner(), *In.Hang(Y));
+		if (Clearance)
+		{
+			Clearance->bCloth = true;
+		}
+		return Clearance;
+	};
+	TSharedPtr<FAcWallReliefDepth> Orphan;
+	TWeakObjectPtr<UStaticMesh> OrphanMesh;
+	{
+		const FAcClothRoom In;
+		UAcWallMountClearanceComponent* Gone = Watch(In, 0);
+		UAcWallMountClearanceComponent* Left = Watch(In, 100);
+		UAcWallMountClearanceComponent* Late = Watch(In, -100);
+		UAcWallMountClearanceComponent* Unloaded = Watch(In, 50);
+		if (!TestTrue(TEXT("The cloths are watched"), Gone && Left && Late && Unloaded))
+		{
+			In.World->DestroyWorld(false);
+			return false;
+		}
+		// Two cloths that share a face, both part way, when the one that began it is unloaded.
+		Gone->BeginHidden({In.Proud});
+		Left->BeginHidden({In.Proud});
+		TestFalse(TEXT("The first cloth stops part way"), Gone->ReadHidden(0.0));
+		TestFalse(TEXT("and so does the second"), Left->ReadHidden(0.0));
+		const float* Freed = &Gone->Front->Depths[0];
+		Gone->GetOwner()->Destroy();
+		TestFalse(TEXT("An unloaded cloth lets its reading go"), Gone->Front.IsValid() || Gone->Face.IsValid());
+		// The next takes over that memory while the second is still reading.
+		Late->BeginHidden({In.Slight});
+		TestTrue(TEXT("A later reading reuses the memory"), &Late->Front->Depths[0] == Freed);
+		int32 Frames = 0;
+		bool bLeftRead = false;
+		bool bLateRead = false;
+		while (!(bLeftRead && bLateRead) && ++Frames < 1000)
+		{
+			bLeftRead = Left->ReadHidden(0.0);
+			bLateRead = Late->ReadHidden(0.0);
+		}
+		TestNearlyEqual(TEXT("The cloth left behind reads its own wall"), Left->GetHiddenCm(), 5.0, 0.05);
+		TestNearlyEqual(TEXT("and the later one its own, over the old numbers"), Late->GetHiddenCm(), 2.0, 0.05);
+		// The whole world goes part way through one.
+		Unloaded->BeginHidden({In.Proud, In.Slight});
+		Orphan = Unloaded->Front;
+		OrphanMesh = In.Proud->GetStaticMesh();
+		TestFalse(TEXT("A reading is under way when the world goes"), Orphan->Read(0.0));
+		In.World->DestroyWorld(false);
+	}
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	TestFalse(TEXT("The world takes its meshes with it"), OrphanMesh.IsValid());
+	TestTrue(TEXT("A reading whose meshes are gone just ends"), Orphan->Read());
+	Orphan.Reset();
+	const FAcClothRoom Next;
+	if (UAcWallMountClearanceComponent* Clearance = Watch(Next, 0); TestNotNull(TEXT("The next world's cloth is watched"), Clearance))
+	{
+		TestNearlyEqual(TEXT("and measured afresh"), Clearance->MeasureReliefCm({Next.Proud}), 5.0, 0.05);
+	}
+	Next.World->DestroyWorld(false);
 	return !HasAnyErrors();
 }
 #endif

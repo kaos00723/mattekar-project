@@ -1,5 +1,6 @@
 #include "AcCragstoneStructures.h"
 #include "AcTownDecorationAssets.h"
+#include "AcTownDecorationLoadTestHelpers.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcHilltopTorchLayout.h"
 #include "AcHilltopTorchesComponent.h"
@@ -158,6 +159,35 @@ bool FAcCragstoneSavedArtTest::RunTest(const FString& Parameters)
 			}
 		}
 	}
+	return true;
+}
+
+// The one hall with a mural on its end wall wears the copy without relief there; every other hall keeps its own (#9189).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMuralHallTest, "Mattekar.Cragstone.MuralHall",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcMuralHallTest::RunTest(const FString& Parameters)
+{
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+		AcCragstoneStructures::AssetPaths(AcCragstoneStructures::EFamily::Hilltop), TEXT("Hilltop assets"));
+	if (!Prepared) { return false; }
+	UStaticMesh* Native = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
+	if (!TestNotNull(TEXT("Native stand-in"), Native) || !TestNotNull(TEXT("Preview world"), World)) { return false; }
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	const auto HallIn = [&](uint32 FullCellId)
+	{
+		AActor* Owner = World->SpawnActor<AActor>();
+		UStaticMeshComponent* Source = NewObject<UStaticMeshComponent>(Owner);
+		Owner->SetRootComponent(Source);
+		Source->SetStaticMesh(Native);
+		Source->RegisterComponent();
+		const TArray<UStaticMeshComponent*> Parts = AcCragstoneStructures::Attach(*Source, 0x03F40000, nullptr, FullCellId);
+		return Parts.Num() == 1 && Parts[0]->GetStaticMesh() ? Parts[0]->GetStaticMesh()->GetName() : FString();
+	};
+	TestEqual(TEXT("The hall with the mural"), HallIn(0x482E013B), FString(TEXT("SM_hall_mural")));
+	TestEqual(TEXT("Another room of its landblock"), HallIn(0x482E013C), FString(TEXT("SM_hall")));
+	TestEqual(TEXT("A hall with no room named"), HallIn(0), FString(TEXT("SM_hall")));
 	return true;
 }
 

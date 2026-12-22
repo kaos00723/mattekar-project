@@ -373,7 +373,7 @@ int32 UAcTradeWidget::ApplyGrid(UWrapBox& Grid, TArray<TObjectPtr<UAcInventoryIt
 	// reaches it), never past the list's room. Before the first paint, one row.
 	const int32 Columns = FMath::Max(1, FMath::FloorToInt32((ViewSize.X + 0.5) / SlotSize));
 	const int32 Rows = ViewSize.Y > 0.0 ? FMath::Max(1, FMath::FloorToInt32((ViewSize.Y + 0.5) / SlotSize)) : 1;
-	const int32 Room = static_cast<int32>(AC_TRADE_MAX_ITEMS) - Items.Num();
+	const int32 Room = (Domain ? Domain->GetMaxItems() : static_cast<int32>(AC_TRADE_MAX_ITEMS)) - Items.Num();
 	const int32 Empty = AcInventoryWidgetParts::EmptyCellCount(Items.Num(), Columns, Rows, Room, false);
 	while (EmptyPool.Num() < Empty)
 	{

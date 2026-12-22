@@ -33,6 +33,14 @@ bool FAcNativeFramerateCommandTest::RunTest(const FString& Parameters)
 			Lines[0].Text == TEXT("Unexpected arguments to @framerate") && Lines[0].bScreen && Lines[0].ChatType == 0x1A);
 	}
 	TestTrue(TEXT("Bad arguments send no server action"), AcEncodeNativeChatCommand(1, BadArguments).empty());
+	FAcNativeChatCommand Restart;
+	AcParseNativeChatCommand(TEXT("/decal Restart "), Restart);
+	TestTrue(TEXT("/decal restart stays local and prints nothing itself"), Restart.Local.IsSet()
+		&& Restart.Local->Kind == EAcNativeLocalCommand::DecalRestart && AcAnswerNativeLocalCommand(*Restart.Local, {}).IsEmpty()
+		&& AcEncodeNativeChatCommand(1, Restart).empty());
+	FAcNativeChatCommand Usage;
+	AcParseNativeChatCommand(TEXT("/decal"), Usage);
+	TestTrue(TEXT("/decal alone prints its usage"), Usage.Local.IsSet() && Usage.Local->Kind == EAcNativeLocalCommand::Notice);
 	FAcNativeChatCommand HelpFps;
 	AcParseNativeChatCommand(TEXT("@help fps"), HelpFps);
 	if (TestTrue(TEXT("@help fps stays local"), HelpFps.Local.IsSet()))

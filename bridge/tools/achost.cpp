@@ -78,12 +78,15 @@
 #include "host_backend.h"
 #include "host_windows.h"
 #include "achost_internal.h"
+#include "file_access.h"
+#include "front_door.h"
 
 namespace AcHostPrivate {
 
     // ---- logging -----------------------------------------------------------
     static FILE* g_log = nullptr;
     std::wstring g_logPath;  // <exedir>\MattekarHost.log; named in a launch-failure message
+    std::wstring g_launchFailureDetail;  // why the game did not start, when Windows says (#9057)
 
     void Log(const char* fmt, ...) {
         char buf[1024];
@@ -280,9 +283,15 @@ namespace AcHostPrivate {
 
     // Bounded UTF-8 read. The default is sized for mod descriptors and release metadata.
     static std::optional<std::wstring> ReadUtf8File(const std::wstring& path, LONGLONG MaximumBytes = 64 * 1024) {
-        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
-                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (file == INVALID_HANDLE_VALUE) return std::nullopt;
+        // Shared and retried, so a scanner holding the file does not drop it (#9057).
+        DWORD OpenError = ERROR_SUCCESS;
+        HANDLE file = file_access::OpenForReading(path, OpenError);
+        if (file == INVALID_HANDLE_VALUE) {
+            if (OpenError != ERROR_FILE_NOT_FOUND && OpenError != ERROR_PATH_NOT_FOUND) {
+                Log("[host] %s could not be read (error %lu)", Utf8(path).c_str(), OpenError);
+            }
+            return std::nullopt;
+        }
         LARGE_INTEGER size{};
         std::string bytes;
         bool ok = GetFileSizeEx(file, &size) && size.QuadPart <= MaximumBytes;
@@ -770,7 +779,12 @@ namespace AcHostPrivate {
         STARTUPINFOW usi{}; usi.cb = sizeof(usi); PROCESS_INFORMATION upi{};
         if (!CreateProcessW(nullptr, umut.data(), nullptr, nullptr, FALSE, 0, nullptr,
                             DirOf(cfg.mattekar).c_str(), &usi, &upi)) {
-            Log("[host] CreateProcess(UE client) failed: %lu", GetLastError());
+            const DWORD Error = GetLastError();
+            Log("[host] CreateProcess(UE client) failed: %lu", Error);
+            if (Error == ERROR_ELEVATION_REQUIRED || Error == ERROR_ACCESS_DENIED ||
+                front_door::IsWindowsSecurityBlock(Error)) {
+                g_launchFailureDetail = front_door::StartFailureMessage(L"start the game", cfg.mattekar, Error);
+            }
             return false;
         }
         g_ue = upi.hProcess; g_uePid = upi.dwProcessId;
@@ -807,6 +821,16 @@ int wmain() {
     // Narrow (byte) stream: Log() writes with fprintf. Do NOT use ccs=UTF-8 here --
     // that makes the stream wide-oriented and silently drops narrow fprintf writes.
     g_log = _wfopen(g_logPath.c_str(), L"w");
+    if (!g_log) {
+        // #9057: a log an elevated run left unwritable. Log to the temporary folder instead, and
+        // name that file in a launch-failure message.
+        wchar_t Temporary[MAX_PATH + 1] = {};
+        if (GetTempPathW(MAX_PATH + 1, Temporary) != 0) {
+            g_logPath = std::wstring(Temporary) + L"Mattekar-" +
+                host_log::InstanceLogName(host_config::kLogName, g_instance);
+            g_log = _wfopen(g_logPath.c_str(), L"w");
+        }
+    }
 
     Config cfg;
     const std::wstring ConfigPath = LoadConfig(cfg, exedir);  // logs the first line

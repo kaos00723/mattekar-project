@@ -58,6 +58,10 @@ public:
 	/** Release the overlay texture and hide the composite while world presentation is hibernated.
 	 *  Decal/VTank key and plugin input draining stays active; resuming world presentation re-uploads on demand. */
 	void SuspendOverlayTexture();
+	/** Takes the keys a native Decal plugin posted since the last frame. The subsystem calls it before the input tick
+	 *  publishes movement, so a plugin's key reaches the session this frame, as retail's message pump hands it to the
+	 *  physics update that follows (#9102). */
+	void ReadNativeDecalInput();
 
 	//~ Called by FAcOverlayMousePreprocessor (game thread). All overlay-input plumbing.
 	/** Map a screen-space point to a client overlay pixel via the inner SImage geometry. Returns
@@ -137,6 +141,9 @@ private:
 	/** The z-band the composite widget was added at (0 = not added). */
 	int32 OverlayZOrder = 0;
 	void UpdateNativeOverlay(class UAcLobbyDomain& Lobby);
+	/** Opens or closes the sidecar's overlay section with the session and acts on its posted keys. Returns whether the
+	 *  section is open. */
+	bool ReadNativeDecalKeys(class UAcLobbyDomain& Lobby);
 	/** Publish after the retail host has positioned its windows for this tick. */
 	void PublishNativeUiGeometry(UAcRetailUiDomain& RetailUi, bool bInWorld);
 	TArray<TWeakObjectPtr<UAcHudPanel>> GeometryPanels;

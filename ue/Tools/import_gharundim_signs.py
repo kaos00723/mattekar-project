@@ -35,6 +35,14 @@ def import_relief(name, source=SOURCE, root=ROOT):
     save(texture)
 
 
+def keep_resident(path):
+    # A full streaming pool cuts a sign's painting to a 64 px mip while the player reads it.
+    # Only signs near the player load, at about 2 MB each.
+    texture = require(path)
+    texture.set_editor_property('never_stream', True)
+    save(texture)
+
+
 def finish(painting=None):
     mat = u.new_object(u.Material)
     ed = u.MaterialEditingLibrary
@@ -65,10 +73,13 @@ def finish(painting=None):
         color = expr('VertexColor')
         # The same height field drives light response and wear. RG encodes
         # tangent slopes, B is patina and A holds recessed pits and fibres.
+        # A shop face binds its own Relief, baked from the cracks in its painting.
+        relief = {'parameter_name': 'Relief'} if painting else {}
         detail = expr(
-            'TextureSample',
+            'TextureSampleParameter2D' if painting else 'TextureSample',
             texture=require(ROOT + ('T_Grain' if painting else 'T_Hammered')),
             sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+            **relief,
         )
         if painting:
             tex = expr(
@@ -77,27 +88,26 @@ def finish(painting=None):
                 texture=painting,
                 sampler_type=u.MaterialSamplerType.SAMPLERTYPE_COLOR,
             )
-            # Only shop boards (blue vertex channel) take the muted red ochre ground.
+            # Shop boards (blue vertex channel) carry their final colour in the painting.
             custom(
                 'BASE_COLOR',
                 """
-                float3 ochre=float3(T.r*.765,T.g*.73+T.r*.067,T.b*.41+T.r*.020);
                 float3 wood = lerp(T.rgb, dot(T.rgb,float3(.27,.62,.11)).xxx,.32);
                 wood *= float3(.74,.78,.79)*C.r;
                 float wear = smoothstep(.28,.71,C.r)*(1.-smoothstep(.74,.98,C.r));
                 float ink = 1.-smoothstep(.01,.078,T.r);
                 wood += float3(.075,.054,.034)*wear*smoothstep(.24,.77,D.b);
                 float fibre = (D.b-.5)*.52 - (Cavity-.43)*.32;
-                return lerp(wood*(1.+fibre*(1.-.4*ink)),ochre*(1.+.16*fibre),C.b);""",
+                return lerp(wood*(1.+fibre*(1.-.4*ink)),T.rgb*(1.+.16*fibre),C.b);""",
                 T=tex,
                 C=color,
                 D=detail,
                 Cavity=detail,
             )
             custom(
-                'NORMAL', 'return normalize(float3((2.*D.xy-1.)*lerp(.55,.26,C.b),1.));', D=detail, C=color
+                'NORMAL', 'return normalize(float3((2.*D.xy-1.)*lerp(.55,.8,C.b),1.));', D=detail, C=color
             )
-            custom('ROUGHNESS', 'return .60+.26*Cavity+.06*C.b;', C=color, Cavity=detail)
+            custom('ROUGHNESS', 'return lerp(.60+.26*Cavity,.76+.18*Cavity,C.b);', C=color, Cavity=detail)
             bind('SPECULAR', expr('Constant', r=0.24))
         else:
             custom(
@@ -206,8 +216,12 @@ def build():
         if hashlib.sha256((SOURCE / name).read_bytes()).hexdigest() != digest:
             raise ValueError('Payload mismatch: ' + name)
     for name in files:
-        if name.startswith('0x') and name.endswith('.png'):
+        if name.endswith('_Relief.png'):
+            import_relief(name[:-4])
+            keep_resident(ROOT + 'T_' + name[:-4])
+        elif name.startswith('0x') and name.endswith('.png'):
             import_painting(SOURCE / name, 'T_' + name[2:-4])
+            keep_resident('/Game/Mattekar/Rendition/WorldArt/Signs/ShopSigns/T_' + name[2:-4])
     for name in ('Grain', 'Hammered'):
         import_relief(name)
     materials = {

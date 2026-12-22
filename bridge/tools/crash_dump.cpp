@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "crash_report.h"
+#include "file_access.h"
 #include "crash_report_offer.h"
 
 #pragma comment(lib, "dbghelp.lib")
@@ -95,7 +96,9 @@ static void WriteDump() {
 		bClean = SetFileInformationByHandle(File, FileDispositionInfo, &Disposition, sizeof(Disposition)) != FALSE;
 	}
 	CloseHandle(File);
-	if (bClean && !MoveFileExW(Partial, Final, MOVEFILE_REPLACE_EXISTING)) {
+	DWORD MoveError = ERROR_SUCCESS;
+	// Retried: a scanner opening the fresh dump would otherwise cost the only report (#9057).
+	if (bClean && !file_access::Move(Partial, Final, MOVEFILE_REPLACE_EXISTING, MoveError)) {
 		DeleteFileW(Partial);  // blanked, but never offered under a .partial name either way
 	}
 }

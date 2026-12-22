@@ -326,7 +326,8 @@ static void CheckSetup()
 	Record.Zeros(36);
 	Record.Words({0, 1, 27}); // No connection points. One placement with key 27.
 	Record.Floats({1, 2, 3, 1, 0, 0, 0});
-	Record.Words({0, 1}); // No placement hooks. One cylinder.
+	Record.Words({2, 1, 1, 0x0A000001, 0, 0}); // Two placement hooks: a sound and an empty one.
+	Record.Word(1); // One cylinder.
 	Record.Floats({1, 2, 3, 4, 5});
 	Record.Word(1);
 	Record.Floats({6, 7, 8, 9});

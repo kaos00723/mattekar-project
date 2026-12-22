@@ -14,6 +14,7 @@
 #include "AcBridgeLog.h"
 #include "AcDomainProfile.h"
 #include "AcBridgeSubsystem.h"
+#include "AcEffectsDomain.h"
 #include "AcObjectMirror.h"
 #include "AcPresentationFrameDomain.h"
 #include "AcRestoredOutfits.h"
@@ -75,6 +76,7 @@ bool UAcCreaturePilotComponent::InitializePilot(USkeletalMeshComponent& SourceCo
 	}
 	AuditionBody = TSharedPtr<const FAcCreaturePilotSplit>(Authored, &Authored->Split);
 	AuditionMesh = AuthoredMesh;
+	UAcEffectsDomain::InvalidateNativePresentationFor(*this);
 	return true;
 }
 
@@ -964,8 +966,20 @@ bool UAcCreaturePilotComponent::ApplyPose(const TArray<FTransform>& Pose)
 	return true;
 }
 
+FString UAcCreaturePilotComponent::GetPayloadName() const
+{
+	if (AuthoredDirectory.IsEmpty())
+	{
+		return FString();
+	}
+	FString Normalized = AuthoredDirectory;
+	FPaths::NormalizeDirectoryName(Normalized);
+	return FPaths::GetCleanFilename(Normalized);
+}
+
 void UAcCreaturePilotComponent::OnComponentDestroyed(bool bDestroyingHierarchy)
 {
+	UAcEffectsDomain::InvalidateNativePresentationFor(*this);
 	DestroyDrool();
 	DestroyFlares();
 	DestroyBindings();

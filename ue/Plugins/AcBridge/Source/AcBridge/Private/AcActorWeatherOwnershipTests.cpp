@@ -4,6 +4,7 @@
 #include "AcAssetLibrary.h"
 #include "AcBakedTerrainReader.h"
 #include "AcCharacterPresentationDomain.h"
+#include "AcEffectsDomain.h"
 #include "AcObjectMirror.h"
 #include "AcWorldStreamer.h"
 #include "AcWorldStreamerState.h"
@@ -22,6 +23,7 @@
 #include "Misc/ScopeExit.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/UObjectGlobals.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcActorWeatherOwnershipTest,
 	"Mattekar.SurfaceResponse.ActorWeatherOwnership",
@@ -275,6 +277,202 @@ bool FAcActorSnowShelterTest::RunTest(const FString&)
 		OwnershipScalar(PropRoot->GetMaterial(0), TEXT("SurfaceSnowHistoryMode")), 0.0f);
 	TestEqual(TEXT("indoor static prop stays dry"),
 		OwnershipScalar(PropRoot->GetMaterial(0), TEXT("SurfaceResponseStrength")), 0.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcTranslucentActorWeatherTest,
+	"Mattekar.SurfaceResponse.TranslucentActorWeather",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #9062: a steady-translucent actor wearing DissolveFront (e.g. a Diamond Golem) must receive
+// snow-history and landblock-weather updates in place without resetting AppliedSurfaceWeatherBlock,
+// overwriting the slot opaque, or wrapping a weather wrapper inside another wrapper.
+bool FAcTranslucentActorWeatherTest::RunTest(const FString&)
+{
+	UMaterialInterface* RuntimeOpaque = LoadObject<UMaterialInterface>(nullptr,
+		TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeContentOpaque.M_RuntimeContentOpaque"));
+	UMaterialInterface* DissolveFront = LoadObject<UMaterialInterface>(nullptr,
+		TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeContentSurfaceDissolveFront.M_RuntimeContentSurfaceDissolveFront"));
+	if (!TestNotNull(TEXT("runtime content master"), RuntimeOpaque) ||
+		!TestNotNull(TEXT("front-surface twin"), DissolveFront))
+	{
+		return false;
+	}
+	UWorld::InitializationValues Initialization;
+	Initialization.AllowAudioPlayback(false).RequiresHitProxies(false).CreatePhysicsScene(false)
+		.CreateNavigation(false).CreateAISystem(false).ShouldSimulatePhysics(false)
+		.SetTransactional(false).CreateFXSystem(false);
+	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false, NAME_None, nullptr,
+		true, ERHIFeatureLevel::Num, &Initialization);
+	GEngine->CreateNewWorldContext(EWorldType::EditorPreview).SetCurrentWorld(World);
+	ON_SCOPE_EXIT
+	{
+		GEngine->DestroyWorldContext(World);
+		World->DestroyWorld(false);
+	};
+
+	TStrongObjectPtr<UAcAssetLibrary> Assets(NewObject<UAcAssetLibrary>());
+	Assets->LoadSurfaceShaderVariants();
+	Assets->SetSurfaceShaderTier(3);
+	TStrongObjectPtr<UAcEffectsDomain> Effects(NewObject<UAcEffectsDomain>());
+	Effects->Assets = Assets.Get();
+	TStrongObjectPtr<UAcWorldStreamer> Streamer(NewObject<UAcWorldStreamer>());
+	Streamer->Assets = Assets.Get();
+	Streamer->Effects = Effects.Get();
+	constexpr uint32 BlockA = 0xCE95u;
+	constexpr uint32 BlockB = 0xCE96u;
+	FAcBakedTerrainReader::FAcCoverageEntry CoverageA;
+	CoverageA.RoofBaseM = 19.5f;
+	CoverageA.RoofRangeM = 13.0f;
+	CoverageA.bHasHeight = true;
+	FAcBakedTerrainReader::FAcCoverageEntry CoverageB;
+	CoverageB.RoofBaseM = 42.0f;
+	CoverageB.RoofRangeM = 10.0f;
+	CoverageB.bHasHeight = true;
+	Streamer->BakedTerrain->WorldCoverageV3.Add(BlockA, CoverageA);
+	Streamer->BakedTerrain->WorldCoverageV3.Add(BlockB, CoverageB);
+	Streamer->State().CoverageTextureCache.Add(BlockA, UTexture2D::CreateTransient(4, 4));
+	Streamer->State().CoverageTextureCache.Add(BlockB, UTexture2D::CreateTransient(4, 4));
+	Streamer->BakedTerrain->bCoverageWorldValid = true;
+
+	TStrongObjectPtr<UAcObjectMirror> Mirror(NewObject<UAcObjectMirror>());
+	TStrongObjectPtr<UAcCharacterPresentationDomain> Domain(NewObject<UAcCharacterPresentationDomain>());
+	Domain->Mirror = Mirror.Get();
+	Domain->Effects = Effects.Get();
+
+	const float BlockCm = AcUtil::AcLandblockMeters * AcUtil::AcToUe;
+	const FVector PosA(0xCE * BlockCm + 15500.0f, -(0x95 * BlockCm + 2900.0f), 2000.0f);
+	const FVector PosB(0xCE * BlockCm + 15500.0f, -(0x96 * BlockCm + 2900.0f), 2000.0f);
+	UMaterialInstanceDynamic* Shared = UMaterialInstanceDynamic::Create(RuntimeOpaque, GetTransientPackage());
+
+	constexpr uint32 GolemId = 0x8001B503u;
+	AStaticMeshActor* Golem = World->SpawnActor<AStaticMeshActor>(PosA, FRotator::ZeroRotator);
+	UStaticMeshComponent* Mesh = OwnershipPart(*Golem, *Shared);
+	Mirror->Actors.Add(GolemId, Golem);
+	FAcActorMirrorState& State = Domain->PresentationStates.Add(GolemId);
+	State.bInInteriorCell = false;
+
+	// 1. Effects domain applies steady translucency (DissolveFront) BEFORE the first weather wrap,
+	//    matching UAcBridgeSubsystem's domain order.
+	Effects->TranslucencyHold.Add(GolemId, 0.3f);
+	Effects->ApplyMeshDissolve(GolemId, Golem, 0.3f);
+	UMaterialInterface* InitialFade = Mesh->GetMaterial(0);
+	TestTrue(TEXT("translucent golem wears DissolveFront"),
+		InitialFade && InitialFade->GetBaseMaterial() == DissolveFront->GetBaseMaterial());
+
+	// 2. First weather wrap rebases the dissolve source in place without flashing the slot opaque.
+	Domain->RefreshSurfaceWeatherMaterials(*Streamer);
+	TestEqual(TEXT("first weather wrap keeps the live DissolveFront MID"), Mesh->GetMaterial(0), InitialFade);
+	TestTrue(TEXT("AppliedSurfaceWeatherBlock is recorded"), State.AppliedSurfaceWeatherBlock.IsSet());
+	TestEqual(TEXT("fade preserves AcDissolve across wrap"), OwnershipScalar(InitialFade, TEXT("AcDissolve")), 0.3f);
+	TestEqual(TEXT("fade preserves ShadowDissolve across wrap"), OwnershipScalar(InitialFade, TEXT("ShadowDissolve")), 0.3f);
+	TestEqual(TEXT("fade receives BlockA coverage roof base"), OwnershipScalar(InitialFade, TEXT("CoverageRoofBaseM")), 19.5f);
+	UMaterialInterface* WrapperA = Effects->ResolveDissolveOriginal(InitialFade);
+	TestTrue(TEXT("underlying dissolve source is now the streamer's weather wrapper"),
+		WrapperA && UAcWorldStreamer::IsActorSurfaceWeatherMaterial(*WrapperA, *Golem));
+	TestEqual(TEXT("weather wrapper keys off the true shared base"),
+		Streamer->GetSurfaceWeatherSource(WrapperA), static_cast<UMaterialInterface*>(Shared));
+
+	// 3. Repeated dynamic snow-history ticks succeed and never reset AppliedSurfaceWeatherBlock.
+	TestTrue(TEXT("snow history update commits on DissolveFront actor"),
+		Domain->SetDynamicSurfaceSnowHistory(GolemId, 0.65f, 2, false, true));
+	TestTrue(TEXT("AppliedSurfaceWeatherBlock stays set after snow update"),
+		State.AppliedSurfaceWeatherBlock.IsSet());
+	TestEqual(TEXT("live DissolveFront MID receives snow history"),
+		OwnershipScalar(InitialFade, TEXT("SurfaceSnowHistory")), 0.65f);
+	TestEqual(TEXT("live DissolveFront MID receives snow mode 2"),
+		OwnershipScalar(InitialFade, TEXT("SurfaceSnowHistoryMode")), 2.0f);
+	TestEqual(TEXT("underlying weather wrapper also receives snow history"),
+		OwnershipScalar(WrapperA, TEXT("SurfaceSnowHistory")), 0.65f);
+	TestEqual(TEXT("slot still wears the exact same DissolveFront MID"), Mesh->GetMaterial(0), InitialFade);
+
+	// 4. Crossing into BlockB updates coverage in place without flashing opaque or wrapping a wrapper.
+	Golem->SetActorLocation(PosB);
+	Domain->RefreshSurfaceWeatherMaterials(*Streamer);
+	TestEqual(TEXT("landblock crossing keeps the live DissolveFront MID"), Mesh->GetMaterial(0), InitialFade);
+	TestEqual(TEXT("fade receives BlockB coverage roof base"), OwnershipScalar(InitialFade, TEXT("CoverageRoofBaseM")), 42.0f);
+	TestEqual(TEXT("fade keeps AcDissolve across landblock crossing"), OwnershipScalar(InitialFade, TEXT("AcDissolve")), 0.3f);
+	TestEqual(TEXT("fade keeps snow history across landblock crossing"), OwnershipScalar(InitialFade, TEXT("SurfaceSnowHistory")), 0.65f);
+	UMaterialInterface* WrapperB = Effects->ResolveDissolveOriginal(InitialFade);
+	TestTrue(TEXT("new underlying wrapper differs for BlockB"), WrapperB && WrapperB != WrapperA);
+	TestEqual(TEXT("BlockB wrapper keys off the true shared base, never wrapping WrapperA"),
+		Streamer->GetSurfaceWeatherSource(WrapperB), static_cast<UMaterialInterface*>(Shared));
+
+	// 5. Ending translucency restores the up-to-date BlockB weather wrapper.
+	Effects->TranslucencyHold.Remove(GolemId);
+	Effects->ApplyMeshDissolve(GolemId, Golem, 0.0f);
+	TestEqual(TEXT("ending translucency restores BlockB weather wrapper"), Mesh->GetMaterial(0), WrapperB);
+	TestEqual(TEXT("restored wrapper retains snow history"), OwnershipScalar(WrapperB, TEXT("SurfaceSnowHistory")), 0.65f);
+
+	// 6. OwnSharedSurfaceWeatherMaterials fallback on a multi-slot dissolving actor (slot 0 shared,
+	//    slot 1 null): the actor-owned copy rebased behind slot 0 must stay strongly referenced across
+	//    GC, and rebuilding source roots must keep tracking the null-source dissolve MID on slot 1.
+	constexpr uint32 FallbackId = 0x8001B504u;
+	UMaterialInstanceDynamic* SharedFallback = UMaterialInstanceDynamic::Create(RuntimeOpaque, GetTransientPackage());
+	SharedFallback->SetScalarParameterValue(TEXT("DiffuseScale"), 0.5f);
+	AStaticMeshActor* FallbackGolem = World->SpawnActor<AStaticMeshActor>(PosA, FRotator::ZeroRotator);
+	UStaticMesh* FallbackStaticMesh = NewObject<UStaticMesh>(FallbackGolem);
+	FallbackStaticMesh->GetStaticMaterials().Add(FStaticMaterial(SharedFallback));
+	FallbackStaticMesh->GetStaticMaterials().Add(FStaticMaterial(nullptr));
+	UStaticMeshComponent* FallbackMesh = NewObject<UStaticMeshComponent>(FallbackGolem);
+	FallbackGolem->AddInstanceComponent(FallbackMesh);
+	FallbackMesh->SetupAttachment(FallbackGolem->GetRootComponent());
+	FallbackMesh->SetStaticMesh(FallbackStaticMesh);
+	FallbackMesh->RegisterComponent();
+	Mirror->Actors.Add(FallbackId, FallbackGolem);
+	FAcActorMirrorState& FallbackState = Domain->PresentationStates.Add(FallbackId);
+	FallbackState.bInInteriorCell = false;
+
+	Effects->TranslucencyHold.Add(FallbackId, 0.3f);
+	Effects->ApplyMeshDissolve(FallbackId, FallbackGolem, 0.3f);
+	UMaterialInterface* FallbackFade = FallbackMesh->GetMaterial(0);
+	UMaterialInterface* NullSlotFade = FallbackMesh->GetMaterial(1);
+	TestTrue(TEXT("fallback golem wears DissolveFront on slot 0"),
+		FallbackFade && FallbackFade->GetBaseMaterial() == DissolveFront->GetBaseMaterial());
+	TestTrue(TEXT("null original slot wears a tracked dissolve MID"),
+		NullSlotFade && Effects->IsDissolveOverride(NullSlotFade));
+
+	Streamer->OwnSharedSurfaceWeatherMaterials(*FallbackMesh, *FallbackGolem);
+	TestEqual(TEXT("owning shared material keeps live DissolveFront MID"),
+		FallbackMesh->GetMaterial(0), FallbackFade);
+	TestTrue(TEXT("rebuilding source roots keeps tracking null-source dissolve MID"),
+		Effects->IsDissolveOverride(NullSlotFade));
+	TWeakObjectPtr<UMaterialInterface> WeakOwn = Effects->ResolveDissolveOriginal(FallbackFade);
+	TestTrue(TEXT("rebased fallback source is actor-owned copy"),
+		WeakOwn.IsValid() && WeakOwn.Get() != SharedFallback && WeakOwn->GetOuter() == FallbackGolem &&
+		UAcWorldStreamer::IsActorSurfaceWeatherMaterial(*WeakOwn.Get(), *FallbackGolem));
+	TestEqual(TEXT("rebased fallback fade keeps source parameters"),
+		OwnershipScalar(FallbackFade, TEXT("DiffuseScale")), 0.5f);
+	TestTrue(TEXT("snow history writes onto actor-owned rebased fallback"),
+		Domain->SetDynamicSurfaceSnowHistory(FallbackId, 0.55f, 2, false, true));
+
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	TestTrue(TEXT("rebased actor-owned source survives GC during active dissolve"), WeakOwn.IsValid());
+	TestEqual(TEXT("ResolveDissolveOriginal still resolves actor-owned copy after GC"),
+		Effects->ResolveDissolveOriginal(FallbackFade), WeakOwn.Get());
+	TestEqual(TEXT("slot still wears live DissolveFront MID after GC"),
+		FallbackMesh->GetMaterial(0), FallbackFade);
+	TestTrue(TEXT("null-source dissolve MID stays tracked after GC"),
+		Effects->IsDissolveOverride(NullSlotFade));
+
+	Effects->TranslucencyHold.Remove(FallbackId);
+	Effects->ApplyMeshDissolve(FallbackId, FallbackGolem, 0.0f);
+	TestEqual(TEXT("ending dissolve after GC restores actor-owned copy rather than nullptr"),
+		FallbackMesh->GetMaterial(0), WeakOwn.Get());
+	TestNull(TEXT("ending dissolve restores null original slot instead of leaving fade MID bound"),
+		FallbackMesh->GetMaterial(1));
+	TestFalse(TEXT("null-source dissolve MID is forgotten after restore"),
+		Effects->IsDissolveOverride(NullSlotFade));
+	TestEqual(TEXT("restored actor-owned copy retains snow history"),
+		OwnershipScalar(FallbackMesh->GetMaterial(0), TEXT("SurfaceSnowHistory")), 0.55f);
+	TestFalse(TEXT("ending dissolve releases strong source root"),
+		Effects->DissolveSourceRoots.Contains(WeakOwn.Get()));
+
+	// Once the mesh no longer wears the restored copy, nothing keeps it pinned across GC.
+	FallbackMesh->EmptyOverrideMaterials();
+	FallbackMesh->SetMaterial(0, SharedFallback);
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	TestFalse(TEXT("released actor-owned copy is collected once unbound"), WeakOwn.IsValid());
 	return true;
 }
 #endif

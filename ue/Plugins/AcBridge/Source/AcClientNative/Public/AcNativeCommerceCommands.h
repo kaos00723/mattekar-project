@@ -61,6 +61,8 @@ struct FAcNativeVendorCommand
 	bool bAllowEmptyOrder = false;
 	uint64 StageRevision = 0;
 	bool bWholeStageSide = false;
+	// One line bought by its own Buy button, not the list.
+	bool bSingleItem = false;
 };
 
 struct FAcNativeTradeCommand

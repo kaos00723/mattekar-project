@@ -32,19 +32,15 @@ namespace AcCore
 			(Description.DescriptionFlags & PlayerOrAttackable) != 0, Description.PetOwnerId != 0};
 	}
 
-	FSpellCastDecision PlanKnownSpellCast(const FSpellDat& Dat, const FShadowState& World,
+	FSpellCastDecision PlanSpellCast(const FSpellDat& Dat, const FShadowState& World,
 		uint32_t SpellId, uint32_t Selection, std::string_view AccountName)
 	{
 		const auto& Qualities = World.GetQualities();
-		if (!Qualities || !Qualities->Spellbook.Entries.count(SpellId))
-		{
-			return {ESpellCastOutcome::UnknownSpell};
-		}
 		FSpellCastContext Context;
 		Context.PlayerId = World.GetPlayerId();
 		Context.bPlayerObjectPresent = World.GetObjects().count(Context.PlayerId) != 0;
 		Context.AccountName = AccountName;
-		if (!Context.PlayerId || !Context.bPlayerObjectPresent)
+		if (!Qualities || !Context.PlayerId || !Context.bPlayerObjectPresent)
 		{
 			return {ESpellCastOutcome::CasterUnavailable};
 		}

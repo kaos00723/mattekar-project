@@ -215,7 +215,7 @@ static void TestCombatEvents()
 		CheckEvent(bDefender ? 0x01b2u : 0x01b1u, Body, [bDefender](const FMagicCombatEvent& Event) {
 			const FCombatHit& Hit = std::get<FCombatHit>(Event.Payload);
 			assert(Hit.OtherName == "Bob" && Hit.DamageType == 0x80000010u);
-			assert(Hit.HealthFraction == 1.375 && Hit.DamageAmount == -17);
+			assert(Hit.DamageFraction == 1.375 && Hit.DamageAmount == -17);
 			assert(Hit.HitPart == (bDefender ? std::optional<int32_t>{-2} : std::nullopt));
 			assert(Hit.WireCritical == -257 && Hit.WireAttackConditions == 0x80000042u);
 		});

@@ -141,17 +141,52 @@ static void UnmountSetAfterFailedBootstrap(const FString& SetRoot, const Matteka
 }
 
 #if PLATFORM_WINDOWS
+// Opens a lease lock file. Byte-range locks need only read access, so a lock file an elevated run left
+// unwritable to this account is opened read-only rather than failing the mount (#9058). OutError tells
+// an installer holding the file apart from a file this account cannot open at all.
+static HANDLE OpenLeaseFile(const FString& Path, const TCHAR* Label, FString& OutError)
+{
+	const FString Win32Path = MattekarContentBootstrapPrivate::ToWin32Path(Path);
+	constexpr DWORD Flags = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT;
+	HANDLE Handle = CreateFileW(*Win32Path, GENERIC_READ | GENERIC_WRITE, GameLeaseShare, nullptr, OPEN_ALWAYS, Flags, nullptr);
+	DWORD Error = Handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+	if (Error == ERROR_ACCESS_DENIED)
+	{
+		Handle = CreateFileW(*Win32Path, GENERIC_READ, GameLeaseShare, nullptr, OPEN_EXISTING, Flags, nullptr);
+		Error = Handle == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+		if (Handle != INVALID_HANDLE_VALUE)
+		{
+			UE_LOG(LogMattekarContentBootstrap, Warning, TEXT("%s is not writable by this account; using it read-only"), Label);
+		}
+	}
+	if (Handle != INVALID_HANDLE_VALUE)
+	{
+		return Handle;
+	}
+	if (Error == ERROR_ACCESS_DENIED)
+	{
+		OutError = FString::Printf(TEXT("%s is not accessible to this account (an administrator run may own it); ")
+			TEXT("run Mattekar Setup again without administrator"), Label);
+	}
+	else if (Error == ERROR_SHARING_VIOLATION || Error == ERROR_LOCK_VIOLATION)
+	{
+		OutError = FString::Printf(TEXT("%s could not open; installer may be active"), Label);
+	}
+	else
+	{
+		OutError = FString::Printf(TEXT("%s could not open (error %u)"), Label, static_cast<uint32>(Error));
+	}
+	return INVALID_HANDLE_VALUE;
+}
+
 // The Local lock: exclusive when no other game holds it (this process may then repair the
 // active pointer), else a shared lease joined beside the running games (read-only use).
 static bool AcquireLocalLease(const FString& TrustRoot, const FString& Path, FString& OutError)
 {
 	if (!MattekarContentBootstrapPrivate::ValidateNoReparseTree(TrustRoot, FPaths::GetPath(Path), OutError)) { return false; }
-	ProcessLease = CreateFileW(*MattekarContentBootstrapPrivate::ToWin32Path(Path), GENERIC_READ | GENERIC_WRITE,
-		GameLeaseShare, nullptr, OPEN_ALWAYS,
-		FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+	ProcessLease = OpenLeaseFile(Path, TEXT("install.lock"), OutError);
 	if (ProcessLease == INVALID_HANDLE_VALUE)
 	{
-		OutError = TEXT("install.lock could not open; installer may be active");
 		return false;
 	}
 	if (!MattekarContentBootstrapPrivate::ValidateLockHandle(TrustRoot, Path, ProcessLease, OutError))
@@ -188,11 +223,9 @@ static bool AcquireLocalLease(const FString& TrustRoot, const FString& Path, FSt
 static bool AcquireBaseProcessLease(const FString& TrustRoot, const FString& Path, FString& OutError)
 {
 	if (!MattekarContentBootstrapPrivate::ValidateNoReparseTree(TrustRoot, FPaths::GetPath(Path), OutError)) { return false; }
-	BaseLease = CreateFileW(*MattekarContentBootstrapPrivate::ToWin32Path(Path), GENERIC_READ | GENERIC_WRITE, GameLeaseShare, nullptr, OPEN_ALWAYS,
-		FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+	BaseLease = OpenLeaseFile(Path, TEXT("Base install lease"), OutError);
 	if (BaseLease == INVALID_HANDLE_VALUE)
 	{
-		OutError = TEXT("Base install lease could not open; installer may be active");
 		return false;
 	}
 	if (!MattekarContentBootstrapPrivate::ValidateLockHandle(TrustRoot, Path, BaseLease, OutError))
@@ -583,6 +616,9 @@ static bool SelectEditorSessionSource(const FString& DatDirectory, const FString
 	MountedArtifactLeases.Reset();
 	if (!BootstrapKeyedLocal(EditorSourceParent, Key, OutError))
 	{
+		OutError = FString::Printf(TEXT("The custom content slot for %s can't be used. Close the editor, run ")
+			TEXT("tools\\dev_custom_world.py prepare for that folder and launch again. (%s)"), *DatDirectory, *OutError);
+		UE_LOG(LogMattekarContentBootstrap, Warning, TEXT("[Local DAT source] session refused: %s"), *OutError);
 		return false;
 	}
 	bOutChanged = true;
@@ -721,6 +757,32 @@ bool FMattekarContentBootstrap::LoadLooseArtifact(
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
+bool FMattekarContentBootstrap::OpenLeaseFileForTesting(const FString& Path, FString& OutError)
+{
+#if PLATFORM_WINDOWS
+	const HANDLE Handle = OpenLeaseFile(Path, TEXT("install.lock"), OutError);
+	if (Handle == INVALID_HANDLE_VALUE)
+	{
+		return false;
+	}
+	OVERLAPPED Exclusive = {};
+	const bool bLocked = LockFileEx(Handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &Exclusive) != 0;
+	if (bLocked)
+	{
+		UnlockFileEx(Handle, 0, 1, 0, &Exclusive);
+	}
+	else
+	{
+		OutError = TEXT("the lease handle could not take its lock");
+	}
+	CloseHandle(Handle);
+	return bLocked;
+#else
+	OutError = TEXT("Local activation is Win64-only");
+	return false;
+#endif
+}
+
 bool FMattekarContentBootstrap::LoadLooseArtifactForTesting(
 	const FString& Path,
 	uint64 ExpectedBytes,

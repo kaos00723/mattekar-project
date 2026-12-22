@@ -33,6 +33,17 @@ static void SetStamina(UAcCharacterModel& Model, int32 Base, int64 InvestedXp, i
 		{}, {}, Thresholds);
 }
 
+// The character with one skill (Alchemy, 34) in Class with InvestedXp in it: a new snapshot.
+static void SetAlchemy(UAcCharacterModel& Model, EAcCharacterAdvancementClass Class, int64 InvestedXp)
+{
+	using namespace AcCharacterSheetTestData;
+	FAcCharacterSkillValue Alchemy = Skill(34, TEXT("Alchemy"), Class, 1, 40, 40);
+	Alchemy.InvestedXp = InvestedXp;
+	FAcUiModelTestAccess::SetCharacter(Model, 10, 600, 300, 6,
+		{Stat(EAcCharacterStatKind::Primary, 1, TEXT("Strength"), 100, 100)},
+		{Stat(EAcCharacterStatKind::Vital, 1, TEXT("Health"), 100, 100, 100)}, {Alchemy}, {}, {0, 50, 100});
+}
+
 bool FAcCharacterOperationQuarantineTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
@@ -62,9 +73,21 @@ bool FAcCharacterOperationQuarantineTest::RunTest(const FString& Parameters)
 	TestNotEqual(TEXT("and +1 no longer says it is paused"), RaiseReason(), FString(GPausedText));
 	TestEqual(TEXT("the raise counts as done"), Model.GetOperationStatus(), EAcCharacterOperationStatus::Succeeded);
 
+	// #9040: a custom server took its own price for the raise, not the DAT's.
+	PauseStaminaRaise();
+	SetStamina(Model, 152, 5121, 205);
+	FAcUiModelTestAccess::ReconcileCharacterOperation(*Domain);
+	TestFalse(TEXT("a raise at the server's own price ends the pause"), Model.IsAdvancementQuarantined());
+
+	// Endurance rose and took Stamina with it: that is not the paused raise.
+	PauseStaminaRaise();
+	SetStamina(Model, 153, 5121, 205);
+	FAcUiModelTestAccess::ReconcileCharacterOperation(*Domain);
+	TestTrue(TEXT("a value risen without investment keeps the pause"), Model.IsAdvancementQuarantined());
+
 	// The server's values never show the raise: the pause holds for its bounded wait, then ends.
 	PauseStaminaRaise();
-	SetStamina(Model, 151, 5120, 300);
+	SetStamina(Model, 153, 5121, 300);
 	FAcUiModelTestAccess::ReconcileCharacterOperation(*Domain);
 	FAcUiModelTestAccess::TickCharacterQuarantine(*Domain);
 	TestTrue(TEXT("unchanged Stamina keeps raising paused for now"), Model.IsAdvancementQuarantined());
@@ -73,6 +96,19 @@ bool FAcCharacterOperationQuarantineTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("the bounded wait ends the pause"), Model.IsAdvancementQuarantined());
 	TestNotEqual(TEXT("so +1 no longer says it is paused"), RaiseReason(), FString(GPausedText));
 	TestEqual(TEXT("quietly"), Model.GetOperationStatus(), EAcCharacterOperationStatus::Idle);
+
+	// #9040: a custom server trained the skill with XP already in it.
+	SetAlchemy(Model, EAcCharacterAdvancementClass::Untrained, 0);
+	const uint32 Train =
+		FAcUiModelTestAccess::BeginCharacterRaise(*Domain, EAcCharacterAdvancementTarget::Skill, 34, true);
+	FAcUiModelTestAccess::AnswerCharacterRaise(*Domain, Train, 34, AC_CHARACTER_TERMINAL_INDETERMINATE,
+		AC_CHARACTER_ERROR_TIMEOUT);
+	SetAlchemy(Model, EAcCharacterAdvancementClass::Untrained, 0);
+	FAcUiModelTestAccess::ReconcileCharacterOperation(*Domain);
+	TestTrue(TEXT("a skill still untrained keeps the pause"), Model.IsAdvancementQuarantined());
+	SetAlchemy(Model, EAcCharacterAdvancementClass::Trained, 526);
+	FAcUiModelTestAccess::ReconcileCharacterOperation(*Domain);
+	TestFalse(TEXT("a skill trained with XP in it ends the pause"), Model.IsAdvancementQuarantined());
 	return true;
 }
 

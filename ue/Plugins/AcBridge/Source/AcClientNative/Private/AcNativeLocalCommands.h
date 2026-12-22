@@ -23,6 +23,8 @@ enum class EAcNativeLocalCommand : uint8
 	Help,
 	Endurance,
 	FrameRate,
+	/** /decal restart (#9030); any other use of /decal prints its usage. */
+	DecalRestart,
 	Corpse,
 	/** One fixed line retail prints for a command, or for a wrong use of one (#8173). */
 	Notice,

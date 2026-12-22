@@ -1,13 +1,16 @@
 #include "AcCore/AcItemNames.h"
 
 #include "AcCore/AcCreateObject.h"
+#include "AcCore/AcDatNames.h"
 
 #include <iterator>
+#include <memory>
+#include <string_view>
 #include <utility>
 
 namespace AcCore
 {
-	std::string_view GetMaterialName(uint32_t MaterialType)
+	std::string GetMaterialName(uint32_t MaterialType)
 	{
 		static constexpr std::string_view Names[] = {
 			"Ceramic", "Porcelain", "Cloth", "Linen", "Satin", "Silk", "Velvet", "Wool", "Gem", "Agate",
@@ -15,18 +18,21 @@ namespace AcCore
 			"Carnelian", "Citrine", "Diamond", "Emerald", "Fire Opal", "Green Garnet", "Green Jade",
 			"Hematite", "Imperial Topaz", "Jet", "Lapis Lazuli", "Lavender Jade", "Malachite", "Moonstone",
 			"Onyx", "Opal", "Peridot", "Red Garnet", "Red Jade", "Rose Quartz", "Ruby", "Sapphire",
-			"Smokey Quartz", "Sunstone", "Tiger Eye", "Tourmaline", "Turquoise", "White Jade", "White Quartz",
+			"Smoky Quartz", "Sunstone", "Tiger Eye", "Tourmaline", "Turquoise", "White Jade", "White Quartz",
 			"White Sapphire", "Yellow Garnet", "Yellow Topaz", "Zircon", "Ivory", "Leather", "Armoredillo Hide",
 			"Gromnie Hide", "Reed Shark Hide", "Metal", "Brass", "Bronze", "Copper", "Gold", "Iron", "Pyreal",
 			"Silver", "Steel", "Stone", "Alabaster", "Granite", "Marble", "Obsidian", "Sandstone", "Serpentine",
 			"Wood", "Ebony", "Mahogany", "Oak", "Pine", "Teak",
 		};
-		return MaterialType >= 1 && MaterialType <= std::size(Names) ? Names[MaterialType - 1] : std::string_view{};
+		const std::string Known(MaterialType >= 1 && MaterialType <= std::size(Names) ? Names[MaterialType - 1]
+			: std::string_view{});
+		const std::shared_ptr<const FDatNames> Session = MaterialType ? GetSessionDatNames() : nullptr;
+		return Session ? ChooseDatName(Session->Materials, MaterialType, Known) : Known;
 	}
 
 	static std::string FormatWithMaterial(std::string Name, uint32_t MaterialType)
 	{
-		const std::string_view Material = GetMaterialName(MaterialType);
+		const std::string Material = GetMaterialName(MaterialType);
 		if (Material.empty())
 		{
 			return Name;

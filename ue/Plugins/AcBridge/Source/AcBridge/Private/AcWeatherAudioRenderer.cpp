@@ -6,6 +6,7 @@
 #include "AcAudioEnvironmentPolicy.h"  // FAcAudioEnvironmentPolicy::AllowsExteriorSoundscape
 #include "AcFrameContext.h"            // FAcFrameContextV2
 #include "AcBridgeLog.h"
+#include "Util/AcWindGust.h"
 
 #include "Sound/SoundBase.h"
 #include "Sound/SoundClass.h"
@@ -21,6 +22,9 @@
 static TAutoConsoleVariable<float> CVarThunderVolume(
 	TEXT("ac.weather.ThunderVolume"), 0.65f,
 	TEXT("Master multiplier for storm thunder volume on the Weather bus (#8958)."));
+static TAutoConsoleVariable<float> CVarWindVolume(
+	TEXT("ac.weather.WindVolume"), 0.75f,
+	TEXT("Master multiplier for ambient weather wind beds on the Weather bus (#8997)."));
 static TAutoConsoleVariable<int32> CVarDebugThunder(
 	TEXT("ac.weather.DebugThunder"), 0,
 	TEXT("Log each thunder trigger play/drop decision on LogAcAudio (0 = off, 1 = on)."));
@@ -63,6 +67,18 @@ void UAcWeatherAudioRenderer::ConsumeLoadedSounds()
 		return Wave;
 	};
 	RainLoopSound = MakeWave(Bank->GetRain(), EAcRuntimeSoundPlayback::Loop);
+	if (const FAcRuntimeSoundData* Breeze = Bank->GetWind(EAcWindBed::Breeze))
+	{
+		WindBreezeSound = MakeWave(*Breeze, EAcRuntimeSoundPlayback::Loop);
+	}
+	if (const FAcRuntimeSoundData* Storm = Bank->GetWind(EAcWindBed::Storm))
+	{
+		WindStormSound = MakeWave(*Storm, EAcRuntimeSoundPlayback::Loop);
+	}
+	if (const FAcRuntimeSoundData* Desert = Bank->GetWind(EAcWindBed::Desert))
+	{
+		WindDesertSound = MakeWave(*Desert, EAcRuntimeSoundPlayback::Loop);
+	}
 	for (const FAcRuntimeSoundData& Take : Bank->GetThunder(EAcThunderRange::Close))
 	{
 		ThunderCloseSounds.Add(MakeWave(AcWeatherAudio::TrimThunderLeadIn(Take), EAcRuntimeSoundPlayback::OneShot));
@@ -76,8 +92,9 @@ void UAcWeatherAudioRenderer::ConsumeLoadedSounds()
 		// Keep distant rumbles' natural onset fade-in intact.
 		ThunderFarSounds.Add(MakeWave(Take, EAcRuntimeSoundPlayback::OneShot));
 	}
-	UE_LOG(LogAcAudio, Log, TEXT("[audio] weather sounds loaded: rain bed %.1f s, thunder close=%d near=%d far=%d"),
+	UE_LOG(LogAcAudio, Log, TEXT("[audio] weather sounds loaded: rain %.1f s, wind=%d/3, thunder close=%d near=%d far=%d"),
 		static_cast<float>(Bank->GetRain().FrameCount) / FMath::Max(1, Bank->GetRain().SampleRate),
+		(WindBreezeSound ? 1 : 0) + (WindStormSound ? 1 : 0) + (WindDesertSound ? 1 : 0),
 		ThunderCloseSounds.Num(), ThunderNearSounds.Num(), ThunderFarSounds.Num());
 }
 
@@ -91,19 +108,89 @@ void UAcWeatherAudioRenderer::Stop()
 		WeatherRainAudio->Stop();
 	}
 	bWeatherRainPlaying = false;
+	for (TObjectPtr<UAudioComponent> WindVoice : { WindBreezeAudio, WindStormAudio, WindDesertAudio })
+	{
+		if (WindVoice)
+		{
+			WindVoice->Stop();
+		}
+	}
+	SmoothedWindBreeze = 0.0f;
+	SmoothedWindStorm = 0.0f;
+	SmoothedWindDesert = 0.0f;
 	PendingThunder.Reset();
 	StopActiveThunder();
 }
 
 void UAcWeatherAudioRenderer::Reset()
 {
-	// Full teardown for UAcAudioDomain::Deinitialize: stop the rig, then destroy the persistent rain component.
+	// Full teardown for UAcAudioDomain::Deinitialize: stop the rig, then destroy persistent looping components.
 	Stop();
 	if (WeatherRainAudio)
 	{
 		WeatherRainAudio->DestroyComponent();
 	}
 	WeatherRainAudio = nullptr;
+	for (TObjectPtr<UAudioComponent>* WindVoice : { &WindBreezeAudio, &WindStormAudio, &WindDesertAudio })
+	{
+		if (*WindVoice)
+		{
+			(*WindVoice)->DestroyComponent();
+			*WindVoice = nullptr;
+		}
+	}
+}
+
+void UAcWeatherAudioRenderer::UpdateWindVoice(UWorld& World, USoundClass& WeatherBus, UAcRuntimeSoundWave* Wave,
+	TObjectPtr<UAudioComponent>& Voice, float& SmoothedVolume, float TargetVolume,
+	float LowPassHz, float Pitch, float Dt, bool bAllowed)
+{
+	const float Goal = (bAllowed && Wave) ? FMath::Max(0.0f, TargetVolume) : 0.0f;
+	if (!bAllowed || !Wave)
+	{
+		SmoothedVolume = 0.0f;
+		if (Voice)
+		{
+			Voice->Stop();
+		}
+		return;
+	}
+	const float SafeDt = FMath::Clamp(Dt, 0.0f, 0.25f);
+	const bool bStarting = (!Voice || !Voice->IsPlaying()) && Goal > 0.004f;
+	const float InterpSpeed = Goal > SmoothedVolume ? 3.5f : 1.4f;
+	SmoothedVolume = bStarting ? Goal * 0.25f : FMath::FInterpTo(SmoothedVolume, Goal, SafeDt, InterpSpeed);
+	if (SmoothedVolume <= 0.002f && Goal <= 0.004f)
+	{
+		SmoothedVolume = 0.0f;
+		if (Voice && Voice->IsPlaying())
+		{
+			Voice->Stop();
+		}
+		return;
+	}
+	if (!Voice)
+	{
+		FAudioDevice::FCreateComponentParams Params(&World);
+		Params.bAutoDestroy = false;
+		Voice = FAudioDevice::CreateComponent(Wave, Params);
+		if (Voice)
+		{
+			Voice->bAllowSpatialization = false;
+			Voice->bIsUISound = false;
+			Voice->SoundClassOverride = &WeatherBus;
+		}
+	}
+	if (Voice)
+	{
+		Voice->SetVolumeMultiplier(SmoothedVolume);
+		Voice->SetPitchMultiplier(Pitch);
+		Voice->SetLowPassFilterEnabled(true);
+		Voice->SetLowPassFilterFrequency(LowPassHz);
+		if (!Voice->IsPlaying())
+		{
+			Voice->Play();
+		}
+	}
 }
 
 void UAcWeatherAudioRenderer::StopActiveThunder()
@@ -124,7 +211,7 @@ void UAcWeatherAudioRenderer::StopActiveThunder()
 }
 
 void UAcWeatherAudioRenderer::Update(const FAcFrameContextV2& Ctx, UAcWeatherDomain* Weather,
-	USoundClass* WeatherBus, bool bMattekarAudible)
+	USoundClass* WeatherBus, bool bMattekarAudible, bool bWinterBedActive)
 {
 	// ADR 0025 P3 PR-F: this renders weather audio (rain bed + thunder) on the Weather bus, driven by
 	// UAcWeatherDomain's public seam. Independent of the client-sound REPLAY ownership -- Mattekar's own
@@ -216,6 +303,44 @@ void UAcWeatherAudioRenderer::Update(const FAcFrameContextV2& Ctx, UAcWeatherDom
 		WeatherRainAudio->Stop();
 		bWeatherRainPlaying = false;
 	}
+
+	// --- Ambient wind soundscape (#8997): breeze, storm/blizzard gale, and desert wind beds synced to
+	// AcWindGust::AirVelocity so audible swells match swaying trees/grass and ground wind wisps. ---
+	const float WindMaster = FMath::Clamp(CVarWindVolume.GetValueOnGameThread(), 0.0f, 2.0f);
+	const bool bWindAllowed = bAudioOn && WindMaster > 0.001f && Weather->IsWeatherFrameValid() &&
+		Weather->GetEffectiveQuality() > 0 && World->bAllowAudioPlayback && !World->IsNetMode(NM_DedicatedServer);
+	AcWeatherAudio::FAcWindVoiceMix WindMix;
+	if (bWindAllowed)
+	{
+		AcWeatherAudio::FAcWindMixInput WindIn;
+		const FVector2D WeatherWindVec = Weather->GetWeatherWind();
+		WindIn.WindStrength = static_cast<float>(WeatherWindVec.Size());
+		if (Ctx.PresentationFrame().bHavePlayerPose)
+		{
+			const FVector AbsPos = Ctx.PresentationFrame().PlayerUeLocation + FVector(World->OriginLocation);
+			const AcWindGust::FState GustState{
+				WeatherWindVec, Weather->GetWindPhaseOffset(), Weather->GetSnowWindBlend() };
+			WindIn.GustAirSpeedCmPerSec = static_cast<float>(
+				AcWindGust::AirVelocity(GustState, FVector2D(AbsPos.X, AbsPos.Y), World->GetTimeSeconds()).Size());
+		}
+		WindIn.Shelter = Shelter;
+		WindIn.RainIntensity = RainIntensity;
+		WindIn.SnowIntensity = Weather->GetSurfaceSnowIntensity();
+		WindIn.DustActivity = Weather->GetDustActivity();
+		const EAcTerrainClimate Climate = Weather->GetTerrainClimate();
+		WindIn.bDesertClimate = Climate == EAcTerrainClimate::Dust;
+		WindIn.bSnowClimate = Weather->IsPlayerRegionSnowClimate() || Climate == EAcTerrainClimate::Snow;
+		WindIn.bStormCapable = Weather->IsStormCapable();
+		WindIn.bWinterBedActive = bWinterBedActive;
+		WindMix = AcWeatherAudio::ShapeWind(WindIn);
+	}
+	const float AudioDt = World->GetDeltaSeconds();
+	UpdateWindVoice(*World, *WeatherBus, WindBreezeSound.Get(), WindBreezeAudio, SmoothedWindBreeze,
+		WindMix.BreezeVolume * WindMaster, WindMix.LowPassHz, WindMix.Pitch, AudioDt, bWindAllowed);
+	UpdateWindVoice(*World, *WeatherBus, WindStormSound.Get(), WindStormAudio, SmoothedWindStorm,
+		WindMix.StormVolume * WindMaster, WindMix.LowPassHz, WindMix.Pitch, AudioDt, bWindAllowed);
+	UpdateWindVoice(*World, *WeatherBus, WindDesertSound.Get(), WindDesertAudio, SmoothedWindDesert,
+		WindMix.DesertVolume * WindMaster, WindMix.LowPassHz, WindMix.Pitch, AudioDt, bWindAllowed);
 
 	// Prune finished thunder one-shots (bAutoDestroy reaps them -> the weak ref goes stale / stops playing),
 	// so ActiveThunder only holds voices we could still need to stop on a reset.

@@ -501,6 +501,7 @@ private:
 	friend class FAcCharacterAttachmentTest;
 	friend class FAcMirroredStaticWeatherTest;
 	friend class FAcActorSnowShelterTest;
+	friend class FAcTranslucentActorWeatherTest;
 	friend class FAcWorldTeardownSkipsRedundantDestroyTest;
 	void BeginActorRetire(uint32 ObjectId, uint64 SourceFrameIndex);
 	// bOutMeshPending (anchor-first, ADR 0014 P2a/P2b amendments): set true when the actor was spawned as

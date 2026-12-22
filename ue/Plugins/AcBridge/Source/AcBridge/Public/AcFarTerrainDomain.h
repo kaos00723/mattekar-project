@@ -58,6 +58,7 @@ private:
 	struct FTone;
 	void ApplyTone(int32 WindowRadius, int32 FarRadius);
 	void ApplyToneToMaterial(UMaterialInstanceDynamic& Mid, const FTone& Tone) const;
+	void ApplyForestCardVisibility(bool bShowCards);
 	void DestroyTile(const FIntPoint& Key);
 	void DestroyAll();
 
@@ -72,11 +73,18 @@ private:
 	/** Shared parent material asset: M_AcFarTerrain. Each tile owns a lightweight MID binding its 24 m maps. */
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInterface> ParentMaterial = nullptr;
+	/** Shared parent & dynamic material for per-tile distant forest ridge silhouette cross-cards (#8998). */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> ForestCardsParentMaterial = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> ForestCardsMaterial = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<AActor> Rig = nullptr;
-	/** One component a tile, at the tile's AC origin. */
+	/** One component a tile, at the tile's AC origin. Section 0 = ground, section 1 = forest cards. */
 	UPROPERTY(Transient)
 	TMap<FIntPoint, TObjectPtr<UProceduralMeshComponent>> TileMeshes;
+	/** Tiles that currently carry a non-empty section 1 forest silhouette mesh. */
+	TSet<FIntPoint> TilesWithForestCards;
 	/** Per-tile MID + 65x65 24 m baked textures; kept alive via GC-visible arrays below. */
 	TMap<FIntPoint, FTileRenderResources> TileResources;
 	UPROPERTY(Transient)
@@ -116,9 +124,11 @@ private:
 		float SeasonSpring = -1.0f;
 		float SeasonAutumn = -1.0f;
 		float WaterHorizonTintScale = -1.0f;
+		float ForestCardHeightScale = -1.0f;
 		bool operator==(const FTone& Other) const = default;
 	};
 	FTone AppliedTone;
 	bool bVisible = false;
+	bool bForestCardsVisible = true;
 	bool bRigFailed = false;
 };

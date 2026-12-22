@@ -1,4 +1,5 @@
-"""Accepted ochre rug for the native Academy floor-decoration setup."""
+"""One ochre rug for the Academy setup and its matching direct floor decoration."""
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -50,6 +51,11 @@ def build_specs():
         recipe_revision=int(record['authored_revision'].removeprefix('r')),provenance=catalog.ProvenanceKind.PROJECT_AUTHORED,
         license_id='MIT',relation=catalog.ProvidesRelation.EQUIVALENT_PAYLOAD,
         provides_contract='WorldArtSetupMeshV1',provides_contract_revision=1)
-    bundle = catalog.BundleSpec(key=spec.bundle_key,rendition=spec.rendition,family_mask=1<<int(spec.family),
-        members=(catalog.BundleMemberSpec(spec.core_id()),),recipe_id=spec.recipe_id,recipe_revision=spec.recipe_revision)
-    return (spec,),(bundle,)
+    # Each placement target resolves one WorldArt mesh from its own bundle.
+    direct = replace(spec, bundle_key=project(ASSET+'-for-01000d82'),
+        target_key=catalog.AssetKey(catalog.Namespace.AC_PORTAL,catalog.AssetKind.GFX_OBJ,catalog.AssetIdentity.did32(0x01000D82)))
+    records = (spec, direct)
+    bundles = tuple(catalog.BundleSpec(key=r.bundle_key,rendition=r.rendition,family_mask=1<<int(r.family),
+        members=(catalog.BundleMemberSpec(r.core_id()),),recipe_id=r.recipe_id,recipe_revision=r.recipe_revision)
+        for r in records)
+    return records,bundles

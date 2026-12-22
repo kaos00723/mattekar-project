@@ -124,6 +124,8 @@ public:
 		return PendingRequestId != 0u || LastTimedOutRequestId != 0u ||
 			bReconciliationPending;
 	}
+	/** The most items one salvage takes: the bridge's request is a fixed array, a native session's has no limit. */
+	int32 GetMaxStagedItems() const;
 	/** The tone of the model's status line: a result that could not be confirmed is a warning. */
 	EAcUiTone GetStatusTone() const { return StatusTone; }
 

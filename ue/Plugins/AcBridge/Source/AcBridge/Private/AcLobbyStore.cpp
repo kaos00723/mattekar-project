@@ -226,28 +226,42 @@ TMap<FString, FString> AcLobbyStore::DescribeSavedAccountScopes()
 	return DescribeAccountScopes(State);
 }
 
-bool AcLobbyStore::Load(const FString& Path, FAcLobbyState& OutState, FString& OutDiagnostic)
+EAcLobbyLoadResult AcLobbyStore::Load(const FString& Path, FAcLobbyState& OutState, FString& OutDiagnostic)
 {
 	OutState = FAcLobbyState();
 	OutDiagnostic.Reset();
 	if (Path.IsEmpty() || !FPaths::FileExists(Path))
 	{
-		return true;
+		return EAcLobbyLoadResult::Loaded;
 	}
-	const int64 Size = IFileManager::Get().FileSize(*Path);
-	FString Text;
+	// An oversized file is not a lobby document (set aside below); anything else is read with retries,
+	// which also re-check the size on the open handle.
+	const bool bOversized = IFileManager::Get().FileSize(*Path) > AcLobbyMaxStateBytes;
+	TArray<uint8> Bytes;
+	if (!bOversized && !AcUtil::AcReadFileWithRetry(Path, Bytes, AcLobbyMaxStateBytes))
+	{
+		// Locked by antivirus or denied to this account: what it holds is unknown, so it must not be saved over.
+		OutDiagnostic = TEXT("lobby.json exists but could not be read; your servers and accounts are kept and changes are not saved this session");
+		return EAcLobbyLoadResult::Unreadable;
+	}
 	TSharedPtr<FJsonObject> Root;
 	bool bParsed = false;
-	if (Size >= 0 && Size <= AcLobbyMaxStateBytes && FFileHelper::LoadFileToString(Text, *Path))
+	if (!bOversized)
 	{
+		FString Text;
+		FFileHelper::BufferToString(Text, Bytes.GetData(), Bytes.Num());
 		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Text);
 		bParsed = FJsonSerializer::Deserialize(Reader, Root) && Root.IsValid();
 	}
 	if (!bParsed)
 	{
+		if (IFileManager::Get().Copy(*(Path + TEXT(".unreadable")), *Path, true) != COPY_OK)
+		{
+			OutDiagnostic = TEXT("lobby.json is not a lobby document and could not be set aside; it is left as it is and changes are not saved this session");
+			return EAcLobbyLoadResult::Unreadable;
+		}
 		OutDiagnostic = TEXT("lobby.json is not a lobby document; it was set aside as lobby.json.unreadable");
-		IFileManager::Get().Copy(*(Path + TEXT(".unreadable")), *Path, true);
-		return false;
+		return EAcLobbyLoadResult::SetAside;
 	}
 	TSet<FString> ServerIds;
 	const TArray<TSharedPtr<FJsonValue>>* Servers = nullptr;
@@ -293,7 +307,7 @@ bool AcLobbyStore::Load(const FString& Path, FAcLobbyState& OutState, FString& O
 	{
 		OutState.LastAccountId.Reset();
 	}
-	return true;
+	return EAcLobbyLoadResult::Loaded;
 }
 
 bool AcLobbyStore::Save(const FString& Path, const FAcLobbyState& State, FString& OutDiagnostic)
@@ -362,7 +376,7 @@ bool AcLobbyStore::ReadSavedLoadDecal()
 {
 	FAcLobbyState State;
 	FString Diagnostic;
-	return Load(StatePath(DefaultDirectory()), State, Diagnostic) && State.bLoadDecal;
+	return Load(StatePath(DefaultDirectory()), State, Diagnostic) == EAcLobbyLoadResult::Loaded && State.bLoadDecal;
 }
 
 bool AcLobbyStore::WriteSavedLoadDecal(bool bLoad)
@@ -370,7 +384,7 @@ bool AcLobbyStore::WriteSavedLoadDecal(bool bLoad)
 	const FString Path = StatePath(DefaultDirectory());
 	FAcLobbyState State;
 	FString Diagnostic;
-	if (Path.IsEmpty() || !Load(Path, State, Diagnostic))
+	if (Path.IsEmpty() || Load(Path, State, Diagnostic) != EAcLobbyLoadResult::Loaded)
 	{
 		return false;
 	}

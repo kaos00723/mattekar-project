@@ -1,15 +1,18 @@
 """Build the streamed EarthTunnel junction finish from the shared cut-earth graph and public plates."""
 import unreal
 
-from earth_cut_finish import ROOT, SOURCE, mineral_finish, portal_finish
+from earth_cut_finish import ROOT, SOURCE, connect_transition_mask, mineral_finish, portal_finish
 from import_earth_tunnel_materials import EARTH_ROOT, asset_material, finish
 from material_graph_edit import batch, quiet, require_no_play_session, surface_node
 from precision_field import add_world_origin_cm
 
 
-def build():
+def build(*, plaster_apron=False):
     require_no_play_session("Build excavated passage")
-    material = asset_material(EARTH_ROOT + 'Junction/', 'M_ExcavatedPassage')
+    if plaster_apron:
+        material = asset_material(EARTH_ROOT + 'PlasterTransition/', 'M_EarthFade')
+    else:
+        material = asset_material(EARTH_ROOT + 'Junction/', 'M_ExcavatedPassage')
     edit = unreal.MaterialEditingLibrary
 
     def node(kind, x=0, y=0):
@@ -54,11 +57,21 @@ def build():
         base = (SOURCE / 'cut-earth.hlsl').read_text('ascii')
         detail = (SOURCE / 'junction.hlsl').read_text('ascii')
         code = '#define CUT_EARTH_JUNCTION\n' + base.replace('#undef CUT_SAMPLE', detail+'\n#undef CUT_SAMPLE')
-        code = portal_finish(code, pins, node)
-        code = mineral_finish(code, pins, node)
-        outputs = surface_node(material, code, pins, (('Colour', 3), ('Normal', 3), ('Roughness', 1), ('MineralGlow', 3)))
-        for output, prop in (('Colour','MP_BASE_COLOR'), ('Normal','MP_NORMAL'), ('Roughness','MP_ROUGHNESS'),
-                             ('MineralGlow', 'MP_EMISSIVE_COLOR')):
+        channels = [('Colour', 3, 'MP_BASE_COLOR'), ('Normal', 3, 'MP_NORMAL'), ('Roughness', 1, 'MP_ROUGHNESS')]
+        if plaster_apron:
+            # The collar is centred on the socket. Its X still measures distance
+            # across the path, but green now describes coverage over the tiles.
+            # Continue the neutral tread shared by all passage ends.
+            quiet(material, 'blend_mode', unreal.BlendMode.BLEND_MASKED)
+            quiet(fitted, 'default_value', .75)
+            pins['Height'] = node(unreal.MaterialExpressionConstant2Vector)
+            connect_transition_mask(material, vertex, pins)
+        else:
+            code = portal_finish(code, pins, node)
+            code = mineral_finish(code, pins, node)
+            channels.append(('MineralGlow', 3, 'MP_EMISSIVE_COLOR'))
+        outputs = surface_node(material, code, pins, [(name, size) for name, size, _ in channels])
+        for output, _, prop in channels:
             if not edit.connect_material_property(outputs[output], '', getattr(unreal.MaterialProperty, prop)):
                 raise RuntimeError('Cannot bind junction ' + output)
     if compiled.errors:

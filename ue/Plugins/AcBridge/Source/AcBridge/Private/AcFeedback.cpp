@@ -404,7 +404,7 @@ bool AcFeedback::FRedactor::SummarizeDecalHostLine(const FString& Line, FString&
 	// The host's own exceptions (Program.cs, PluginLifecycle.cs) and an inner exception on a line of its own: likewise
 	// only the type. A stack trace's frames are dropped.
 	// #7814: "start cause: " is a failed start's root exception (PluginLifecycle.cs LogStartCause).
-	static const FRegexPattern ExceptionHead(TEXT("^(\\s*---> |plugin stop failed; dropped: |plugin timer exception(?: x[0-9]+)?: |")
+	static const FRegexPattern ExceptionHead(TEXT("^(\\s*---> |plugin stop failed; dropped: |plugin (?:timer|window) exception(?: x[0-9]+)?: |")
 		TEXT("fatal UI-thread exception: |unhandled exception on a plugin thread \\(terminating=(?:True|False)\\): |Shutdown: |")
 		TEXT("start cause: )"));
 	FRegexMatcher ExceptionMatcher(ExceptionHead, Text);
@@ -428,6 +428,15 @@ bool AcFeedback::FRedactor::SummarizeDecalHostLine(const FString& Line, FString&
 	if (FRegexMatcher(Crashed, Text).FindNext() || FRegexMatcher(Recovered, Text).FindNext())
 	{
 		OutSummary = Head + Text;
+		return true;
+	}
+	// #9029: a plugin's failure the host skipped. The exception's own text after it is dropped.
+	static const FRegexPattern Skipped(TEXT("^(plugin event sink failed: [A-Za-z]{1,32} event -?[0-9]{1,10} sink [0-9]{1,10}|")
+		TEXT("Decal host step failed: [A-Za-z][A-Za-z ]{0,39}) \\(0x[0-9A-Fa-f]{8}\\) x[0-9]{1,10}(?=;)"));
+	FRegexMatcher SkippedMatcher(Skipped, Text);
+	if (SkippedMatcher.FindNext())
+	{
+		OutSummary = Head + Text.Left(SkippedMatcher.GetMatchEnding());
 		return true;
 	}
 	// #7814: a failed start's top frames, as code names (namespace, type, method, parameter types) and nothing else.
@@ -476,7 +485,10 @@ bool AcFeedback::FRedactor::SummarizeDecalHostLine(const FString& Line, FString&
 		TEXT("Decal window-message drain reached its budget: elapsed=[0-9]{1,12} ms|")
 		TEXT("Decal pump stalled in (?:device reset|window messages|ring records|frame callbacks|overlay readback|component initialization): ")
 		TEXT("elapsed=[0-9]{1,12} ms|")
+		TEXT("Decal pump resumed: elapsed=[0-9]{1,12} ms|")
 		TEXT("Decal pump waiting for (?:plugin|filter) (?:[A-Za-z0-9][A-Za-z0-9 ._()+'-]{0,63}|[{][0-9A-Fa-f-]{36}[}])|")
+		TEXT("plugin limit reached: [A-Za-z0-9 ]{1,32} x[0-9]{1,10}|")
+		TEXT("Decal pump waiting for (?:[A-Za-z]{1,32} event -?[0-9]{1,10} sink [0-9]{1,10}|native action [0-9]{1,10})|")
 		TEXT("Decal filter (?:[A-Za-z0-9][A-Za-z0-9 ._()+'-]{0,63}|[{][0-9A-Fa-f-]{36}[}]) exceeded callback budget: ")
 		TEXT("elapsed=[0-9]{1,12} ms)$"));
 	if (FRegexMatcher(PumpStatus, Text).FindNext())
@@ -516,8 +528,8 @@ bool AcFeedback::FRedactor::SummarizeDecalHostLine(const FString& Line, FString&
 		TEXT("audit service graphics: ChangeHWND, ChangeDirectX, PostReset"), TEXT("no native ring matched the session"),
 		TEXT("no skill formulas from Decal's PortalPath"), TEXT("no identity names from Decal's PortalPath"),
 		TEXT("no Decal markers section for this session"), TEXT("no Decal.dll chat box for plugins: "),
-		TEXT("ring read rejected: status="), TEXT("replay log unavailable"), TEXT("replay log overflow"),
-		TEXT("replay log lapped")};
+		TEXT("ring read rejected: status="), TEXT("ring lapped: laps="), TEXT("ring records dropped: drops="), TEXT("replay log unavailable"), TEXT("replay log overflow"),
+		TEXT("replay log lapped"), TEXT("Decal plugin host hung")};
 	static const FRegexPattern Numbers(TEXT("^(?:[ ,;]*(?:[a-z]{1,16}=)?-?(?:0x[0-9A-Fa-f]{1,16}|[0-9]{1,20}))*\\)?"));
 	for (const TCHAR* Prefix : LifecyclePrefixes)
 	{

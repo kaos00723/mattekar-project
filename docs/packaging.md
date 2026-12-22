@@ -78,13 +78,24 @@ uses, container closes and stance changes, the server's `WeenieError`, `UseDone`
 result, a pause and its end). It names only ids, codes and the game's own words; chat, movement
 and attacks are left out. The same lines are in the log as `LogAcOperations`.
 It also holds game-thread stalls (#8694): when no frame ends for `ac.StallWatchdog.Seconds`
-(5 s; 0 turns it off), a watchdog thread logs the game thread's callstack once as
-`module+offset` lines (symbolize them against the release's PDBs), says whether Windows had it in
-a window move/resize or menu loop, and records the stall and the frame's final length here. Map
-loads, a debugger and a whole-process suspend do not count. Nothing is sent on its own: it
-reaches Sentry only in a report the player sends.
+(5 s; 0 turns it off), a watchdog thread logs the game and render threads' callstacks once as
+`module+offset` lines (symbolize them against the release's PDBs), records whether Windows had it
+in a move/resize or menu modal loop (`WM_ENTERSIZEMOVE`/`WM_EXITSIZEMOVE`,
+`WM_ENTERMENULOOP`/`WM_EXITMENULOOP` and `GetGUIThreadInfo`), captures pre-stall and post-stall
+game/render/RHI/GPU/swap frame timings and render-thread frame lag, and records the stall and its
+final length here. Map loads, a debugger and a whole-process suspend do not count. Nothing is sent
+on its own: it reaches Sentry only in a report the player sends.
+With the log also goes `stall-diagnostics.txt` when any stall or window/focus/modal event was
+recorded this run: the full game and render thread stacks of up to the last 8 stalls, their
+pre/post timings, and the UTC-timestamped window activation, focus and modal-loop timeline (up to
+64 events).
 Tags that come whatever the player attaches: `screenshot` and `log` (`attached`, `declined`, or
-for the screenshot `unavailable` when none could be taken), `decal` (`off`, `not_installed`,
+for the screenshot `unavailable` when none could be taken), `stall.detected` (`yes` or `no`; when
+a stall occurred, `stall.count` (`1`, `2-3`, `4+`), `stall.duration` (`<5s`, `5-15s`, `15-30s`,
+`30s+`), `stall.cause` (`modal_move_size`, `modal_menu`, `render_thread`, `render_or_gpu`,
+`game_thread`), `stall.blocked_thread` (`game` or `render`), `stall.gpu_spike` (`yes` or `no`),
+and `stall.top_module` (clean module filename without offsets); when a Win32 modal loop lasted at
+least 1 s, `stall.modal_loop` and `stall.modal_duration`), `decal` (`off`, `not_installed`,
 `host_missing`, `manual`, `running`, `not_running` when the host ran this login and stopped,
 `not_started` when none started this login, or `on` on retail), `decal_failed` (the
 Decal plugins and services the native plugin host said failed to start), `decal_exit` (how the
@@ -182,7 +193,7 @@ limit of its own, so these and the Sentry plan's quota and spike protection are 
 > anything is sent, the excerpt has your account name, character names, password, IP
 > addresses, server addresses, your Windows user name and chat removed. If Mattekar's Decal
 > plugin host crashed in the last day, the log comes with a crash dump of that program: a
-> snapshot of part of its memory, which is not filtered and may hold names or chat it was
+> copy of part of its memory, which is not filtered and may hold names or chat it was
 > handling. If you say how to reach
 > you, that is sent too, and kept on this computer for your next report. Reports are kept for
 > up to 90 days. Nothing is sent unless you press Send.

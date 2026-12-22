@@ -25,35 +25,40 @@ internal static class ItemIcons
     private static void ApplyDefaultWhiteKey(string path)
     {
         var changed = false;
-        var temp = path + ".white-key.tmp";
+        var temp = FileReplace.TemporaryPathFor(path);
+        try
         {
-            using var source = new Bitmap(path);
-            if (source.Width != 32 || source.Height != 32)
-                return;
-            using var keyed = source.Clone(
-                new Rectangle(0, 0, source.Width, source.Height), PixelFormat.Format32bppArgb);
-            for (var y = 0; y < keyed.Height; ++y)
+            // The source bitmap holds the file open until disposed, so the move waits for this block.
             {
-                for (var x = 0; x < keyed.Width; ++x)
+                using var source = new Bitmap(path);
+                if (source.Width != 32 || source.Height != 32)
+                    return;
+                using var keyed = source.Clone(
+                    new Rectangle(0, 0, source.Width, source.Height), PixelFormat.Format32bppArgb);
+                for (var y = 0; y < keyed.Height; ++y)
                 {
-                    var pixel = keyed.GetPixel(x, y);
-                    if (pixel.A != 0 && pixel.R == 255 && pixel.G == 255 && pixel.B == 255)
+                    for (var x = 0; x < keyed.Width; ++x)
                     {
-                        keyed.SetPixel(x, y, Color.FromArgb(0, 255, 255, 255));
-                        changed = true;
+                        var pixel = keyed.GetPixel(x, y);
+                        if (pixel.A != 0 && pixel.R == 255 && pixel.G == 255 && pixel.B == 255)
+                        {
+                            keyed.SetPixel(x, y, Color.FromArgb(0, 255, 255, 255));
+                            changed = true;
+                        }
                     }
                 }
+                if (changed)
+                    keyed.Save(temp, ImageFormat.Png);
             }
-            if (changed)
-            {
-                if (File.Exists(temp))
-                    File.Delete(temp);
-                keyed.Save(temp, ImageFormat.Png);
-            }
+            if (!changed)
+                return;
+            FileReplace.Move(temp, path);
         }
-        if (!changed)
-            return;
-        File.Move(temp, path, overwrite: true);
+        catch
+        {
+            FileReplace.TryDelete(temp);
+            throw;
+        }
     }
 
     private static void VerifyWhiteKeyTransform(string outDir)
@@ -84,8 +89,7 @@ internal static class ItemIcons
         }
         finally
         {
-            File.Delete(path);
-            File.Delete(path + ".white-key.tmp");
+            FileReplace.TryDelete(path);
         }
     }
 

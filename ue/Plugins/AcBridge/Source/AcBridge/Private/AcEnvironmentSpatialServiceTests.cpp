@@ -71,9 +71,9 @@ bool FAcEnvironmentSpatialRegistrationTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("invalidation is counted"),
 		Service.GetStatus().InvalidatedRegistrationCount >= uint64{2});
 	FAcEnvironmentSpatialRegistrationHandleV1 StaticBudget;
-	FAcEnvironmentSpatialRegistrationV1 StaticPopulation = Registration(5, 16384);
+	FAcEnvironmentSpatialRegistrationV1 StaticPopulation = Registration(5, 40000);
 	StaticPopulation.EnvironmentStateGeneration = 8;
-	TestTrue(TEXT("legacy static budget fits in the shared service"),
+	TestTrue(TEXT("a crowded static population fits in the shared service"),
 		Service.Register(StaticPopulation, StaticBudget));
 	FAcEnvironmentSpatialRegistrationHandleV1 RemasteredCoverage;
 	FAcEnvironmentSpatialRegistrationV1 CoveragePopulation = Registration(6, 15923);
@@ -81,7 +81,7 @@ bool FAcEnvironmentSpatialRegistrationTest::RunTest(const FString& Parameters)
 	CoveragePopulation.OwnerId = TEXT("BiomeDressing");
 	CoveragePopulation.ResponseClass =
 		EAcEnvironmentSpatialResponseClassV1::AggregateHistory;
-	TestTrue(TEXT("bounded remastered coverage fits beside the legacy static budget"),
+	TestTrue(TEXT("bounded remastered coverage fits beside the crowded static population"),
 		Service.Register(CoveragePopulation, RemasteredCoverage));
 	Service.BeginFrame(8, 3, false);
 	FAcEnvironmentSpatialRegistrationV1 Unavailable = Registration(4);

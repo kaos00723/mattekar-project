@@ -212,6 +212,7 @@ internal static partial class Program
             ("the mods page before an install", ModsPageBeforeAnInstall),
             ("retirement keeps the versions named and versions in use", RetirementKeepsCurrentPreviousAndVersionsInUse),
             ("retirement waits out a brief hold", RetirementWaitsOutABriefHold),
+            ("retirement restores the installed version set aside", RetirementRestoresTheInstalledVersionSetAside),
             ("an update leaves only the current version", AnUpdateLeavesOnlyTheCurrentVersion),
             ("front door placement and the current.json commit point", FrontDoorAndCommitPoint),
             ("the host is the version's game\\MattekarHost.exe", HostIsTheVersionsMattekarHost),
@@ -250,6 +251,18 @@ internal static partial class Program
             ("activation journal is bounded and fails closed", ActivationJournalFailsClosedAsync),
             ("the system check evaluates fake caps", SystemCheckEvaluatesFakeCaps),
             ("the system check runs on this machine", SystemCheckRunsOnThisMachine),
+            ("cache access recognises access-denied exceptions", CacheAccessRecognisesAccessDeniedExceptions),
+            ("retail map source cache recovers from denied ACLs", MapSourceCacheRecoversFromDeniedAclsAsync),
+            ("system check cache recovers from denied ACLs", SystemCheckCacheRecoversFromDeniedAclsAsync),
+            ("map staging recovers from denied cache files", MapStagingRecoversFromDeniedCacheFilesAsync),
+            ("map staging recovers from denied directories", MapStagingRecoversFromDeniedDirectoriesAsync),
+            ("setup auxiliary caches recover from denied ACLs", SetupAuxiliaryCachesRecoverFromDeniedAclsAsync),
+            ("setup finishes with denied wizard cache files", SetupFinishesWithDeniedWizardCacheAsync),
+            ("front door placement survives denied leftovers", FrontDoorPlacementSurvivesDeniedLeftovers),
+            ("setup lock recovers from a denied leftover", SetupLockRecoversFromDeniedLeftover),
+            ("mods list survives an unreadable folder", ModsListSurvivesUnreadableFolder),
+            ("unreadable update settings are not overwritten", UnreadableUpdateSettingsAreNotOverwritten),
+            ("an elevated run warns, a watched run asks", ElevationWarningFollowsTheRun),
         ];
 
         int failures = 0;

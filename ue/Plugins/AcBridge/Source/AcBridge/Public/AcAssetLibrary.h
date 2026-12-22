@@ -655,6 +655,7 @@ private:
 	friend class FAcSharedStaticWeatherTest;
 	friend class FAcActorWeatherOwnershipTest;
 	friend class FAcActorSnowShelterTest;
+	friend class FAcTranslucentActorWeatherTest;
 	friend class FAcTerrainTierRefreshTest;
 	friend class FAcWorldMaterialWeatherSweepTest;
 	friend class FAcPresentationSurfaceTierTest;

@@ -27,6 +27,8 @@
 #include "Containers/Ticker.h"
 #include "CoreGlobals.h"
 #include "ac_bridge_protocol.h"
+#include "AcNotificationsDomain.h"
+#include "AcUiModel.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
@@ -283,6 +285,8 @@ bool UAcLobbyDomain::StartNative(const FString& Host, uint16 Port, const FString
 	// (re/wire/native-decal-actions.md); the endpoint takes one host, so the lobby starts none.
 	Native->bManualDecalHost = FParse::Param(FCommandLine::Get(), TEXT("MattekarNativeDecal"));
 	Native->DecalHost.BeginLogin();
+	Native->DecalRestarts.Reset();
+	Native->DecalRestartAt.Reset();
 	Native->bDecalHostEntry = false;
 	Native->bDecalHostList = false;
 	Phase = EAcLobbyPhase::LoggingIn;
@@ -309,6 +313,7 @@ void UAcLobbyDomain::ApplyNativeDecalChoice()
 	}
 	if (!State.bLoadDecal || !IsDecalInstalled())
 	{
+		Native->DecalRestartAt.Reset();
 		Native->DecalHost.Stop(FPlatformTime::Seconds());
 		Native->bDecalHostList = false;
 		Native->bDecalHostEntry = false;
@@ -332,9 +337,79 @@ void UAcLobbyDomain::ApplyNativeDecalChoice()
 	}
 }
 
+void UAcLobbyDomain::PostDecalHostNotice(const FText& Text, EAcNotificationSeverity Severity) const
+{
+	if (UAcNotificationsDomain* Notifications = Subsystem ? Subsystem->GetDomain<UAcNotificationsDomain>() : nullptr)
+	{
+		Notifications->Post(Text, Severity, true);
+	}
+}
+
+void UAcLobbyDomain::TickDecalHostRestart(double Now)
+{
+	if (Native->DecalRestartAt && Native->DecalHost.IsRunning() && !Native->DecalHost.IsStopping())
+	{
+		// A character list or a world entry reached during the wait has started a host already.
+		Native->DecalRestartAt.Reset();
+	}
+	if (Native->DecalHost.TakeUnexpectedExit() && State.bLoadDecal)
+	{
+		// A restart still waiting was for an earlier host; this one's end is judged by itself.
+		Native->DecalRestartAt.Reset();
+		if (Native->DecalRestarts.Allow(Native->DecalHost.GetStartTime(), Now))
+		{
+			Native->DecalRestartAt = Now + FAcDecalHostRestartPolicy::DelaySeconds;
+			PostDecalHostNotice(NSLOCTEXT("MattekarLobby", "DecalHostRestarting",
+				"Decal plugins stopped unexpectedly. Restarting them."), EAcNotificationSeverity::Warning);
+		}
+		else if (Phase == EAcLobbyPhase::NativeInWorld)
+		{
+			const FText Stopped = NSLOCTEXT("MattekarLobby", "DecalHostStopped",
+				"Decal plugins stopped unexpectedly. Type /decal restart to start them again.");
+			PostDecalHostNotice(Stopped, EAcNotificationSeverity::Warning);
+			// In chat too, as a system line: the notice is gone in seconds, and in a fight nobody reads it.
+			if (UAcUiModel* Model = Subsystem ? Subsystem->GetUiModel() : nullptr)
+			{
+				FAcUiSystemMessage Message;
+				Message.Text = Stopped.ToString();
+				Message.bLocal = true;
+				Model->OnSystemMessage.Broadcast(Message);
+			}
+		}
+		else
+		{
+			PostDecalHostNotice(NSLOCTEXT("MattekarLobby", "DecalHostStoppedOutsideWorld",
+				"Decal plugins stopped. Enter the world to restart them."), EAcNotificationSeverity::Warning);
+		}
+	}
+	if (Native->DecalRestartAt && Now >= *Native->DecalRestartAt && !Native->DecalHost.IsRunning())
+	{
+		// The next start is the ordinary one for wherever the player now is; the replay log gives it the session (#5578).
+		Native->DecalRestartAt.Reset();
+		Native->bDecalHostList = false;
+		Native->bDecalHostEntry = false;
+	}
+}
+
+void UAcLobbyDomain::RestartDecalHost()
+{
+	if (!Native || Native->bManualDecalHost || !State.bLoadDecal || !IsDecalInstalled())
+	{
+		PostDecalHostNotice(NSLOCTEXT("MattekarLobby", "DecalRestartOff",
+			"Decal plugins are off. Turn on Load Decal Plugins at the character list first."), EAcNotificationSeverity::Warning);
+		return;
+	}
+	const double Now = FPlatformTime::Seconds();
+	Native->DecalHost.Stop(Now);
+	Native->DecalRestartAt = Now;
+	PostDecalHostNotice(NSLOCTEXT("MattekarLobby", "DecalRestarting", "Restarting Decal plugins."),
+		EAcNotificationSeverity::Info);
+}
+
 void UAcLobbyDomain::TickNative()
 {
 	Native->DecalHost.Tick(FPlatformTime::Seconds(), State.bLoadDecal ? Subsystem.Get() : nullptr);
+	TickDecalHostRestart(FPlatformTime::Seconds());
 	// Also runs without a network update, so a quick off/on waits for cleanup then starts afresh.
 	ApplyNativeDecalChoice();
 	// Plugins see typed lines and prompts first only while a host runs for the endpoint (#5934).
@@ -404,6 +479,9 @@ bool UAcLobbyDomain::SyncNativeSession()
 				Broadcast();
 				return true;
 			}
+#if WITH_EDITOR
+			AcWorldSet::WarnIfCustomWorldDrawsRetailScenery(Native->Session->GetDatDirectory());
+#endif
 		}
 		Native->bEnterRequested = false;
 		Native->bDecalHostEntry = false;

@@ -16,6 +16,7 @@
 #include "AcRynthPanelsDomain.h"
 #include "AcTargetHud.h"
 #include "AcViewportPointerRouting.h"
+#include "AcWindowsApplication.h"
 #include "CoreGlobals.h"
 #include "MattekarCursorSubsystem.h"
 #include "GameFramework/PlayerController.h"
@@ -55,6 +56,13 @@ namespace
 	constexpr float CameraKeyZoomCmPerSecond = 600.0f;
 }
 
+static bool GAcLookCursorRestore = true;
+static FAutoConsoleVariableRef CVarAcLookCursorRestore(
+	TEXT("ac.LookCursorRestore"),
+	GAcLookCursorRestore,
+	TEXT("#9172: a mouse-look keeps the cursor in the window and ends with it where the button was pressed (1, the default), ")
+	TEXT("or leaves it wherever the mouse went, as before (0). Read when a look starts."));
+
 UMattekarCursorSubsystem* UAcBridgeInput::FindCursorSubsystem() const
 {
 	const APlayerController* PC = BoundPC.Get();
@@ -73,6 +81,77 @@ void UAcBridgeInput::SetLookCursorHidden(bool bHidden)
 		}
 		else Cursor->ClearVisibilityLease(TEXT("input.mouselook"));
 	}
+	if (!bHidden)
+	{
+		LookCursorHold.End(MakeLookCursorCalls());
+	}
+}
+
+void UAcBridgeInput::HoldLookCursor(const TOptional<FVector2D>& ScreenPress)
+{
+	if (!GAcLookCursorRestore)
+	{
+		return;
+	}
+	const FAcLookCursorHold::FCalls Calls = MakeLookCursorCalls();
+	LookCursorHold.Begin(Calls, ScreenPress ? ScreenPress->IntPoint() : Calls.ReadCursor());
+}
+
+FVector2D UAcBridgeInput::FindLookPress(const FPointerEvent& Event) const
+{
+	const TOptional<FIntPoint>& Held = LookCursorHold.GetStart();
+	return Held ? FVector2D(Held.GetValue()) : FVector2D(Event.GetScreenSpacePosition());
+}
+
+FAcLookCursorHold::FCalls UAcBridgeInput::MakeLookCursorCalls() const
+{
+#if WITH_DEV_AUTOMATION_TESTS
+	if (LookCursorCallsForTest)
+	{
+		return LookCursorCallsForTest.GetValue();
+	}
+#endif
+	// FApp, not AcAppFocus: a Pixel Streaming viewer's look must not move the cursor of the machine it runs on. The
+	// same goes for a press the UI tooling sends, which also runs under a stand-in platform application.
+	const auto HasFocus = []
+	{
+		return FSlateApplication::IsInitialized() && FApp::HasFocus() && !AcWindowsApplication::IsOverridden();
+	};
+	FAcLookCursorHold::FCalls Calls;
+	Calls.HasFocus = HasFocus;
+	Calls.ReadCursor = []
+	{
+		return FSlateApplication::IsInitialized()
+			? FVector2D(FSlateApplication::Get().GetCursorPos()).IntPoint() : FIntPoint::ZeroValue;
+	};
+	// Slate's own move, which also resets the position it measures the next mouse move from: no camera turn.
+	Calls.PlaceCursor = [](const FIntPoint& Position)
+	{
+		FSlateApplication::Get().SetCursorPos(FVector2D(Position));
+	};
+	Calls.Lock = [this, HasFocus]
+	{
+		const APlayerController* Controller = BoundPC.Get();
+		const UWorld* PlayerWorld = Controller ? Controller->GetWorld() : nullptr;
+		const UGameViewportClient* Viewport = PlayerWorld ? PlayerWorld->GetGameViewport() : nullptr;
+		const TSharedPtr<SViewport> Widget = Viewport ? Viewport->GetGameViewportWidget() : nullptr;
+		if (!Widget || !HasFocus())
+		{
+			return false;
+		}
+		// Only a reply may lock the cursor; one with no event path does nothing else.
+		FSlateApplication::Get().ProcessReply(FWidgetPath(), FReply::Handled().LockMouseToWidget(Widget.ToSharedRef()),
+			nullptr, nullptr);
+		return true;
+	};
+	Calls.Unlock = []
+	{
+		if (FSlateApplication::IsInitialized())
+		{
+			FSlateApplication::Get().ProcessReply(FWidgetPath(), FReply::Handled().ReleaseMouseLock(), nullptr, nullptr);
+		}
+	};
+	return Calls;
 }
 
 bool UAcBridgeInput::IsMouseOverGameViewport() const
@@ -189,6 +268,8 @@ void UAcBridgeInput::OnLookReleased(const FInputActionValue& /*Value*/)
 	}
 	bMouseLook = false;
 	OriginalViewMouseInput.ClearGesture();
+	// A press and release within one frame reach here after the preprocessor already showed the cursor.
+	SetLookCursorHidden(false);
 }
 
 void UAcBridgeInput::OnMouseMove(const FInputActionValue& Value)
@@ -443,7 +524,7 @@ bool UAcBridgeInput::NotifyViewportPointerMove(const FPointerEvent& Event)
 	}
 	const bool bWasDragging = OrbitGesture.IsDragging();
 	if (!OrbitGesture.Move(Delta)) { return false; }
-	if (!bWasDragging && !AcquireGestureCapture(&Event))
+	if (!bWasDragging && !AcquireGestureCapture(&Event, OrbitGesture.GetPressPosition()))
 	{
 		ReportOrbitAbandoned(TEXT("the game viewport refused the mouse capture"));
 		CancelCameraOrbitGesture();
@@ -500,7 +581,7 @@ bool UAcBridgeInput::NotifyViewportPointerUp(const FPointerEvent& Event)
 	return bWasDragging;
 }
 
-bool UAcBridgeInput::AcquireGestureCapture(const FPointerEvent* Event)
+bool UAcBridgeInput::AcquireGestureCapture(const FPointerEvent* Event, const TOptional<FVector2D>& ScreenPress)
 {
 	// The cursor hidden and held in place, with raw deltas: while the viewport holds this capture it also feeds them
 	// to Mouse2D, as during the right button's own capture.
@@ -515,7 +596,10 @@ bool UAcBridgeInput::AcquireGestureCapture(const FPointerEvent* Event)
 		return false;
 	}
 	SetLookCursorHidden(true);
+	// Before the capture: over remote desktop its simulated raw input reads the cursor's bounds as it starts.
+	HoldLookCursor(ScreenPress);
 	OrbitCapturedViewport = Widget;
+	bOrbitCaptureTaken = true;
 	FSlateApplication::Get().ProcessReply(WidgetPath,
 		FReply::Handled().UseHighPrecisionMouseMovement(Widget.ToSharedRef()).SetUserFocus(Widget.ToSharedRef()),
 		nullptr, Event, Event ? Event->GetUserIndex() : 0);
@@ -530,7 +614,7 @@ void UAcBridgeInput::BeginOriginalViewAlternateLook()
 		return;
 	}
 	CancelCameraOrbitGesture();
-	if (AcquireGestureCapture(nullptr))
+	if (AcquireGestureCapture(nullptr, {}))
 	{
 		OriginalViewMouseInput.Begin(FPlatformTime::Seconds());
 		bMouseLook = true;
@@ -563,8 +647,9 @@ void UAcBridgeInput::BeginButtonLook(const FPointerEvent& Event)
 	{
 		return;
 	}
+	const FVector2D LookPress = FindLookPress(Event);
 	CancelCameraOrbitGesture();
-	if (!AcquireGestureCapture(&Event))
+	if (!AcquireGestureCapture(&Event, LookPress))
 	{
 		return;
 	}
@@ -629,6 +714,12 @@ void UAcBridgeInput::ReleaseCameraOrbitCapture()
 			FSlateApplication::Get().ProcessReply(WidgetPath,
 				FReply::Handled().ReleaseMouseCapture(), nullptr, nullptr);
 		}
+	}
+	// Even when the viewport went away mid-gesture; but only for a capture taken here: a right-button look hides the
+	// cursor for itself, a moment before bMouseLook says so.
+	if (bOrbitCaptureTaken)
+	{
+		bOrbitCaptureTaken = false;
 		SetLookCursorHidden(bMouseLook);
 	}
 	OrbitCapturedViewport.Reset();

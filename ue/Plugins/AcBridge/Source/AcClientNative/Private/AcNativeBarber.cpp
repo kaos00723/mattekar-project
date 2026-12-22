@@ -24,7 +24,8 @@ void FAcNativeSessionWorker::ObserveBarber(const uint8* Data, size_t Size)
 	Barber.Session.schema = AC_BARBER_SCHEMA;
 	Barber.Session.flags = AC_BARBER_SESSION_VALID | AC_BARBER_SESSION_OPEN;
 	Barber.Session.session_generation = Generation;
-	BarberAppearance = {};
+	BarberServerAppearance = Event.Appearance;
+	BarberAppearance = Event.Appearance;
 	if (const auto& Qualities = WorldState.GetQualities())
 	{
 		const auto& Integers = Qualities->Properties.Integers.Entries;
@@ -60,6 +61,7 @@ bool FAcNativeSessionWorker::BuildBarberLook(const AcCore::FBarberLook& Look)
 	{
 		return false;
 	}
+	BarberCatalog.KeepUnoffered(Look, BarberServerAppearance, NextAppearance);
 	BarberCatalog.ComposePalette(*BarberPortal, NextPreview);
 	BarberAppearance = NextAppearance;
 	Barber.Look = Look;

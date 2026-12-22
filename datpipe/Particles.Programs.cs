@@ -66,9 +66,7 @@ internal static partial class Particles
         string json = JsonSerializer.Serialize(model, new JsonSerializerOptions { WriteIndented = true });
         Directory.CreateDirectory(outDir);
         string destination = Path.Combine(outDir, ProgramFileName);
-        string temporary = destination + ".tmp";
-        File.WriteAllText(temporary, json);
-        File.Move(temporary, destination, overwrite: true);
+        FileReplace.WriteAtomic(destination, temporary => File.WriteAllText(temporary, json));
         Console.WriteLine($"particle programs: {infos.Count} infos, {setups.Count} setups, " +
             $"{scripts.Count} scripts, {scriptTables.Count} tables, {animations.Count} animations, " +
             $"{meshes.Count} meshes -> {destination}");

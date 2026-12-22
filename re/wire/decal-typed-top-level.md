@@ -353,6 +353,39 @@ to finish a pending item action, and `game.flags1`, `game.container`, and
 to count items bought into the pack. Mag-Tools' world object logger reads
 `object`.
 
+## Nested structure interfaces
+
+Which COM interfaces a nested structure or vector answers depends on the call
+that returned it. This holds for every typed message, not only CreateObject. An
+offline x86 replay (#9098) loaded the installed `messages.xml` into the
+installed Decal.Adapter. It built a CreateObject with one palette, texture and
+model through the Adapter's `MessageFactory` and queried each object over
+native COM:
+
+| Call | Stock object | `IMessageMember` | `IMessageIterator` |
+|---|---|---|---|
+| `IMessage2.Begin` | root iterator | no | yes |
+| `Struct` (message or member) | structure | yes | yes |
+| `IMessageIterator.NextObject`, `NextObjectIndex` | structure | yes | yes |
+| `Value`, `IMessageIterator.Next`, `Current` on a nested field | `VT_UNKNOWN` | no | no |
+
+Stock's structure is one object: Decal.Adapter's `MessageMemberWrapper`
+derives from its iterator class. As an iterator it starts at index 0 on its
+first child. On a `palettes` vector, `NextObjectIndex` returned entry 0, and
+`NextInt` read its `palette`, `offset` and `length` (the `textures` and
+`models` entries likewise). That entry is a member too, with `Count` 3 for a
+palette. The `VT_UNKNOWN` from `Value`, `Next` or `Current` answered neither
+interface, nor `IDispatch`. A plugin that works on stock therefore reaches a
+vector through `Struct`, `NextObject` or `NextObjectIndex`.
+
+Native matches the table, except that its nested `Value`, `Next` and `Current`
+objects answer `IMessageMember`, as they did before. Before #9098, native's
+`Struct` result was a member only and its `NextObject` and `NextObjectIndex`
+results were iterators only. A plugin that cast `Struct("palettes")` to
+`IMessageIterator` got `E_NOINTERFACE` on native. The DCS plugin reported that
+as "Error on palettes". DCS itself was not inspected: no public release was
+found.
+
 ## Login state: EnterGameServerReady, logoff and CharacterError
 
 The installed schema declares no `F7DF`

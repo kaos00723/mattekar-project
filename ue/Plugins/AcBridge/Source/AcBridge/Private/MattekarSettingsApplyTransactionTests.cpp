@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "HAL/FileManager.h"
+#include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
@@ -164,6 +165,46 @@ bool FMattekarSettingsApplyTransactionNormalTest::RunTest(const FString&)
 		SecondRecord.TransactionId, Advanced.TransactionId + 1);
 	return true;
 }
+
+#if PLATFORM_WINDOWS
+// #9058: a writer lock file an elevated run left unwritable to this account no longer stops every save:
+// it is set aside and a fresh lock taken.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMattekarSettingsApplyTransactionDeniedLockTest,
+	"Mattekar.Presentation.Settings.ApplyTransaction.DeniedWriterLock",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMattekarSettingsApplyTransactionDeniedLockTest::RunTest(const FString&)
+{
+	FScopedTransactionRoot Root;
+	TestTrue(TEXT("baseline pair is staged"), WriteTransactionActivePair(
+		Root.Path, TransactionBaseGame, TransactionBaseMattekar));
+	const FString Lock = FPaths::ConvertRelativePathToFull(
+		TransactionPath(Root.Path, TEXT("MattekarSettingsApplyV1.lock"))).Replace(TEXT("/"), TEXT("\\"));
+	TestTrue(TEXT("a lock file is left behind"), WriteTransactionFile(Root.Path, TEXT("MattekarSettingsApplyV1.lock"), {0}));
+	const FString Account = FPlatformMisc::GetEnvironmentVariable(TEXT("USERDOMAIN")) + TEXT("\\") +
+		FPlatformMisc::GetEnvironmentVariable(TEXT("USERNAME"));
+	int32 ReturnCode = -1;
+	FPlatformProcess::ExecProcess(TEXT("icacls.exe"),
+		*FString::Printf(TEXT("\"%s\" /deny \"%s\":(WD,AD,WEA,WA)"), *Lock, *Account), &ReturnCode, nullptr, nullptr);
+	if (!TestEqual(TEXT("write is denied to this account"), ReturnCode, 0))
+	{
+		return false;
+	}
+	AddExpectedMessagePlain(TEXT("not writable by this account"), ELogVerbosity::Warning,
+		EAutomationExpectedMessageFlags::Contains, 1);
+	FMattekarSettingsApplyRecord Record;
+	FString Error;
+	TestTrue(TEXT("the commit succeeds past the denied lock"),
+		FMattekarSettingsApplyTransaction::CommitPair(
+			Root.Path, TransactionCandidateGame, TransactionCandidateMattekar, 1, Record, Error));
+	TestTrue(TEXT("and publishes the candidate"),
+		TransactionActiveEquals(Root.Path, TransactionCandidateGame, TransactionCandidateMattekar));
+	TestTrue(TEXT("a fresh, writable lock file replaced the denied one"),
+		FFileHelper::SaveArrayToFile(TArray<uint8>{0}, *Lock));
+	return true;
+}
+#endif
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMattekarSettingsApplyTransactionCrashMatrixTest,

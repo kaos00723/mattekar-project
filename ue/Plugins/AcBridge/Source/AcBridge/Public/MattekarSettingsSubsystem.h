@@ -223,6 +223,7 @@ public:
 	void SetDraftCompassImpassableTerrain(bool bValue);
 	void SetDraftCompassContourLines(bool bValue);
 	/** Window Docking (Settings > Interface): contextual windows dock to the Inventory. Waits for Apply. */
+	void SetDraftLetScreenTurnOff(bool bValue);
 	void SetDraftWindowDocking(bool bValue);
 	void SetDraftOpenInventoryWhenLooting(bool bValue);
 	/** The Map's settings menu changed Reveal Whole Dungeon Maps: Settings takes it as committed (UAcSettingsModel). */

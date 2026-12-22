@@ -180,6 +180,10 @@ namespace AcCore
 		FSphereTransitionResult SweepViewer(FTransitionPosition Pivot, const FTransitionPosition& Sought,
 			uint32_t PlayerId, uint32_t DescriptionFlags) const;
 		FSphereTransitionResult Place(const FSpherePlacementInput& Input) const;
+		// Whether a body whose spheres (oriented, relative to Position) stand at Position overlaps Object taken as
+		// solid: retail CPhysicsObj::check_collision, a placement test of the body against that one object.
+		bool OverlapsObject(const FTransitionCollisionObject& Object, const FTransitionPosition& Position,
+			const FDatSphere& Sphere, const std::optional<FDatSphere>& SecondarySphere) const;
 		// Resolve membership and rebase the origin without testing placement clearance.
 		FTransitionPosition ResolvePlacementDestination(FTransitionPosition Position, FDatVector SphereCenter,
 			std::optional<FTransitionPosition>* OutMissingDestination = nullptr) const;

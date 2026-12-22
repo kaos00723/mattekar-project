@@ -694,7 +694,7 @@ void UAcCharacterSheetWidget::AddSkillRow(
 		FText::GetEmpty(),
 		FText::AsNumber(Value.EffectiveValue),
 		DeltaTone(Value.BaseValue, Value.EffectiveValue),
-		Value.AdvancementClass == EAcCharacterAdvancementClass::Unavailable, bShown);
+		Value.GetListedClass() == EAcCharacterAdvancementClass::Unavailable, bShown);
 }
 
 void UAcCharacterSheetWidget::AddAugmentationRow(
@@ -958,7 +958,7 @@ FAcUiRichTooltipContent UAcCharacterSheetWidget::BuildRowTooltip(EAcCharacterShe
 	else if (Kind == EAcCharacterSheetRowKind::Skill && Model->FindSkill(Id, Skill))
 	{
 		Tooltip.AddTitle(FText::FromString(Skill.Name));
-		Tooltip.AddSubtitle(CharacterSkillClassSubtitle(Skill.AdvancementClass));
+		Tooltip.AddSubtitle(CharacterSkillClassSubtitle(Skill.GetListedClass()));
 		if (!Skill.Description.IsEmpty())
 		{
 			Tooltip.AddNote(FText::FromString(Skill.Description));

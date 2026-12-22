@@ -291,6 +291,16 @@ bool FAcMagicSpellbookWindowTest::RunTest(const FString& Parameters)
 	Magic->FollowSavedSpellFilters();
 	TestTrue(TEXT("another character shows everything"), IsChecked(*Magic, TEXT("MagicSchool1")) &&
 		IsChecked(*Magic, TEXT("MagicLevel2")) && ShownSpells(*Magic).Num() == 11);
+
+	// #9042: a level or school with no check box is listed whatever the check boxes say, unless its other one is hidden.
+	TArray<FAcMagicSpellValue> Custom = {Spell(41, TEXT("Alpha"), 9, 501, 1), Spell(42, TEXT("Beta"), 0, 502, 1),
+		Spell(43, TEXT("Gamma"), 10, 503, 1), Spell(44, TEXT("Omega"), 1, 504, 1, 0, 6)};
+	FAcUiModelTestAccess::SetMagic(*Domain->GetModel(), Custom);
+	TestEqual(TEXT("levels IX, 0 and 10 and school 6 are listed"), ShownSpells(*Magic), TArray<int64>({41, 42, 43, 44}));
+	Magic->SetFilter(true, 1, false);
+	TestEqual(TEXT("War hidden leaves the custom school"), ShownSpells(*Magic), TArray<int64>({44}));
+	Magic->SetFilter(false, 1, false);
+	TestEqual(TEXT("and level I hides its level I spell"), ShownSpells(*Magic).Num(), 0);
 	Magic->RemoveFromParent();
 	return true;
 }

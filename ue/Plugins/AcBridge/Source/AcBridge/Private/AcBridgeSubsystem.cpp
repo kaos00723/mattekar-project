@@ -953,6 +953,11 @@ void UAcBridgeSubsystem::Tick(float DeltaTime)
 	{
 		AcDomainProfile::FScopedMs Scope(bTickProfile, TickProfile.InputMs);
 		Input->SetWorld(GetWorld());
+		// A Decal plugin's posted keys join this tick's movement, not the next frame's (#9102).
+		if (UAcOverlayComposite* Overlay = GetDomain<UAcOverlayComposite>(); Overlay)
+		{
+			Overlay->ReadNativeDecalInput();
+		}
 		Input->Tick();
 	}
 

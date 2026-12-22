@@ -327,6 +327,95 @@ class CacheAndFingerprintTests(unittest.TestCase):
                 self.assertEqual(dat_source.prepare_cache(cache, key, adopt_legacy=False), slot)
             self.assertEqual(marker.read_bytes(), f"{key}\n".encode("ascii"))
 
+    @unittest.skipUnless(os.name == "nt", "Windows ACLs")
+    def test_a_readable_slot_with_a_folder_this_account_cannot_write_is_rebuilt(self):
+        # #9055: slot-key.txt read fine, but an elevated run left AcAssets unwritable, so Setup failed
+        # later in the export. The slot is now rebuilt up front.
+        key = "2072-982-994-" + "1" * 64
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            cache = Path(tmp)
+            slot = dat_source.prepare_cache(cache, key, adopt_legacy=False)
+            (slot / "AcAssets").mkdir()
+            _deny_this_account(slot / "AcAssets", "WD,AD")
+            try:
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    rebuilt = dat_source.prepare_cache(cache, key, adopt_legacy=False)
+                self.assertIn("cannot be read", output.getvalue())
+                dat_source.require_writable_directory(rebuilt)
+                self.assertFalse((rebuilt / "AcAssets").exists())
+            finally:
+                subprocess.run(["icacls", str(cache), "/reset", "/T"], capture_output=True)
+
+    def test_a_slots_folder_this_account_cannot_inspect_is_rebuilt(self):
+        # #9055 review: an access error while checking dat-sources itself is a cache miss, not a
+        # failed Setup; a redirect there stays a rejection.
+        key = "2072-982-994-" + "1" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            dat_source.prepare_cache(cache, key, adopt_legacy=False)
+            slots = cache / dat_source.SOURCE_CACHE_DIRECTORY
+            real = dat_source._reject_redirect
+
+            def denied_once(path):
+                if Path(path) == slots and not denied_once.raised:
+                    denied_once.raised = True
+                    raise PermissionError(13, "Access is denied", str(path))
+                return real(path)
+
+            denied_once.raised = False
+            with mock.patch.object(dat_source, "_reject_redirect", denied_once), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                rebuilt = dat_source.prepare_cache(cache, key, adopt_legacy=False)
+            self.assertIn("cannot be used", output.getvalue())
+            self.assertEqual(rebuilt.parent, slots)
+
+            def redirected(path):
+                if Path(path) == slots:
+                    raise ValueError("redirected")
+                return real(path)
+
+            with mock.patch.object(dat_source, "_reject_redirect", redirected):
+                with self.assertRaises(ValueError):
+                    dat_source.prepare_cache(cache, key, adopt_legacy=False)
+
+    def test_a_slots_folder_that_cannot_be_moved_aside_gives_way_to_an_alternate(self):
+        # #9055 review: an unusable dat-sources a held file keeps in place is still a cache miss.
+        key = "2072-982-994-" + "1" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            primary = cache / dat_source.SOURCE_CACHE_DIRECTORY
+            primary.mkdir()
+            real_probe = dat_source.require_writable_directory
+
+            def probe(directory):
+                if Path(directory) == primary:
+                    raise PermissionError(13, "Access is denied", str(directory))
+                real_probe(directory)
+
+            with mock.patch.object(dat_source, "require_writable_directory", probe), \
+                    mock.patch.object(dat_source, "set_aside", return_value=False), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                slot = dat_source.prepare_cache(cache, key, adopt_legacy=False)
+            self.assertEqual(slot.parent.name, "dat-src-1")
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACLs")
+    def test_a_local_work_file_this_account_cannot_write_gets_a_fresh_work_folder(self):
+        # #9055: local-work files are rewritten in place, so one left read-only to this account failed Setup.
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            cache = Path(tmp)
+            work = cache / "local-work"
+            work.mkdir()
+            stale = work / "rendition_catalog.bin"
+            stale.write_bytes(b"stale")
+            _deny_this_account(stale, "WD,AD,WEA,WA")
+            try:
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    usable = cookless_install_v1._usable_work_directory(work, cache)
+                self.assertIn("using a fresh work folder", output.getvalue())
+                (usable / "rendition_catalog.bin").write_bytes(b"new")
+            finally:
+                subprocess.run(["icacls", str(cache), "/reset", "/T"], capture_output=True)
+
     def test_a_different_python_misses_steps_that_run_on_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             producer = Path(tmp) / "producer.py"

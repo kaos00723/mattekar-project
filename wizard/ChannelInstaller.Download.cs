@@ -95,14 +95,21 @@ public sealed partial class ChannelInstaller
                 && seed.PathBySha256.TryGetValue(group.Key, out string? seeded)
                 && File.Exists(seeded))
             {
-                // Hashing the new link hashes the seed's bytes: a damaged seed file is
-                // replaced by a download, never trusted.
-                LinkOrCopy(seeded, targets[0].Path);
-                if (HasInstalledContent(targets[0].Path, first, token))
+                // Hashing the new link hashes the seed's bytes: a damaged or unreadable seed file is
+                // treated as a cache miss and replaced by a download, never trusted.
+                try
                 {
-                    source = targets[0].Path;
-                    targets[0] = (source, true);
-                    Interlocked.Increment(ref linked);
+                    LinkOrCopy(seeded, targets[0].Path);
+                    if (HasInstalledContent(targets[0].Path, first, token))
+                    {
+                        source = targets[0].Path;
+                        targets[0] = (source, true);
+                        Interlocked.Increment(ref linked);
+                    }
+                }
+                catch (Exception exception) when (CacheAccess.IsAccessDenied(exception))
+                {
+                    CacheAccess.DeleteOrSetAsideFile(targets[0].Path);
                 }
             }
             long reported = 0;

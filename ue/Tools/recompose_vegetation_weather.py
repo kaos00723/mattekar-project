@@ -25,7 +25,7 @@ DRESSING_LOBE = "WetSpecular = lerp(DrySpecular, 0.75, Film);"
 # Tree masters with no bark: their vertex colour is a pigment or white, not a leaf mask, so the
 # colour rule read their fronds as bark and gave them the glossy bark film.
 ALL_LEAF = {"M_AcademyFern", "M_AcademyRosette", "M_AcademyYellowFlower", "M_CandethCanopyLeaf",
-            "M_CandethSunlitLeaf", "M_ForestTallFern", "M_ShorelineCattails"}
+            "M_CandethSunlitLeaf", "M_ForestTallFern", "M_GiantFern", "M_ShorelineCattails"}
 ALL_LEAF_LINE = "float Leaf = 1.0; // AllLeaf"
 
 

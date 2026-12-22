@@ -168,6 +168,31 @@ bool FAcDefaultAnimatedPlacementTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the attached part sits on the posed blade"), Part->GetComponentLocation().Equals(
 		Placement.TransformPosition(BladeOffset), 0.01));
 
+	// Reuse the bound rig and its attached part as a loaded silk panel. The static
+	// parent owns the query even though the animated source is the one being dressed.
+	UAcAuthoredPropComponent* Silk = NewObject<UAcAuthoredPropComponent>(Actor);
+	Silk->Source = Animated;
+	Silk->Identity = 0x02000CCA;
+	Silk->bLoadAttempted = true;
+	Silk->Parts.Add(Part);
+	Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	AcUtil::OptOutOfCameraCollision(*Part);
+	Static->SetCollisionResponseToChannel(ECC_Camera, ECR_Block);
+	Silk->Present(0.f, true, false);
+	Silk->Present(0.f, true, false);
+	TestTrue(TEXT("The silk panel replaces the loop"), Part->IsVisible() && !Animated->IsVisible());
+	TestEqual(TEXT("Silk releases its hidden parent"), Static->GetCollisionResponseToChannel(ECC_Camera), ECR_Ignore);
+	TestFalse(TEXT("The hidden rig is not a camera proxy"), AcUtil::IsHiddenCameraBody(*Animated));
+	Silk->Present(0.f, false, false);
+	TestTrue(TEXT("Classic restores the loop"), Animated->IsVisible() && !Part->IsVisible());
+	TestEqual(TEXT("Classic restores the parent blocker"), Static->GetCollisionResponseToChannel(ECC_Camera), ECR_Block);
+	TestEqual(TEXT("Classic leaves the rig alone"), Animated->GetCollisionResponseToChannel(ECC_Camera), ECR_Ignore);
+	Static->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	Silk->Present(0.f, true, false);
+	Silk->Present(0.f, false, false);
+	TestEqual(TEXT("Classic preserves an earlier opt-out"), Static->GetCollisionResponseToChannel(ECC_Camera), ECR_Ignore);
+	Static->SetCollisionResponseToChannel(ECC_Camera, ECR_Block);
+
 	TestNull(TEXT("a setup without a default loop keeps its static mesh"),
 		UAcDefaultAnimatedSceneryComponent::CreateBound(*Domain, *Actor, 0x02000002, FVector3f::ZeroVector));
 

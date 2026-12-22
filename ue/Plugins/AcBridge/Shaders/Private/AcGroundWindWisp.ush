@@ -1,0 +1,118 @@
+// Ground-hugging wind weather: snow spindrift and desert sand wisps (issue #8997).
+// Evaluates elongated, wind-aligned translucent ribbons skimming terrain slopes in snow blizzards
+// and desert dust storms. Streams downwind via a seamless power-of-two X-periodic noise phase
+// (modulo 1024, zero wrap jump) and renders display-referred in MTP_AfterMotionBlur (matching #8959
+// and #8998) for zero TSR/DLSS volumetric cloud shimmer and clean depth testing around terrain,
+// foliage, rocks, buildings, and characters.
+#pragma once
+
+#include "/Plugin/AcBridge/Private/AcCloudField.ush"
+
+// X-periodic 2D value noise (PeriodX must be a positive power-of-two integer so floor(I.x / PeriodX) is exact).
+// Keeps downwind-streaming ribbons C2-continuous across FlowPhase wrapping at [0, 1024).
+float AcWispPeriodicNoise2D(float2 P, float PeriodX)
+{
+	float2 I = floor(P);
+	float2 F = frac(P);
+	float2 U = F * F * F * (F * (F * 6.0f - 15.0f) + 10.0f);
+	float X0 = I.x - PeriodX * floor(I.x / PeriodX);
+	float X1 = (I.x + 1.0f) - PeriodX * floor((I.x + 1.0f) / PeriodX);
+	float A = AcCloudHash12(float2(X0, I.y));
+	float B = AcCloudHash12(float2(X1, I.y));
+	float C = AcCloudHash12(float2(X0, I.y + 1.0f));
+	float D = AcCloudHash12(float2(X1, I.y + 1.0f));
+	return lerp(lerp(A, B, U.x), lerp(C, D, U.x), U.y);
+}
+
+// Evaluate display-referred RGB (OutDisplayColor) and alpha (OutOpacity) for one ground wind ribbon pixel.
+// RibbonInfo: r = DistAndGustWeight (0..1), g = Seed01 (0..1), b = ClimateSand (0 = snow, 1 = desert sand), a = 1
+// WispParams: x = Intensity (0..1), y = OpacityScale, z = NightBlend (0..1), w = FlowPhase (modulo 1024)
+void AcGroundWindWispEvaluate(
+	float3 WorldPosCm,
+	float3 CameraPosCm,
+	float2 WispUV,
+	float4 RibbonInfo,
+	float4 WispParams,
+	float3 SunDirection,
+	float3 SunColor,
+	float3 FogTint,
+	out float3 OutDisplayColor,
+	out float OutOpacity)
+{
+	OutDisplayColor = float3(0.0f, 0.0f, 0.0f);
+	OutOpacity = 0.0f;
+
+	float Intensity = saturate(WispParams.x);
+	float OpacityScale = max(WispParams.y, 0.0f);
+	float CardWeight = saturate(RibbonInfo.r);
+	if (Intensity <= 0.005f || OpacityScale <= 0.001f || CardWeight <= 0.002f)
+	{
+		return;
+	}
+
+	float U = saturate(WispUV.x);
+	float V = saturate(WispUV.y); // 0 = ground edge, 1 = upper billowing edge
+	float Seed = RibbonInfo.g * 83.7f;
+	float SandBlend = saturate(RibbonInfo.b);
+	float NightBlend = saturate(WispParams.z);
+	float FlowPhase = WispParams.w;
+
+	// Soft 4-edge quad envelope (all ascending smoothsteps for DXC safety): broad diffuse veil, zero hard edges or core stripe.
+	float AlongFade = smoothstep(0.02f, 0.36f, U) * (1.0f - smoothstep(0.64f, 0.98f, U));
+	float HeightFade = smoothstep(0.02f, 0.42f, V) * (1.0f - smoothstep(0.54f, 0.98f, V));
+	float EdgeEnvelope = AlongFade * HeightFade;
+	if (EdgeEnvelope <= 0.002f)
+	{
+		return;
+	}
+
+	// Sinuous vertical wind-curl warp so sand/snow tendrils snake and lift off dune crests and drifts.
+	// Rates (1/8, 1/4, 1/2, 1) * 1024 match exact power-of-two PeriodX (128, 256, 512, 1024) for invisible wrapping.
+	float WaveWarp = AcWispPeriodicNoise2D(float2(U * 1.6f - FlowPhase * 0.125f, Seed * 0.9f), 128.0f) - 0.5f;
+	float CurledV = V + sin(U * 3.14159265f) * 0.14f + WaveWarp * 0.24f;
+
+	float Billow = AcWispPeriodicNoise2D(float2(U * 2.2f - FlowPhase * 0.25f, CurledV * 1.4f + Seed), 256.0f);
+	float RibbonMid = AcWispPeriodicNoise2D(float2(U * 4.5f - FlowPhase * 0.50f, CurledV * 5.6f + Seed * 1.7f), 512.0f);
+	float StreakFine = AcWispPeriodicNoise2D(float2(U * 8.5f - FlowPhase, CurledV * 13.0f + Seed * 2.9f), 1024.0f);
+
+	float BillowMask = smoothstep(0.18f, 0.78f, Billow);
+	float StreakMask = smoothstep(0.22f, 0.80f, RibbonMid * 0.58f + StreakFine * 0.42f);
+	// Broad airy distribution across the ribbon width without pinching into a sharp bright line.
+	float GroundWeight = lerp(0.95f, 0.76f, V);
+	float Pattern = (BillowMask * 0.56f + BillowMask * StreakMask * 0.62f) * GroundWeight;
+
+	float AlphaGain = lerp(0.44f, 0.46f, SandBlend);
+	float AlphaCap = lerp(0.42f, 0.44f, SandBlend);
+	float Alpha = min(saturate(Pattern * EdgeEnvelope * CardWeight * Intensity * OpacityScale * AlphaGain), AlphaCap);
+	if (Alpha <= 0.003f)
+	{
+		return;
+	}
+
+	// Calibrate snow and sand separately in MTP_AfterMotionBlur ACES space:
+	// - Snow spindrift stays cool restrained storm mist (~0.46-0.54 sRGB) so it never glows over overcast snow.
+	// - Desert sand wisps stay warm dusty buff (~0.64-0.70 sRGB) to lift softly off darker terracotta dunes without glowing.
+	float3 SnowAlbedo = float3(0.14f, 0.155f, 0.175f);
+	float3 SandAlbedo = float3(0.32f, 0.245f, 0.15f);
+	float3 BaseAlbedo = lerp(SnowAlbedo, SandAlbedo, SandBlend);
+
+	float FogLuma = clamp(dot(FogTint, float3(0.299f, 0.587f, 0.114f)), 0.06f, 0.36f);
+	float3 AmbientLit = BaseAlbedo * lerp(0.62f, 1.08f, saturate(FogLuma * 2.4f));
+	float3 SunLit = BaseAlbedo * clamp(SunColor, float3(0.15f, 0.15f, 0.15f), float3(1.0f, 1.0f, 1.0f)) * 1.18f;
+
+	float3 ViewDelta = WorldPosCm - CameraPosCm;
+	float ViewLen = max(length(ViewDelta), 1.0f);
+	float3 ViewDir = ViewDelta / ViewLen;
+	float3 SunDir = length(SunDirection) > 0.001f ? normalize(SunDirection) : float3(0.0f, 0.0f, 1.0f);
+	float ForwardScatter = pow(saturate(dot(ViewDir, SunDir)), 4.0f) * (1.0f - NightBlend * 0.85f);
+
+	float3 LinearColor = lerp(AmbientLit, SunLit, lerp(0.22f, 0.38f, SandBlend) * (1.0f - NightBlend));
+	LinearColor += BaseAlbedo * (ForwardScatter * lerp(0.32f, 0.34f, SandBlend));
+	LinearColor *= lerp(1.0f, 0.14f, NightBlend);
+
+	// Display-referred ACES filmic + sRGB + PreExposure cancel for MTP_AfterMotionBlur.
+	float3 X = max(float3(0.0f, 0.0f, 0.0f), LinearColor);
+	float3 Filmic = (X * (2.51f * X + 0.03f)) / (X * (2.43f * X + 0.59f) + 0.14f);
+	OutDisplayColor = pow(saturate(Filmic), 1.0f / 2.2f) * View.OneOverPreExposure;
+	OutOpacity = Alpha;
+}

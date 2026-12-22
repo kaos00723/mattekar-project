@@ -1,7 +1,11 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcBridgeInputTestAccess.h"
+#include "AcHudLayoutTestViewport.h"
+#include "GameFramework/PlayerInput.h"
+#include "InputKeyEventArgs.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "UObject/StrongObjectPtr.h"
 
 THIRD_PARTY_INCLUDES_START
@@ -77,5 +81,57 @@ bool FAcNativeViewHeldInputTest::RunTest(const FString& Parameters)
 		Input->GetHeldButtonMaskForDiagnostics(), uint32(0));
 	return true;
 }
+
+#if PLATFORM_WINDOWS && WITH_EDITOR
+// #9209: a view switch carries a held movement key only while the OS says it is down. A key the engine alone saw is not
+// held (#7746), unless a diagnostic that injected it says what the OS would have.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcViewSwitchPhysicalHoldTest, "Mattekar.Input.ViewSwitchCarriesPhysicalHold",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcViewSwitchPhysicalHoldTest::RunTest(const FString& Parameters)
+{
+	using Access = FAcBridgeInputTestAccess;
+	FHudLayoutTestViewport Fixture;
+	APlayerController* Controller = Fixture.World->SpawnActor<APlayerController>();
+	if (!TestNotNull(TEXT("the world has a player"), Controller))
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { Controller->Destroy(); };
+	Controller->InitInputSystem();
+	if (!TestNotNull(TEXT("with its player input"), Controller->PlayerInput.Get()))
+	{
+		return false;
+	}
+	TStrongObjectPtr<UAcBridgeInput> Input(NewObject<UAcBridgeInput>());
+	Access::SetBoundPlayerController(*Input, Controller);
+	// A bound key nobody holds at the test machine's keyboard.
+	const FKey Key = EKeys::LeftAlt;
+	const int32 Forward = Access::AddBinding(*Input, TEXT("move.forward"), Key);
+	Controller->PlayerInput->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Pressed, 1.0f));
+	Controller->PlayerInput->ProcessInputStack(TArray<UInputComponent*>(), 1.0f / 60.0f, false);
+	TestTrue(TEXT("PlayerInput holds the key"), Controller->IsInputKeyDown(Key));
+
+	Access::Press(*Input, Forward);
+	TestEqual(TEXT("the key walks"), Access::HeldButtons(*Input), uint32(AC_IN_FORWARD));
+	Access::SwitchView(*Input);
+	TestEqual(TEXT("a key Windows reads up does not walk on through a switch"), Access::HeldButtons(*Input), 0u);
+
+	Input->SetDiagnosticPhysicalKeyHeld(Key, true);
+	Access::Press(*Input, Forward);
+	for (int32 Switch = 0; Switch < 2; ++Switch)
+	{
+		Access::SwitchView(*Input);
+		Access::ReconcileReleaseGate(*Input);
+		TestEqual(TEXT("a held key walks on through each switch"), Access::HeldButtons(*Input), uint32(AC_IN_FORWARD));
+	}
+	Input->SetDiagnosticPhysicalKeyHeld(Key, false);
+	Access::ReconcileReleaseGate(*Input);
+	TestFalse(TEXT("its release opens the gate"), Access::IsAwaitingRelease(*Input, Key));
+	Access::SwitchView(*Input);
+	TestEqual(TEXT("and the next switch asks Windows again"), Access::HeldButtons(*Input), 0u);
+	return true;
+}
+#endif
 
 #endif

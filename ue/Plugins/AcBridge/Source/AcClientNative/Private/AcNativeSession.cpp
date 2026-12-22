@@ -64,7 +64,6 @@ static TAutoConsoleVariable<FString> CVarRynthPlugins(TEXT("ac.Native.RynthPlugi
 
 DEFINE_LOG_CATEGORY(LogAcNativeSession);
 
-static constexpr double SocketPollCeilingSeconds = 0.025;
 static void AppendWord(std::vector<uint8_t>& Bytes, uint32 Value)
 {
 	for (uint32 Shift = 0; Shift < 32; Shift += 8)
@@ -108,10 +107,10 @@ static AcCore::FTransportEndpoint ToEndpoint(const FInternetAddr& Address)
 		static_cast<uint8>(Ip >> 8), static_cast<uint8>(Ip)}, static_cast<uint16>(Address.GetPort())};
 }
 
-static uint32 ReadInstalledPortalIteration(const FString& DatDirectory)
+static bool HasDarkDestinyDats(const FString& DatDirectory)
 {
-	return DatDirectory.IsEmpty() ? 0u
-		: AcCore::ReadInstalledDatIteration(std::filesystem::path(*(DatDirectory / TEXT("client_portal.dat"))));
+	return !DatDirectory.IsEmpty() &&
+		AcCore::IsDarkDestinyPortalDat(std::filesystem::path(*(DatDirectory / TEXT("client_portal.dat"))));
 }
 
 FAcNativeSessionWorker::FAcNativeSessionWorker(ISocketSubsystem& InSockets, const FString& InHost, uint16 InPort,
@@ -119,7 +118,7 @@ FAcNativeSessionWorker::FAcNativeSessionWorker(ISocketSubsystem& InSockets, cons
 	const FString& InOverlaySourceKey)
 	: Sockets(InSockets), Host(InHost), Port(InPort),
 	  ClientRules(AcCore::FindClientRuleProfile(TCHAR_TO_UTF8(*InHost), InPort,
-		  ReadInstalledPortalIteration(InDatDirectory))),
+		  HasDarkDestinyDats(InDatDirectory))),
 	  Account(InAccount), DatDirectory(InDatDirectory), OverlaySourceKey(InOverlaySourceKey),
 	  bDecalEndpoint(bInDecalEndpoint), Password(MoveTemp(InOutPassword))
 {
@@ -225,6 +224,10 @@ uint32 FAcNativeSessionWorker::Run()
 			Decal->PublishGameClock(PumpTime + *ServerClockOffset);
 		}
 		PumpRequests(PumpTime);
+		if (std::optional<std::vector<uint8_t>> LoginComplete = TakeInitialLoginComplete(PumpTime))
+		{
+			ConfirmEnterWorld(std::move(*LoginComplete));
+		}
 		if (RynthLink)
 		{
 			PumpRynthLink(PumpTime);
@@ -239,7 +242,7 @@ uint32 FAcNativeSessionWorker::Run()
 		{
 			Wake = FMath::Min(Wake, SmartBoxFrames.GetDeadline());
 		}
-		const double WaitSeconds = FMath::Clamp(Wake - FPlatformTime::Seconds(), 0.0, SocketPollCeilingSeconds);
+		const double WaitSeconds = FMath::Clamp(Wake - FPlatformTime::Seconds(), 0.0, GetSocketPollSeconds(PumpTime));
 		int32 Size = 0;
 		if (Socket->Wait(ESocketWaitConditions::WaitForRead, FTimespan::FromSeconds(WaitSeconds)) &&
 			Socket->RecvFrom(Buffer.data(), static_cast<int32>(Buffer.size()), Size, Source.Get()) && Size > 0)

@@ -147,7 +147,8 @@ public:
 	bool CopyVendor(uint32& InOutRevision, AcVendorSnapshot& Out) const;
 	bool CopyVendorStage(FAcNativeVendorStageView& InOut);
 	uint64 EditVendorStage(const FAcNativeVendorStageEdit& Edit);
-	bool CopyTrade(uint32& InOutRevision, AcTradeSession& Out, uint32& OutCompletionCount) const;
+	bool CopyTrade(uint32& InOutRevision, AcTradeSession& Out, TArray<AcInventoryNode>& OutSelfItems,
+		TArray<AcInventoryNode>& OutPartnerItems, uint32& OutCompletionCount) const;
 	bool CopyChess(uint32& InOutRevision, AcMiniGameSession& Out) const;
 	bool CopyBarber(uint32& InOutRevision, FAcNativeBarberState& Out) const;
 	bool RequestBarber(AcBarberRequest Request, uint32& OutSequence);
@@ -330,6 +331,7 @@ private:
 	void ExpireAbandonHouseQuery(double Now);
 	void SettleAbandonQuestion(uint64 RequestId, uint32 ResultState, uint32 ResultError);
 	bool ConfirmItemUse(const FAcNativeInventoryCommand& Command);
+	void ObserveCastOutsideMagic(const AcCore::FInboundMessage& Message);
 	struct FClientQuestion
 	{
 		EAcNativeClientQuestionAction Action = EAcNativeClientQuestionAction::Suicide;
@@ -363,6 +365,11 @@ private:
 	/** Worker thread: counts a refused plugin inventory intent; true when it starts a run and should be shown. */
 	bool NoteDecalInventoryRefusal(const AcCore::FInventoryIntent& Intent, AcCore::EInventoryRefusal Refusal, double Now);
 	void PumpDecalAction(double Now);
+	/**
+	 * The longest one pass waits for the socket. The Decal plugin host waits for each answer on the thread its plugins
+	 * run on, and its requests come in bursts, so a pass soon after one is short (#9032).
+	 */
+	double GetSocketPollSeconds(double Now) const { return Now - LastDecalRequestTime < 0.05 ? 0.002 : 0.025; }
 	void PublishServerChatLocked(FAcNativeUiEvent Event, const uint8* Data, size_t Size, double Now);
 	void PublishResolvedServerChatLocked(FAcNativeUiEvent Event);
 	AcDecal::EResult AnswerServerChatOffer(const AcDecal::FRequest& Request, double Now);
@@ -445,6 +452,7 @@ private:
 	AcCore::RynthLink::EActionStatus RunRynthAttack(const AcCore::RynthLink::FAction& Action, double Now);
 	AcCore::RynthLink::EActionStatus RunRynthChat(const AcCore::RynthLink::FAction& Action);
 	AcCore::RynthLink::EActionStatus RunRynthSalvage(const AcCore::RynthLink::FAction& Action, double Now);
+	AcCore::RynthLink::EActionStatus RunRynthAdvance(const AcCore::RynthLink::FAction& Action, double Now);
 	AcCore::RynthLink::EActionStatus RunRynthInventory(const AcCore::FInventoryIntent& Intent, double Now);
 	AcCore::RynthLink::EActionStatus SendRynthCombat(uint32 ActionType, double Now);
 	// True when an outgoing use or cast is one Rynth asked for (sent inside RunRynthAction), not the player's own.
@@ -592,7 +600,7 @@ private:
 	// UpdateMutex protects the UI event cursor and its ring.
 	void AppendUiEvent(FAcNativeUiEvent Event);
 	void SendEnterWorld();
-	std::optional<std::vector<uint8_t>> TakeInitialLoginComplete();
+	std::optional<std::vector<uint8_t>> TakeInitialLoginComplete(double Now);
 	void ConfirmEnterWorld(std::vector<uint8_t> LoginComplete);
 	void LoadAllegianceTitles();
 	void ConfigureOriginalViewTextureDetail(uint32 ProductId);
@@ -748,6 +756,7 @@ private:
 	// Long enough for the sidecar to pick a line up (it acknowledges, or answers a quick plugin), short
 	// enough that ordinary chat does not feel slow when no sidecar is running.
 	static constexpr double ChatOfferSeconds = 0.3;
+	double LastDecalRequestTime = -1.0; // transport thread
 	// The pickup window while the plugin host is answering offers (#8062): a plugin's own window message
 	// can hold the sidecar's thread for about two seconds, and a line released meanwhile reaches the server
 	// before its plugin sees it. Retail's parser runs in the client's input path, so a slow plugin delays
@@ -792,6 +801,9 @@ private:
 	bool bLogoffConfirmed = false;
 	bool bAwaitingLogoff = false;
 	bool bInitialLoginCompleteTaken = false;
+	// With the owned item lists unread, entry waits until no item has arrived for a moment (TakeInitialLoginComplete).
+	size_t UnreadItemsSeen = 0;
+	double UnreadItemsSettleAt = 0.0;
 
 	std::atomic<bool> bCloseRequested{false};
 	// #8338: the close is the application's exit, so it repeats the logoff and closes after QuitFlushSeconds.
@@ -1092,6 +1104,8 @@ private:
 	double SpellDeadline = 0.0;
 	// Worker thread: the last spell sent, until a UseDone ends it, so the log pairs each cast with its outcome.
 	uint32 CastAwaitingDone = 0;
+	// Worker thread: that spell was sent outside magic mode and the server has shown no sign of casting it.
+	bool bCastIgnoredOutsideMagic = false;
 	// Worker thread: the player's cast waiting for its magic stance to be sent, and the selection it was queued at.
 	TOptional<FAcNativeCastCommand> HeldSpellCast;
 	uint32 HeldSpellCastSelection = 0;
@@ -1131,14 +1145,22 @@ private:
 	// The game thread queues one advance. The game pump quotes, sends and reconciles it under UpdateMutex.
 	struct FPendingCharacterAdvance
 	{
+		// RequestId 0: Rynth's (RunRynthAdvance), which was answered when sent and publishes no result.
 		FAcNativeCharacterAdvanceRequest Request;
 		uint32 Sequence = 0;
 		std::optional<AcCore::FCharacterAdvanceQuote> SentQuote;
-		uint64 BeforeXp = 0;
-		uint32 BeforeCredits = 0;
 		double Deadline = 0.0;
 	};
 	TOptional<FPendingCharacterAdvance> PendingCharacterAdvance;
+	// The invested XP a target reaches once the Decal plugins' raises of it land, by action and target.
+	struct FDecalAdvance
+	{
+		uint64 ExpectedXp = 0;
+		double SentAt = 0.0;
+		// The target when the last of them went.
+		AcCore::FCharacterAdvanceProgress Before;
+	};
+	TMap<TPair<uint32, uint32>, FDecalAdvance> DecalAdvances;
 	FAcNativeCharacterAdvanceResult CharacterAdvanceResult;
 	uint32 CharacterAdvanceSequence = 0;
 	std::optional<AcCore::FPlayerStateActions> PlayerState;
@@ -1171,6 +1193,7 @@ private:
 	AcMiniGameSession ChessSnapshot{};
 	TUniquePtr<AcCore::FDatContainer> BarberPortal;
 	AcCore::FBarberCatalog BarberCatalog;
+	AcCore::FBarberAppearance BarberServerAppearance; // As the barber opened with it.
 	AcCore::FBarberAppearance BarberAppearance;
 	FAcNativeBarberState Barber;
 	FAcNativeBarberState BarberSnapshot; // UpdateMutex

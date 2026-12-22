@@ -21,7 +21,7 @@ namespace AcCore
 	{
 		return ReadPackedText(Reader, OutHit.OtherName)
 			&& Reader.ReadU32(OutHit.DamageType)
-			&& Reader.ReadF64(OutHit.HealthFraction)
+			&& Reader.ReadF64(OutHit.DamageFraction)
 			&& Reader.ReadI32(OutHit.DamageAmount)
 			&& (!bIsDefender || Reader.ReadI32(OutHit.HitPart.emplace()))
 			&& Reader.ReadI32(OutHit.WireCritical)

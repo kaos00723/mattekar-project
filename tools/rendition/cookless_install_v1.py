@@ -123,13 +123,35 @@ def _receipt_content_id(receipt: Path, key: dict) -> str | None:
         return None
 
 
+def _usable_work_directory(work: Path, cache_root: Path) -> Path:
+    """The Local assembly work area: work itself, unless this account cannot rewrite it (left by an
+    elevated run, #9055). It is then moved aside, or a fresh folder beside it is used; a later run
+    removes either leftover. Its files are rebuilt each run, so nothing is lost."""
+    dat_source.sweep_set_aside(cache_root)
+    for leftover in cache_root.glob("local-work-*"):
+        shutil.rmtree(leftover, ignore_errors=True)
+    try:
+        if work.is_dir():
+            dat_source.require_writable_directory(work)
+            for child in work.iterdir():
+                if child.is_file():
+                    os.close(os.open(child, os.O_RDWR | getattr(os, "O_BINARY", 0)))
+        return work
+    except OSError as error:
+        print(f"[cookless] {work} cannot be rewritten ({error}); using a fresh work folder", flush=True)
+    if dat_source.set_aside(work):
+        work.mkdir(parents=True, exist_ok=True)
+        return work
+    return dat_source.new_unique_directory(cache_root, "local-work-")
+
+
 def _prepare_local_set(repo: Path, content_root: Path, base_id: str,
                        cache_root: Path | None = None, source_key: str | None = None) -> str:
     """Activate a zero-container Local set against an already-installed Base. ``cache_root``
     (the ADR 0047 cache folder) holds the loose export corpora and the assembly work area instead of the
     toolchain's ue tree."""
     staged_paks = content_root / "Paks"
-    work = (cache_root / "local-work" if cache_root is not None
+    work = (_usable_work_directory(cache_root / "local-work", cache_root) if cache_root is not None
             else repo / "ue" / "Saved" / "Rendition" / "CCooklessRouteInstall")
     loose_root = (cache_root / "AcAssets" if cache_root is not None
                   else repo / "ue" / "Content" / "AcAssets")

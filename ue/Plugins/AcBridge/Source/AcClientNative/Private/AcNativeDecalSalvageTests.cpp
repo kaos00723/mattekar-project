@@ -78,6 +78,52 @@ bool FAcNativeDecalSalvageTest::RunTest(const FString&)
 	return true;
 }
 
+// #9048: retail's salvage list has no limit; the bridge's request holds AC_CRAFTING_MAX_ITEMS.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeSalvageLargeBatchTest,
+	"Mattekar.NativeCore.Gameplay.SalvageLargeBatch", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeSalvageLargeBatchTest::RunTest(const FString&)
+{
+	using Access = FAcNativeDecalSessionTestAccess;
+	using AcDecal::EAction;
+	using AcDecal::EResult;
+	Access::FLoopbackSession Session;
+	if (!TestTrue(TEXT("native transport and pipe open"), Access::OpenLoopbackSession(Session)))
+	{
+		return false;
+	}
+	const TUniquePtr<FAcNativeSessionWorker>& Worker = Session.Worker;
+	Access::SalvageInbound(*Worker, {AcCore::CreatePlayerMessageType, Access::Player});
+	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 1, 0x0226, 0});
+	constexpr uint32 Tool = 0x80001230;
+	constexpr uint32 First = 0x80002000;
+	constexpr uint32 Count = AC_CRAFTING_MAX_ITEMS + 6u;
+	uint32 Sequence = 2;
+	Access::SalvageInbound(*Worker, {AcCore::CreateObjectMessageType, Tool, 0x11, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0x20000000, 0});
+	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, Sequence++, 0x0022, Tool, Access::Player, 0, 0});
+	TestTrue(TEXT("the Ust opens"), Access::Exchange(*Worker, EAction::UseItem, Access::Player, Tool) == EResult::Succeeded);
+	const uint32 Generation = Worker->CopySalvagePanel().Generation;
+	for (uint32 Item = First; Item < First + Count; ++Item)
+	{
+		Access::SalvageInbound(*Worker, {AcCore::CreateObjectMessageType, Item, 0x11, 0, 0, 0, 0, 0, 0, 0,
+			0x81000000, 0, 0, 1, 0, 0x40A00000, 58});
+		Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, Sequence++, 0x0022, Item, Access::Player, 0, 0});
+		FString Reason;
+		if (!Worker->EditSalvage(Generation, Item, true, false, Reason))
+		{
+			AddError(FString::Printf(TEXT("item %u was refused: %s"), Item - First + 1u, *Reason));
+			return false;
+		}
+	}
+	TestEqual(TEXT("every item is staged"), Worker->CopySalvagePanel().StagedItems.Num(), static_cast<int32>(Count));
+	Access::Exchange(*Worker, EAction::SalvagePanelSalvage, Access::Player, 0);
+	Access::PumpGameplay(*Worker);
+	TestEqual(TEXT("one salvage goes out"), Worker->GetGameplayStatus().LastActionSequence, 1u);
+	TestTrue(TEXT("with all of them"), Worker->CopySalvagePanel().StagedItems.IsEmpty());
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeDecalSalvageUnansweredTest,
 	"Mattekar.NativeCore.Gameplay.DecalSalvageUnanswered", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

@@ -51,6 +51,18 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(ci_changes.select_jobs(["datpipe/Exporter.Skeletal.cs"])["activation"])
         self.assertFalse(ci_changes.select_jobs(["tests/terrain/README.md"])["terrain"])
 
+    def test_what_the_decal_host_compiles_selects_its_build(self):
+        for path in ("tools/decal_plugin_host/CharacterNotifications.h",
+                     "ue/Plugins/AcBridge/Source/AcClientCore/Public/AcCore/AcCommunicationEvents.h",
+                     "shared/include/ac_decal_overlay.h", "re/offsets/decal-tank-frame.h"):
+            with self.subTest(path=path):
+                self.assertTrue(ci_changes.select_jobs([path])["decal_host"])
+        for path in ("ue/Plugins/AcBridge/Source/AcBridge/Private/AcFeedback.cpp",
+                     "ue/Plugins/AcBridge/Source/AcClientCore/AcClientCore.Build.cs",
+                     "tools/decal_plugin_host/README.md"):
+            with self.subTest(path=path):
+                self.assertFalse(ci_changes.select_jobs([path])["decal_host"])
+
     def gates(self, *, comparison=None, error=None, base="a" * 40, pull_request=True,
               runs=None, merge_commit="", commits=None, artifacts=(), pr_runs=None):
         """Run the CLI against canned GitHub responses and return the gates it wrote.

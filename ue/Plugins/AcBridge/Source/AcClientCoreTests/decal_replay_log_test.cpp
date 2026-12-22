@@ -242,6 +242,28 @@ namespace
 		assert((Log.Sequences() == std::vector<uint32_t>{Recreated, Fresh}));
 	}
 
+	// #9099: the session's simulated ethereal bit for an object (notice kinds 6 and 7). The sidecar keeps the latest
+	// for the object instance it has: a same-instance create keeps it, a new instance or a removal drops it.
+	void TestSimulatedEthereal()
+	{
+		constexpr uint32_t Door = 0x80000001;
+		FLog Log;
+		// Nothing to keep for an object the sidecar does not have.
+		Log.Observe(Notice, Words({6, Door}));
+		assert(Log.Sequences().empty());
+		const uint32_t Created = Log.Observe(In, Create(Door, 2));
+		Log.Observe(Notice, Words({6, Door}));
+		const uint32_t Solid = Log.Observe(Notice, Words({7, Door}));
+		assert((Log.Sequences() == std::vector<uint32_t>{Created, Solid}));
+		const uint32_t Refreshed = Log.Observe(In, Create(Door, 2));
+		assert((Log.Sequences() == std::vector<uint32_t>{Solid, Refreshed}));
+		const uint32_t Recreated = Log.Observe(In, Create(Door, 3));
+		assert((Log.Sequences() == std::vector<uint32_t>{Recreated}));
+		Log.Observe(Notice, Words({6, Door}));
+		Log.Observe(In, Words({DeleteObjectMessageType, Door, 3}));
+		assert(Log.Sequences().empty());
+	}
+
 	void TestLists()
 	{
 		constexpr uint32_t Chest = 0x80000009;
@@ -355,6 +377,7 @@ int main()
 	AcCore::TestInstances();
 	AcCore::TestForgottenObjects();
 	AcCore::TestStates();
+	AcCore::TestSimulatedEthereal();
 	AcCore::TestLists();
 	AcCore::TestStampsAndVendor();
 	AcCore::TestOverflow();

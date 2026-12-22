@@ -67,7 +67,7 @@ WETLAND_BARK = ('temperate-wetland-bark',)
 # The flowering bushes (0x020007A2/A3/A4) and shared mound master (0x02001293/94).
 BLOOM_BUSHES = ('temperate-low-bush', 'temperate-violet-bush', 'temperate-gold-bush', 'flowering-mounds')
 # The tall fern (M_ForestTallFern), worn by the biome fern clumps and the scenery world fern.
-FERNS = ('forest-tall-fern',)
+FERNS = ('forest-tall-fern', 'temperate-giant-fern')
 # The shrub-stones brush's fronds (M_temperate_world_fern, 0x0200035F, #8578): they stay in place and frost and brown
 # in Winter. The brush has no clump role and its stone is a separate master.
 FROSTED_BRUSH = ('temperate-world-fern',)
@@ -428,7 +428,7 @@ float L=dot(Surface,float3(0.2126,0.7152,0.0722));
     }
     float Facing=smoothstep(.35,.92,Parameters.TangentToWorld[2].z);
     float Catch=Facing*Leaf*smoothstep(.62,.82,Noise+.075*Fold+.06*T);
-    return lerp(Surface,lerp(Bracken,float3(.72,.77,.82),Catch*.8),W);
+    return lerp(Surface,lerp(Bracken,float3(.72,.77,.82),Catch*FROST_GAIN),W*DIEBACK_GAIN);
 }
 float3 Dead=lerp(L*float3(1.55,1.18,0.70),float3(0.20,0.15,0.09),lerp(0.62,0.45,Allow));
 // A fern the guard keeps (Allow 0: it collides) stays a dark, dormant clump with only a light frost, so it reads
@@ -532,7 +532,11 @@ def winter_fern(material):
     allow.set_editor_property('use_custom_primitive_data', True)
     allow.set_editor_property('primitive_data_index', VANISH_PERMISSION_INDEX)
     source, output = root_input(material, unreal.MaterialProperty.MP_BASE_COLOR)
-    color = custom_node(material, FERN_DIEBACK, FERN_COLOR_CODE,
+    # Keep the longer giant pinnae legible through the winter coat.
+    giant = material.get_name() == 'M_GiantFern'
+    code = FERN_COLOR_CODE.replace('FROST_GAIN', '.55' if giant else '.8')
+    code = code.replace('DIEBACK_GAIN', '.72' if giant else '1.')
+    color = custom_node(material, FERN_DIEBACK, code,
                         [('Surface', source, output), ('Winter', weight, ''), ('Position', position, ''),
                          ('Origin', origin, ''), ('UpPoint', up_point, ''), ('Autumn', autumn, ''),
                          ('Role', role, ''), ('ClumpStand', stand, ''), ('WorldStand', world, ''),

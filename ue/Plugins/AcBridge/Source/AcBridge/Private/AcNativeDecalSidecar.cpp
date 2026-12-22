@@ -29,6 +29,22 @@ static constexpr const TCHAR* SidecarUnbounded = TEXT("2147483647");
 // Startup exit codes from Bootstrap.cpp and ManagedStartup.cs.
 static constexpr int32 MissingManagedHostExitCode = 10;
 static constexpr int32 DecalInstallationFailureExitCode = 11;
+#if PLATFORM_WINDOWS
+// The host's plugins run on the thread that writes, and wait while the pipe is full. The default 4 KB holds a burst
+// of log lines to 4 KB a game frame (#9033).
+static constexpr DWORD OutputPipeBytes = 256 * 1024;
+#endif
+
+bool FAcDecalHostRestartPolicy::Allow(double StartedAt, double Now)
+{
+	Restarts.RemoveAll([Now](double Time) { return Now - Time >= WindowSeconds; });
+	if (Now - StartedAt < HealthySeconds || Restarts.Num() >= MaximumInWindow)
+	{
+		return false;
+	}
+	Restarts.Add(Now);
+	return true;
+}
 
 FAcNativeDecalSidecar::~FAcNativeDecalSidecar()
 {
@@ -108,11 +124,13 @@ bool FAcNativeDecalSidecar::Start(const FString& Endpoint)
 	{
 		return Refuse(TEXT("This install has no Decal plugin host, so Decal plugins won't load."));
 	}
-	if (!FPlatformProcess::CreatePipe(ReadPipe, WritePipe))
+#if PLATFORM_WINDOWS
+	SECURITY_ATTRIBUTES Inherited{sizeof(SECURITY_ATTRIBUTES), nullptr, true};
+	if (!CreatePipe(&ReadPipe, &WritePipe, &Inherited, OutputPipeBytes) ||
+		!SetHandleInformation(ReadPipe, HANDLE_FLAG_INHERIT, 0))
 	{
 		return Refuse(TEXT("Could not create the Decal plugin host's output pipe."));
 	}
-#if PLATFORM_WINDOWS
 	const FString StopName = FString(AcDecal::StopPrefix) + Endpoint;
 	StopEvent = CreateEventW(nullptr, true, false, *StopName);
 	if (!StopEvent)
@@ -148,6 +166,8 @@ bool FAcNativeDecalSidecar::Start(const FString& Endpoint)
 		return false;
 	}
 	StopDeadline.Reset();
+	StartTime = FPlatformTime::Seconds();
+	bUnexpectedExit = false;
 	Exit = EExit::Running;
 	ExitCode = 0;
 	bAnnouncedInstallationFailure = false;
@@ -230,12 +250,52 @@ void FAcNativeDecalSidecar::DrainOutput()
 	{
 		return;
 	}
-	PartialLine += FPlatformProcess::ReadPipe(ReadPipe);
-	int32 Break = INDEX_NONE;
-	while (PartialLine.FindChar(TEXT('\n'), Break))
+	ConsumeOutput(FPlatformProcess::ReadPipe(ReadPipe), FPlatformTime::Seconds());
+}
+
+void FAcNativeDecalSidecar::ConsumeOutput(FStringView Output, double Now)
+{
+	if (Now - LineWindowStart >= 1.0)
 	{
-		LogLine(PartialLine.Left(Break));
-		PartialLine.RightChopInline(Break + 1);
+		ReportLeftOutLines();
+		LineWindowStart = Now;
+		LinesInWindow = 0;
+	}
+	while (!Output.IsEmpty())
+	{
+		int32 Break = INDEX_NONE;
+		const bool bWholeLine = Output.FindChar(TEXT('\n'), Break);
+		const FStringView Piece = bWholeLine ? Output.Left(Break) : Output;
+		PartialLine += Piece.Left(MaximumLineCharacters - PartialLine.Len());
+		if (!bWholeLine)
+		{
+			return;
+		}
+		Output.RightChopInline(Break + 1);
+		// A few places are kept for the host's own crash line, which says why the host ended.
+		const int32 Reserve = PartialLine.StartsWith(TEXT("Decal plugin host "), ESearchCase::CaseSensitive)
+			? ReservedLinesPerSecond : 0;
+		if (LinesInWindow < MaximumLinesPerSecond + Reserve)
+		{
+			++LinesInWindow;
+			LogLine(PartialLine);
+		}
+		else
+		{
+			++LinesLeftOut;
+			NoteHostState(PartialLine.TrimEnd());
+		}
+		PartialLine.Reset();
+	}
+}
+
+void FAcNativeDecalSidecar::ReportLeftOutLines()
+{
+	if (LinesLeftOut > 0)
+	{
+		UE_LOG(LogAcDecalHost, Warning, TEXT("Left out %d Decal plugin host lines: it wrote more than %d in a second."),
+			LinesLeftOut, MaximumLinesPerSecond);
+		LinesLeftOut = 0;
 	}
 }
 
@@ -249,13 +309,18 @@ void FAcNativeDecalSidecar::LogLine(const FString& Line)
 	}
 	UE_LOG(LogAcDecalHost, Log, TEXT("%s"), *Trimmed);
 	RecordReportLine(Trimmed);
+	NoteHostState(Trimmed);
+}
+
+void FAcNativeDecalSidecar::NoteHostState(const FString& Line)
+{
 	// A feedback report names what failed to load (UMattekarFeedbackSubsystem's decal_failed tag).
 	FString Name;
-	if (!bEarlierLoginHost && ParseFailedComponent(Trimmed, Name))
+	if (!bEarlierLoginHost && ParseFailedComponent(Line, Name))
 	{
 		FailedComponents.AddUnique(MoveTemp(Name));
 	}
-	if (!bEarlierLoginHost && Trimmed == TEXT("Decal sidecar startup blocked by Wine address layout"))
+	if (!bEarlierLoginHost && Line == TEXT("Decal sidecar startup blocked by Wine address layout"))
 	{
 		bWineAddressConflict = true;
 	}
@@ -296,6 +361,7 @@ void FAcNativeDecalSidecar::BeginLogin()
 	ReportLinesOmitted = 0;
 	Exit = EExit::NeverStarted;
 	ExitCode = 0;
+	bUnexpectedExit = false;
 	bWineAddressConflict = false;
 	bAnnouncedWineAddressConflict = false;
 	// A host still exiting from the earlier login is reaped as before, but reports nothing into this one.
@@ -384,6 +450,7 @@ void FAcNativeDecalSidecar::Reap()
 		LogLine(PartialLine);
 		PartialLine.Reset();
 	}
+	ReportLeftOutLines();
 	int32 ReturnCode = 0;
 	const bool bExitCode = !FPlatformProcess::IsProcRunning(Process) && FPlatformProcess::GetProcReturnCode(Process, &ReturnCode);
 	if (bExitCode)
@@ -396,6 +463,9 @@ void FAcNativeDecalSidecar::Reap()
 	{
 		Exit = bExitCode ? EExit::Exited : EExit::Unknown;
 		ExitCode = ReturnCode;
+		// The installation failures and the Wine conflict have notices of their own (Tick), and no restart helps them.
+		bUnexpectedExit = bExitCode && ReturnCode != 0 && !StopDeadline && !bWineAddressConflict
+			&& ReturnCode != MissingManagedHostExitCode && ReturnCode != DecalInstallationFailureExitCode;
 	}
 	bEarlierLoginHost = false;
 	FPlatformProcess::CloseProc(Process);

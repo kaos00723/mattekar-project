@@ -1155,21 +1155,23 @@ bool FAcNativeDecalTradeAcceptanceTest::RunTest(const FString&)
 
 	uint32 Revision = 0;
 	AcTradeSession Snapshot{};
+	TArray<AcInventoryNode> SelfItems;
+	TArray<AcInventoryNode> PartnerItems;
 	uint32 CompletionCount = 0;
-	TestTrue(TEXT("initial open trade snapshot reads"), Worker->CopyTrade(Revision, Snapshot, CompletionCount));
+	TestTrue(TEXT("initial open trade snapshot reads"), Worker->CopyTrade(Revision, Snapshot, SelfItems, PartnerItems, CompletionCount));
 	TestEqual(TEXT("trade starts unaccepted"), Snapshot.flags & AC_TRADE_SESSION_ACCEPTED, 0u);
 
 	TestTrue(TEXT("Decal TradeAccept sends and succeeds"),
 		Access::Exchange(*Worker, EAction::TradeAccept, Access::Player, 0) == EResult::Succeeded);
 	TestTrue(TEXT("Decal TradeAccept advances trade revision without server echo"),
-		Worker->CopyTrade(Revision, Snapshot, CompletionCount));
+		Worker->CopyTrade(Revision, Snapshot, SelfItems, PartnerItems, CompletionCount));
 	TestTrue(TEXT("Decal TradeAccept marks local trade accepted immediately"),
 		(Snapshot.flags & AC_TRADE_SESSION_ACCEPTED) != 0u);
 
 	TestTrue(TEXT("Decal TradeDecline sends and succeeds"),
 		Access::Exchange(*Worker, EAction::TradeDecline, Access::Player, 0) == EResult::Succeeded);
 	TestTrue(TEXT("Decal TradeDecline advances trade revision without server echo"),
-		Worker->CopyTrade(Revision, Snapshot, CompletionCount));
+		Worker->CopyTrade(Revision, Snapshot, SelfItems, PartnerItems, CompletionCount));
 	TestEqual(TEXT("Decal TradeDecline clears local trade acceptance immediately"),
 		Snapshot.flags & AC_TRADE_SESSION_ACCEPTED, 0u);
 	return true;
@@ -1202,10 +1204,17 @@ bool FAcNativeDecalCastAnswersOnSendTest::RunTest(const FString&)
 	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 1, 0x13, 2, 1, 0x00010001, 0x44, 0, 0x100,
 		Access::Player, 0x00010001, SpellId, 0x40000000, 0, 0, 0, 0, 0});
 
-	// #8665: ACE drops a cast outside magic mode with a bare UseDone, so the session refuses it with words instead.
-	TestEqual(TEXT("a cast in peace is refused before it is sent"),
-		Access::Exchange(*Worker, EAction::CastSpell, Access::Player, SpellId), EResult::Refused);
-	TestEqual(TEXT("the refusal says why in chat"), Access::LastNotice(*Worker),
+	// #9043: a cast in peace is the server's to decide. #8665: ACE drops it with a bare UseDone, so the session says why.
+	TestEqual(TEXT("a cast in peace is sent"),
+		Access::Exchange(*Worker, EAction::CastSpell, Access::Player, SpellId), EResult::Succeeded);
+	Access::SalvageInbound(*Worker, {0xF755, Access::Player, 1, 0x3F800000});
+	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 2, 0x01C7, 0});
+	TestEqual(TEXT("a server that casts it gets no notice"), Access::LastNotice(*Worker), FString());
+	TestEqual(TEXT("a second cast in peace is sent"),
+		Access::Exchange(*Worker, EAction::CastSpell, Access::Player, SpellId), EResult::Succeeded);
+	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 2, 0x01B8}); // A combat event that is not the cast's.
+	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, 2, 0x01C7, 0});
+	TestEqual(TEXT("a bare UseDone says why in chat"), Access::LastNotice(*Worker),
 		FString(TEXT("Enter magic combat mode before casting a spell.")));
 	// A held caster makes the stance key ask for magic. Until the combat pump sends it the player is not in magic, and
 	// a cast that reached the server first would be dropped: a plugin's is busy, the player's waits.

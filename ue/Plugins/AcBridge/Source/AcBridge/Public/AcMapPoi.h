@@ -56,7 +56,7 @@ public:
 	const TArray<FAcMapPoiRecord>& GetEffectiveRecords() const { return EffectiveRecords; }
 	const FString& GetUserPath() const { return UserPath; }
 	const FString& GetDiagnostic() const { return Diagnostic; }
-	bool IsUserWritable() const { return bUserWritable; }
+	bool IsUserWritable() const { return bUserWritable && !bUserUnreadable; }
 	/** The locations the user file adds or replaces (its deletions are not counted). */
 	int32 GetUserLocationCount() const;
 
@@ -93,4 +93,6 @@ private:
 	FString UserPath;
 	FString Diagnostic;
 	bool bUserWritable = false;
+	// The overlay exists but could not be loaded (nor its .lkg): saving stays off until a reload reads it.
+	bool bUserUnreadable = false;
 };

@@ -3,6 +3,7 @@
 #include "AcPreparedSounds.h"
 #include "Math/UnrealMathUtility.h"
 #include "Util/AcWeatherMath.h" // Mix32, the strike hash the weather domain already uses
+#include "Util/AcWindGust.h"
 
 TSharedPtr<const FAcWeatherSoundBank, ESPMode::ThreadSafe> FAcWeatherSoundBank::LoadShipped(FString& OutError)
 {
@@ -20,12 +21,30 @@ TSharedPtr<const FAcWeatherSoundBank, ESPMode::ThreadSafe> FAcWeatherSoundBank::
 	}
 	TSharedRef<FAcWeatherSoundBank, ESPMode::ThreadSafe> Bank = MakeShared<FAcWeatherSoundBank, ESPMode::ThreadSafe>();
 	int32 RainCount = 0;
+	int32 WindBreezeCount = 0;
+	int32 WindStormCount = 0;
+	int32 WindDesertCount = 0;
 	for (AcPreparedSounds::FSound& Sound : Sounds)
 	{
 		if (Sound.Role == TEXT("rain"))
 		{
 			Bank->Rain = MoveTemp(Sound.Data);
 			++RainCount;
+		}
+		else if (Sound.Role == TEXT("wind_breeze"))
+		{
+			Bank->WindBreeze = MoveTemp(Sound.Data);
+			++WindBreezeCount;
+		}
+		else if (Sound.Role == TEXT("wind_storm"))
+		{
+			Bank->WindStorm = MoveTemp(Sound.Data);
+			++WindStormCount;
+		}
+		else if (Sound.Role == TEXT("wind_desert"))
+		{
+			Bank->WindDesert = MoveTemp(Sound.Data);
+			++WindDesertCount;
 		}
 		else if (Sound.Role == TEXT("thunder_close"))
 		{
@@ -45,9 +64,10 @@ TSharedPtr<const FAcWeatherSoundBank, ESPMode::ThreadSafe> FAcWeatherSoundBank::
 			return nullptr;
 		}
 	}
-	if (RainCount != 1 || (Bank->ThunderClose.IsEmpty() && Bank->ThunderNear.IsEmpty() && Bank->ThunderFar.IsEmpty()))
+	if (RainCount != 1 || WindBreezeCount > 1 || WindStormCount > 1 || WindDesertCount > 1 ||
+		(Bank->ThunderClose.IsEmpty() && Bank->ThunderNear.IsEmpty() && Bank->ThunderFar.IsEmpty()))
 	{
-		OutError = TEXT("weather sound manifest needs exactly one rain bed and at least one thunder take");
+		OutError = TEXT("weather sound manifest needs one rain bed, at most one bed per wind role, and at least one thunder take");
 		return nullptr;
 	}
 	return Bank;
@@ -277,5 +297,57 @@ namespace AcWeatherAudio
 	float RainLowPassHz(float Shelter)
 	{
 		return FMath::Lerp(1400.0f, 20000.0f, 1.0f - FMath::Clamp(Shelter, 0.0f, 1.0f));
+	}
+
+	FAcWindVoiceMix ShapeWind(const FAcWindMixInput& Input)
+	{
+		FAcWindVoiceMix Out;
+		const float WindStrength = FMath::Clamp(Input.WindStrength, 0.0f, 1.0f);
+		constexpr float PeakAirSpeed = AcWindGust::SteadyAirCmPerSecond + AcWindGust::GustAirCmPerSecond;
+		const float GustNorm = FMath::Clamp(Input.GustAirSpeedCmPerSec / PeakAirSpeed, 0.0f, 1.0f);
+		const float EffectiveWind = FMath::Clamp(FMath::Max(WindStrength * 0.72f, GustNorm), 0.0f, 1.0f);
+		const float Rain = FMath::Clamp(Input.RainIntensity, 0.0f, 1.0f);
+		const float Snow = FMath::Clamp(Input.SnowIntensity, 0.0f, 1.0f);
+		const float Dust = FMath::Clamp(Input.DustActivity, 0.0f, 1.0f);
+		if (EffectiveWind <= 0.02f && Dust <= 0.02f && Snow <= 0.02f)
+		{
+			return Out;
+		}
+
+		// Travelling gust fronts breathe organic swells and lulls into the steady breeze bed,
+		// syncing audible wind surges 1:1 with foliage/grass waves and ground wisps.
+		const float GustSwell = FMath::Lerp(0.42f, 1.15f, GustNorm);
+		const float Blizzard = Input.bSnowClimate ? FMath::SmoothStep(0.35f, 0.85f, Snow) : 0.0f;
+		const float Gale = FMath::SmoothStep(0.60f, 0.96f, EffectiveWind);
+		const float StormRain = Input.bStormCapable ? FMath::SmoothStep(0.45f, 0.90f, Rain) * 0.85f : 0.0f;
+		const float StormFactor = FMath::Clamp(FMath::Max3(Blizzard, Gale, StormRain), 0.0f, 1.0f);
+
+		// Rain-soaked desert air yields to the rain + storm wind bed instead of dry desert wind.
+		const float DryDesertShare = Input.bDesertClimate
+			? (1.0f - FMath::SmoothStep(0.10f, 0.55f, Rain))
+			: 0.0f;
+		const float DesertShare = FMath::Clamp(FMath::Max(DryDesertShare, Dust), 0.0f, 1.0f);
+		// Defer the light breeze bed to UAcWinterAudio whenever Winter season already owns snow ambience,
+		// while still bringing in the heavy storm/blizzard bed during true gales and blizzards.
+		const float BreezeShare = Input.bWinterBedActive
+			? 0.0f
+			: (1.0f - DesertShare) * (1.0f - StormFactor * 0.65f);
+
+		const float Shelter = FMath::Clamp(Input.Shelter, 0.0f, 1.0f);
+		const float ShelterAtten = FMath::Lerp(1.0f, 0.22f, Shelter);
+		const float RainDuck = FMath::Lerp(1.0f, 0.65f, Rain);
+
+		// Calibrated beside rain.wav (max ~0.32) so wind stays atmospheric without fatiguing combat/music.
+		Out.BreezeVolume = BreezeShare * FMath::SmoothStep(0.14f, 0.85f, EffectiveWind) *
+			GustSwell * RainDuck * 0.30f * ShelterAtten;
+		Out.StormVolume = StormFactor * FMath::Lerp(0.55f, 1.15f, GustNorm) * 0.48f * ShelterAtten;
+		Out.DesertVolume = DesertShare *
+			FMath::SmoothStep(0.12f, 0.85f, FMath::Max(EffectiveWind, Dust * 0.75f)) *
+			GustSwell * RainDuck * FMath::Lerp(0.24f, 0.46f, Dust) * ShelterAtten;
+
+		const float OpenAirHz = LogLerp(1900.0f, 14000.0f, GustNorm);
+		Out.LowPassHz = FMath::Min(OpenAirHz, RainLowPassHz(Shelter));
+		Out.Pitch = FMath::Lerp(0.94f, 1.07f, GustNorm);
+		return Out;
 	}
 }

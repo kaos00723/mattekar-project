@@ -295,6 +295,15 @@ namespace AcItemReplacement
 	/** The pose transform for SetupId's Variant from the Classic corpus; identity for Variant 0. Cached. */
 	bool FindPoseTransform(uint32 SetupId, uint32 Variant, FTransform& OutTransform);
 
+	/** The item Setup whose payload replaces a weapon or shield GfxObj the world places directly (#9069): a reviewed list
+	 *  of exact equivalents. 0 for any other GfxObj, which stays Classic. */
+	uint32 FindPlacedItemSetup(uint32 GfxObjId);
+
+	/** Where that Setup's payload stands in the GfxObj's own frame: the inverse of the Setup's resting frame for its one
+	 *  part, from the player's corpus. False, leaving OutTransform untouched, for a GfxObj with no listed item or when the
+	 *  Setup is missing or draws another part. */
+	bool FindPlacedPose(uint32 GfxObjId, FTransform& OutTransform);
+
 	/** The built replacement mesh for a payload directory, shared per world: one LOD per payload LOD, each with
 	 *  its own maps, and a material slot per section (FindLodSlots) drawn in its finish. Null when it cannot load. */
 	UStaticMesh* FindMesh(const UObject& Owner, const FString& Directory);

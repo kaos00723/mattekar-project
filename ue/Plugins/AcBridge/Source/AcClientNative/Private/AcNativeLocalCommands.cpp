@@ -84,6 +84,7 @@ static constexpr FAcNativeHelpEntry HelpEntries[] = {
 	{TEXT("status"), TEXT("@endurance"), TEXT("Explains how Endurance affects recovery, stamina and resistances."), TEXT("/endurance")},
 	{TEXT("status"), TEXT("@loc"), TEXT("Shows where you are, for a bug report."), TEXT("/loc")},
 	{TEXT("status"), TEXT("@version"), TEXT("Shows which Mattekar client you are running."), TEXT("/version")},
+	{TEXT("status"), TEXT("@decal restart"), TEXT("Starts your Decal plugins again."), TEXT("/decal restart")},
 	{TEXT("status"), TEXT("@framerate"), TEXT("Shows or hides the presented frame rate; @fps does the same."), TEXT("/framerate")},
 };
 
@@ -119,6 +120,15 @@ TOptional<FAcNativeLocalCommand> AcParseNativeLocalCommand(FStringView Verb, con
 	if (Verb.Equals(TEXT("framerate"), ESearchCase::IgnoreCase) || Verb.Equals(TEXT("fps"), ESearchCase::IgnoreCase))
 	{
 		Command.Kind = EAcNativeLocalCommand::FrameRate;
+		return Command;
+	}
+	if (Verb.Equals(TEXT("decal"), ESearchCase::IgnoreCase))
+	{
+		if (!Trimmed.Equals(TEXT("restart"), ESearchCase::IgnoreCase))
+		{
+			return AcNativeLocalNotice(TEXT("Usage: @decal restart"), 0);
+		}
+		Command.Kind = EAcNativeLocalCommand::DecalRestart;
 		return Command;
 	}
 	if (Verb.Equals(TEXT("version"), ESearchCase::IgnoreCase))
@@ -261,6 +271,8 @@ TArray<FAcNativeGameplayText> AcAnswerNativeLocalCommand(const FAcNativeLocalCom
 			Lines.Add(LocalLine(TEXT("Unexpected arguments to @framerate"), 0x1A));
 		}
 		break; // The worker publishes a presentation request for a valid toggle.
+	case EAcNativeLocalCommand::DecalRestart:
+		break; // The lobby restarts the host and says so.
 	case EAcNativeLocalCommand::Version:
 		if (Command.bHasArguments)
 		{

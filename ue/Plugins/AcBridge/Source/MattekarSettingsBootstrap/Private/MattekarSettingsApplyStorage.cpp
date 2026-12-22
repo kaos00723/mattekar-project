@@ -28,6 +28,26 @@ namespace MattekarSettingsApplyStorage
 		return false;
 	}
 
+	bool IsTransientFileError(uint32 Win32Error)
+	{
+		return Win32Error == ERROR_SHARING_VIOLATION || Win32Error == ERROR_LOCK_VIOLATION ||
+			Win32Error == ERROR_ACCESS_DENIED;
+	}
+
+	bool MoveFileWithRetry(const FString& Source, const FString& Destination, uint32 Flags, uint32& OutWin32Error)
+	{
+		constexpr int32 Attempts = 5;
+		OutWin32Error = ERROR_SUCCESS;
+		for (int32 Attempt = 0; Attempt < Attempts; ++Attempt)
+		{
+			if (Attempt > 0) { FPlatformProcess::SleepNoStats(0.05f); }
+			if (::MoveFileExW(*Source, *Destination, Flags) != 0) { return true; }
+			OutWin32Error = ::GetLastError();
+			if (!IsTransientFileError(OutWin32Error)) { break; }
+		}
+		return false;
+	}
+
 	FString NormalizeRoot(const FString& RootDirectory)
 	{
 		FString Root = FPaths::ConvertRelativePathToFull(RootDirectory);
@@ -205,31 +225,43 @@ namespace MattekarSettingsApplyStorage
 				static_cast<uint32>(::GetLastError())));
 		}
 		DWORD TotalWritten = 0;
-		bool bWritten = true;
+		uint32 WriteError = ERROR_SUCCESS;
 		while (TotalWritten < static_cast<DWORD>(Bytes.Num()))
 		{
 			DWORD Written = 0;
 			if (::WriteFile(
 					Handle, Bytes.GetData() + TotalWritten,
 					static_cast<DWORD>(Bytes.Num()) - TotalWritten,
-					&Written, nullptr) == 0 || Written == 0)
+					&Written, nullptr) == 0)
 			{
-				bWritten = false;
+				WriteError = ::GetLastError();
+				break;
+			}
+			if (Written == 0)
+			{
+				WriteError = ERROR_WRITE_FAULT;
 				break;
 			}
 			TotalWritten += Written;
 		}
-		const bool bFlushed = bWritten &&
-			TotalWritten == static_cast<DWORD>(Bytes.Num()) &&
-			::FlushFileBuffers(Handle) != 0;
+		if (WriteError == ERROR_SUCCESS && ::FlushFileBuffers(Handle) == 0)
+		{
+			WriteError = ::GetLastError();
+		}
 		::CloseHandle(Handle);
-		if (!bFlushed || ::MoveFileExW(
-				*Temporary, *Path,
-				MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == 0)
+		if (WriteError != ERROR_SUCCESS)
 		{
 			::DeleteFileW(*Temporary);
 			return TransactionFail(OutError, FString::Printf(
-				TEXT("settings durable replacement failed: %s"), *Path));
+				TEXT("settings temporary file could not be written (%u): %s"), WriteError, *Path));
+		}
+		uint32 MoveError = ERROR_SUCCESS;
+		if (!MoveFileWithRetry(
+				Temporary, Path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH, MoveError))
+		{
+			::DeleteFileW(*Temporary);
+			return TransactionFail(OutError, FString::Printf(
+				TEXT("settings durable replacement failed (%u): %s"), MoveError, *Path));
 		}
 		return true;
 #else
@@ -262,7 +294,8 @@ namespace MattekarSettingsApplyStorage
 	bool MoveNoReplace(const FString& Source, const FString& Destination, FString& OutError)
 	{
 #if PLATFORM_WINDOWS
-		if (::MoveFileExW(*Source, *Destination, MOVEFILE_WRITE_THROUGH) != 0)
+		uint32 MoveError = ERROR_SUCCESS;
+		if (MoveFileWithRetry(Source, Destination, MOVEFILE_WRITE_THROUGH, MoveError))
 		{
 			HANDLE Handle = ::CreateFileW(
 				*Destination, FILE_WRITE_ATTRIBUTES,
@@ -292,8 +325,8 @@ namespace MattekarSettingsApplyStorage
 			return true;
 		}
 		return TransactionFail(OutError, FString::Printf(
-			TEXT("settings quarantine move failed (%lu): %s"),
-			static_cast<uint32>(::GetLastError()), *Source));
+			TEXT("settings quarantine move failed (%u): %s"),
+			MoveError, *Source));
 #else
 		if (IFileManager::Get().Move(*Destination, *Source, false, true, false, true))
 		{

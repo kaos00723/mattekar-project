@@ -5,6 +5,7 @@
 #include "AcCameraCVars.h"
 #include "AcBridgeSubsystem.h"
 #include "AcDungeonAmbientChannels.h"
+#include "AcWallArtAmbient.h"
 #include "AcWeatherDomain.h"
 #include "Components/SkyLightComponent.h"
 #include "Engine/GameInstance.h"
@@ -114,6 +115,11 @@ void UAcLightingController::UpdateDungeonAmbient(const FLinearColor& Color, bool
 	FPerChannelSkyLightAmbient Ambient;
 	const bool bRemastered = IsWorldArtRemastered(*World);
 	UpdateWorldIndirectScale(*World->Scene, !bDungeon && bRemastered);
+	if (const float BannerShare = AcWallArtAmbient::OutdoorBannerShare(); BannerShare != OutdoorBannerShare)
+	{
+		OutdoorBannerShare = BannerShare;
+		AcWallArtAmbient::RefreshOutdoorBanners(*World);
+	}
 	// Classic keeps the ordinary SkyLight: one fill for the room and everyone in it (ADR 0041).
 	if (bDungeon && bRemastered)
 	{

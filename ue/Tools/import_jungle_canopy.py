@@ -12,7 +12,7 @@ BarkHeight=0;
 [branch] if (UV.x < 1.5)
 {
  // The evergreen hardens from lime to deep green beneath the settled snow.
- float3 Summer=Spray * Color.rgb * float3(2.20,2.43,1.78);
+ float3 Summer=Spray * Color.rgb * float3(1.02,1.13,.92);
  return Summer * lerp(float3(1,1,1),float3(.135,.31,.18),saturate(Winter)*saturate(Cover));
 }
 struct Bark {
@@ -51,7 +51,7 @@ float rift=1-smoothstep(.052,.18,abs(.47-thread+.15*(grain-.5)));
 float film=smoothstep(.51,1.24,burl+.24*(pores-.5)+.24*(ribbon-.5));
 float moss=film*(1-smoothstep(58,530,z))*(.66+.46*wide);
 float3 pale=lerp(float3(.72,.69,.305),float3(.99,.97,.55),.25+.46*wide+.29*burl);
-float tone=1.11+.19*(ribbon-.5)+.16*(strip-.5)+.12*(grain-.5)+.095*(pores-.5)-.073*rift-.14*lenticel-.17*scar;
+float tone=.53+.19*(ribbon-.5)+.16*(strip-.5)+.12*(grain-.5)+.095*(pores-.5)-.073*rift-.14*lenticel-.17*scar;
 BarkHeight=.75*wide+.46*ribbon+.12*grain+.056*pores-.12*rift-.12*lenticel-.28*scar;
 return lerp(pale,float3(.29,.37,.09),moss*.41)*tone;
-""", ambient=.4)
+""")

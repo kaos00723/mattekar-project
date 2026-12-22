@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcCore/AcPlayerStateActions.h"
+#include "AcNativeDecalSessionTestAccess.h"
 #include "Misc/AutomationTest.h"
 #include "SocketSubsystem.h"
 
@@ -59,6 +60,20 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeItemUseQuestionTestAccessTag>
 		return Worker.ConfirmItemUse(Command);
 	}
 
+	/** The whole path of a player's use: planned from the world, then asked about or sent. */
+	static void Use(FAcNativeSessionWorker& Worker, uint32 Id, double Now, TOptional<uint16> ConfirmedInstance = {})
+	{
+		Worker.ClientQuestion.Reset();
+		FAcNativeInventoryCommand Command{{AcCore::EInventoryIntent::Use, Id}};
+		Command.ConfirmedUseInstance = ConfirmedInstance;
+		Worker.SendInventory(Command, Now);
+	}
+
+	static AcCore::EInventoryActionType Planned(const FAcNativeSessionWorker& Worker)
+	{
+		return Worker.PendingInventory.Type;
+	}
+
 	static bool AskedToUse(const FAcNativeSessionWorker& Worker, uint32 Id)
 	{
 		return Worker.ClientQuestion && Worker.ClientQuestion->Action == EAcNativeClientQuestionAction::UseConfirmedItem &&
@@ -101,6 +116,54 @@ bool FAcNativeVolatileRareQuestionTest::RunTest(const FString& Parameters)
 		Access::Ask(*Worker, Rare, EInventoryActionType::Use, Instance));
 	TestFalse(TEXT("a use that picks the rare up is not asked about"),
 		Access::Ask(*Worker, Rare, EInventoryActionType::PutInContainer));
+	return true;
+}
+
+// #9046: the planner refused every item the question is asked about, so an altar or a volatile rare was never usable.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeConfirmedUsePlanTest,
+	"Mattekar.NativeCore.Gameplay.ConfirmedUsePlan", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeConfirmedUsePlanTest::RunTest(const FString& Parameters)
+{
+	using Access = FAcNativeItemUseQuestionTestAccess;
+	using AcCore::EInventoryActionType;
+	constexpr uint32 Altar = 0x80002001;
+	constexpr uint32 FreeAltar = 0x80002002;
+	constexpr uint32 Rare = 0x80002003;
+	constexpr uint32 HasUseability = 0x10;
+	constexpr uint32 UsableRemote = 0x20;
+	constexpr uint32 MiscType = 0x80;
+	constexpr uint32 CannotPickUp = 0x4;
+	FAcNativeDecalSessionTestAccess::FLoopbackSession Session;
+	if (!TestTrue(TEXT("native transport opens"), FAcNativeDecalSessionTestAccess::OpenLoopbackSession(Session)))
+	{
+		return false;
+	}
+	const TUniquePtr<FAcNativeSessionWorker>& Worker = Session.Worker;
+	Access::Deliver(*Worker, {0xF7B0, Access::Player, 1, 0x13, 0, 1, 0, Access::Player, 0, 0, 0, 0, 0});
+	const auto Place = [&Worker](uint32 Id, uint32 Flags)
+	{
+		Access::Deliver(*Worker, {0xF745, Id, 0x11, 0, 0, 0, 0, 0, 0, 0, HasUseability, 0, 0x03450321, MiscType,
+			Flags | CannotPickUp, UsableRemote});
+	};
+	Place(Altar, 0x400);
+	Place(FreeAltar, 0x800);
+	Place(Rare, 0x10000000);
+	Access::SetOption(*Worker, AcCore::ConfirmVolatileRareUseOptionId, true);
+	double Now = 10.0;
+	for (const uint32 Id : {Altar, FreeAltar, Rare})
+	{
+		Access::Use(*Worker, Id, Now += 1.0);
+		TestTrue(FString::Printf(TEXT("0x%08x asks first"), Id), Access::AskedToUse(*Worker, Id));
+		const uint16 Instance = Access::AskedInstance(*Worker);
+		Access::Use(*Worker, Id, Now += 1.0, Instance);
+		TestFalse(FString::Printf(TEXT("0x%08x is not asked about again after yes"), Id), Access::AskedToUse(*Worker, Id));
+		TestEqual(FString::Printf(TEXT("0x%08x is used after yes"), Id), Access::Planned(*Worker), EInventoryActionType::Use);
+	}
+	Access::SetOption(*Worker, AcCore::ConfirmVolatileRareUseOptionId, false);
+	Access::Use(*Worker, Rare, Now += 1.0);
+	TestFalse(TEXT("with the option off the rare is used at once"), Access::AskedToUse(*Worker, Rare));
+	TestEqual(TEXT("as its own use"), Access::Planned(*Worker), EInventoryActionType::Use);
 	return true;
 }
 

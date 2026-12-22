@@ -453,6 +453,13 @@ void UAcUiModel::DispatchUiEvents(TConstArrayView<FAcUiEvent> Events)
 				FrameRate->Toggle();
 			}
 		}
+		else if (Event.Kind == EAcUiEventKind::DecalRestart)
+		{
+			if (UAcLobbyDomain* Lobby = Subsystem->GetDomain<UAcLobbyDomain>())
+			{
+				Lobby->RestartDecalHost();
+			}
+		}
 		else if (Event.Kind == EAcUiEventKind::ComponentRestock)
 		{
 			if (UAcInventoryDomain* Inventory = Subsystem->GetDomain<UAcInventoryDomain>())
@@ -479,7 +486,7 @@ void UAcUiModel::DispatchUiEvents(TConstArrayView<FAcUiEvent> Events)
 			Hit.OtherIid = static_cast<int64>(E.OtherIid);
 			Hit.DamageType = static_cast<int32>(E.DamageType);
 			Hit.Amount = E.Amount;
-			Hit.HealthFraction = E.HealthFraction;
+			Hit.HealthFraction = E.DamageFraction;
 			Hit.HitPart = E.HitPart;
 			Hit.AttackConditions = static_cast<int32>(E.AttackConditions);
 			Hit.Name = E.Name;

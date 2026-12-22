@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AcBridgeReaderTypes.h"
+#include "AcCharacterDomain.h"
 #include "AcPreWorldCreationField.h"
 #include "AcCore/AcCharacterGenerationDat.h"
 #include "AcCore/AcClientRuleProfile.h"
@@ -18,14 +19,17 @@ public:
 	void CopyPresentation(FAcPreWorldCreationCatalogState& OutCatalog, FAcPreWorldCreationStateState& OutState) const;
 	bool BuildSubmission(const AcPreWorldCreationProposal& Proposal, AcCore::FCharacterCreation& OutChoice,
 		FString& OutReason) const;
+	/** What the server's own skill table says of a skill, or null for one it lacks. */
+	const FAcCharacterCatalogEntry* FindSkillDefinition(uint32 SkillId) const { return SkillDefinitions.Find(SkillId); }
 
 private:
 	friend class FAcPreWorldNativeHeritageTemplateTest;
 	friend class FAcPreWorldNativeRandomScopeTest;
+	friend class FAcPreWorldNativeCustomDatTest;
 	bool Refit(AcCore::FCharacterCreation& InOutChoice, bool bResetBuild, bool bResetStartingArea) const;
 	void BuildCatalog();
 	void RandomizeFace(AcCore::FCharacterCreation& InOutChoice) const;
-	bool RandomizeClothing(AcCore::FCharacterCreation& InOutChoice) const;
+	void RandomizeClothing(AcCore::FCharacterCreation& InOutChoice) const;
 	bool RandomizeProfession(AcCore::FCharacterCreation& InOutChoice) const;
 	void RandomizeSkills(AcCore::FCharacterCreation& InOutChoice) const;
 	bool RandomizePrimaryStartingArea(AcCore::FCharacterCreation& InOutChoice) const;
@@ -36,6 +40,7 @@ private:
 	AcCore::FCharacterGenerationTables Tables;
 	AcCore::FCharacterCreation Choice;
 	FAcPreWorldCreationCatalogState Catalog;
+	TMap<uint32, FAcCharacterCatalogEntry> SkillDefinitions;
 	uint64 Generation = 0;
 	uint64 StateGeneration = 0;
 };

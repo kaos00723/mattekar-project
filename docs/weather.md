@@ -188,12 +188,80 @@ checkerboard reconstruction) and `r.VolumetricCloud.DistanceToSampleMaxCount=10`
 `UAcWeatherDomain` feeds its smoothed cloud wind velocity into `r.VolumetricCloud.WindVelocityX/Y`
 so DLSS, TSR, and FSR receive true sky-pixel cloud motion vectors with no zero-velocity pulsing.
 
-Cloud travel integrates Weather's smoothed prevailing XY wind: 400 m/s at full strength (heavy
-storm), on a quadratic curve (49 m/s at strength 0.35), compensating world-origin rebases cleanly
+Cloud travel integrates Weather's smoothed prevailing XY wind: 200 m/s at full strength (heavy
+storm), on a quadratic curve (24.5 m/s at strength 0.35), compensating world-origin rebases cleanly
 and driving a subtle wind-scaled boiling/shear phase (`DetailPhase`, paused at
 `ForceWindStrength 0`). Cloud motion does not sample the faster local foliage/rain gusts. Distant
 horizon clouds trace out to ~165 km with progressive 3D shape mip pre-filtering (`14-82 km`) so
 storm and rain decks sweep naturally down to distant ridges instead of leaving a clear horizon gap.
+
+### Horizon rain curtains / virga
+
+During rain and thunderstorms (`UAcRainCurtains`, `AcRainCurtains.{h,cpp}`, `AcRainCurtain.ush`,
+#8998), far-to-near sorted vertical billboard rain-curtain sheets populate a 3.6-15.2 km
+distant-shower band on a cloud-advected world grid in one procedural mesh draw call:
+
+- **Cloud-locked & sea-level seated (`M_AcRainCurtain`):** each sheet evaluates `AcCloudSampleMacro`
+  directly above its world position so isolated distant showers hang only beneath dense `StormCell`
+  / `LowerMacro` cores and drift in lockstep with the clouds. Bottom edges seat cleanly at sea level
+  (`Z = 0`, never extending underwater over translucent ocean waves) while tops tuck into the cloud
+  underside (`LayerBottomKm + 260 m`) with soft four-edge feathering.
+- **Shimmer-free downward rain veils:** rendered in `MTP_AfterMotionBlur` (display-referred, matching
+  #8959) so distant showers depth-test behind closer terrain and trees with zero TSR/DLSS volumetric
+  cloud shimmer. Monotonically integrated `FallPhase` drives smooth downward-scrolling misty rain
+  veils and fine striations slanted by each sheet's projected storm wind, with mid-air virga
+  evaporation on weaker outer flanks and subtle flash illumination during nearby lightning strikes.
+
+### Rainbows
+
+During low-to-mid sun passing showers and the ~120 s clearing tail after warm rain (`UAcRainbow`,
+`AcRainbow.{h,cpp}`, `AcRainbow.ush`, `AcWeatherMath.h`, #9068), `UAcWeatherDomain` aims a single
+inward-facing `34-56 deg` spherical-annulus dome (`3.2 km` radius, built once with zero per-frame
+vertex rebuilds) strictly along the antisolar axis (`-SunDirection`):
+
+- **Physical optics (`M_AcRainbow`):** evaluates the primary `40-42 deg` dispersion cone (red outside,
+  violet inside), subtle physical inner-sky brightening (`< 40.5 deg`, creating Alexander's dark band
+  contrast between `42.5` and `50 deg`), and a fainter reversed-order `50-53 deg` secondary bow when
+  conditions are strong, warmed by live client `SunColor` near sunrise/sunset.
+- **Earned weather & sun-break gating:** hidden in enclosed interiors/dungeons
+  (`bSuppressOverworld`, matching volumetric clouds and rain curtains while open `SeenOutside`
+  surface-building doorways keep the outdoor sky intact behind hardware depth occlusion), at night,
+  at high noon (`> 42 deg` sun), in Original View, and in snow/dust/ash climates. Evaluates
+  `AcCloudSampleMacro` in both the sunward direction (blooming as cloud gaps let sunlight hit the
+  scene) and the antisolar direction (brightening over distant rain clouds/curtains and fading
+  organically into dry sky gaps).
+- **Shimmer-free compositing:** rendered additive in `MTP_AfterMotionBlur` (display-referred,
+  matching #8959 and #8998) so the spectral arc never destabilizes TSR/DLSS cloud history while
+  depth-testing cleanly behind closer hills, trees, and buildings. Tunable via `ac.weather.Rainbow`,
+  `ac.weather.ForceRainbow` (`-1` auto, `0..1` force), and `ac.weather.RainbowOpacity`.
+
+### Ambient wind soundscape and ground-hugging wind weather
+
+The Weather bus and ground presentation now pair real CC0 1.0 wind recordings with low terrain-hugging
+wind wisps (`#8997`), both driven by the same travelling `AcWindGust::AirVelocity` fronts that sway
+foliage and grass (`MF_AcBiomeMotion`):
+
+- **CC0 wind soundscape (`FAcWeatherSoundBank`, `UAcWeatherAudioRenderer`):** three curated looping
+  beds (`wind_breeze.wav` open hillside breeze, `wind_storm.wav` blustery storm/blizzard gale, and
+  `wind_desert.wav` dry desert wind) prepared via `mattekar-art-lab/scripts/audio/prepare_weather_audio.py`
+  and shipped in `ue/SourceArt/Mattekar/Audio/Weather/`. `AcWeatherAudio::ShapeWind` crossfades the
+  three beds by wind strength, live gust speed, precipitation/storm state, and terrain climate,
+  modulates low-pass brightness and subtle pitch (`0.94-1.07x`) with each passing gust, muffles under
+  roofs via `ShelterAmount`, ducks the light breeze bed when `UAcWinterAudio` already owns Winter
+  ambience (while retaining the blizzard gale bed), ducks dry desert wind when rain falls in the
+  desert, and stops cleanly indoors, in Original View, or when weather audio is off. Tunable via
+  `ac.weather.WindVolume` (default `0.75`).
+- **Ground-hugging snow spindrift and desert sand wisps (`UAcGroundWindWisps`, `AcGroundWindWisp.ush`,
+  `M_AcGroundWindWisp`):** up to 64 wind-aligned, 9-station terrain-smoothed ribbons across a
+  `3.5-62 m` ring around the player in one fixed-topology `UProceduralMeshComponent` draw call,
+  drifting downwind and surging on live `AcWindGust` peaks over snowfields/blizzards and desert
+  dunes/dust storms. Each ribbon queries its own terrain vertices via `SampleTerrainWord` (snow-only
+  or sand-only, skipping all water, oasis grass, and stone town roads), smooths across sharp 24 m
+  terrain creases without clipping underground, suppresses dry wisps during rain or freshly
+  rain-drenched ground, and fades out ahead of roofs and walls via baked `SkyExposure` plus
+  broadphase-culled `WeatherBlocker` wall traces. Rendered display-referred in `MTP_AfterMotionBlur`
+  with seamless power-of-two X-periodic flow noise (zero TSR/DLSS cloud shimmer). Tunable via
+  `ac.weather.WindGround` and `ac.weather.WindGroundOpacity`.
 
 ### Storm lightning
 
@@ -331,6 +399,8 @@ both forces back to the clock.
 | `ac.weather.LightningBoltBrightness` | HDR emissive brightness multiplier for procedural lightning bolt ribbons (`12.0` default) |
 | `ac.weather.LightningCloudGlow` | Multiplier for localized in-cloud volumetric lightning illumination (`1.0` default) |
 | `ac.weather.LightningSceneIntensity` | Peak directional world-flash illuminance in lux (`180.0` daytime default; scaled at night and by distance/kind/shelter) |
+| `ac.weather.RainCurtains` | Enable distant horizon rain curtains / virga beneath storm and rain cloud cores (`1` on, `0` off) |
+| `ac.weather.RainCurtainOpacity` | Opacity multiplier for distant horizon rain curtains / virga (`1.0` default) |
 | `ac.weather.ThunderVolume` | Master thunder gain multiplier on the Weather bus (`0.65` default) |
 | `ac.weather.DebugThunder` | Log each thunder trigger tier, take, gain, and low-pass decision on `LogAcAudio` (`0` off, `1` on) |
 | `ac.weather.CaptureNextLightning` | Test only: capture the next full or reduced lightning frame under `Saved/Screenshots` |

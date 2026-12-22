@@ -24,3 +24,6 @@ FString AcNativeInventoryRefusalText(const AcCore::FInventoryDecision& Decision,
 bool AcChangesNativeInventory(const AcCore::FInboundMessage& Message);
 FAcNativeInventoryCompletion AcMatchNativeInventoryResponse(const AcCore::FInboundMessage& Message,
 	uint32 PlayerId, uint32 ItemId, const AcCore::FInventoryDecision& Pending, bool bClosingExternal);
+
+/** How many the item's stack holds: 1 for an item that does not stack, 0 for an unknown one. */
+uint32 AcNativeStackCount(const AcCore::FShadowState& World, uint32 ItemId);

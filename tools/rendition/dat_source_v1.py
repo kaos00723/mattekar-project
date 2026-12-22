@@ -7,15 +7,20 @@ import secrets
 import shutil
 import stat
 import tempfile
+import time
 from pathlib import Path
 
 from tools.rendition import strict_json
+from tools.rendition.activation_v1 import EDITOR_SOURCES_NAME
 from tools.rendition.cookless_export_cache_v1 import (
     _hash_paths, _load_export_cache, _output_stats, _write_export_cache,
 )
 
 
 SOURCE_CACHE_DIRECTORY = "dat-sources"
+# Shorter than SOURCE_CACHE_DIRECTORY, so an alternate fits the wizard's install path budget
+# (wizard/InstallPathLimit.cs).
+_ALTERNATE_CACHE_PREFIX = "dat-src-"
 SOURCE_CACHE_KEY_FILE = "slot-key.txt"
 SOURCE_CACHE_NAME_LENGTH = 32
 # A slot that cannot be read and cannot be moved aside (a file still held open) is skipped for the
@@ -25,9 +30,6 @@ SOURCE_CACHE_ALTERNATE_SLOTS = 2
 _SET_ASIDE_PREFIX = "unusable-"
 EXPORT_CACHE_NAME = "export-cache-v1.json"
 LOCAL_SOURCES_NAME = "sources.json"
-# A dev checkout's custom-DAT slots beside its legacy Local (tools/dev_custom_world.py): the editor
-# switches to one for a session on that folder and keeps the legacy set otherwise. No default.
-EDITOR_SOURCES_NAME = "editor-sources.json"
 _ITERATIONS = re.compile(r"([1-9][0-9]{0,9})-([1-9][0-9]{0,9})-(0|[1-9][0-9]{0,9})\Z")
 
 
@@ -174,6 +176,50 @@ def _check_cache_slot(target: Path, key: str) -> None:
         recorded = stream.read(len(expected) + 1)
     if recorded != expected:
         raise ValueError(f"DAT source cache slot {target} belongs to a different source")
+    # A readable key does not make the slot usable: an elevated run can leave the folders an export
+    # writes into unwritable to this account (#9055). Probe them so prepare_cache rebuilds the slot.
+    for name in ("", "AcAssets", "export-source", "local-work"):
+        directory = target / name if name else target
+        if _reject_redirect(directory):
+            require_writable_directory(directory)
+    cache_file = target / EXPORT_CACHE_NAME
+    if _reject_redirect(cache_file):
+        for attempt in range(3):
+            try:
+                os.close(os.open(cache_file, os.O_RDWR | getattr(os, "O_BINARY", 0)))
+                break
+            except PermissionError:
+                # A scanner holding the file a moment is not a reason to rebuild the slot.
+                if attempt == 2:
+                    raise
+                time.sleep(0.2)
+
+
+def require_writable_directory(directory: Path) -> None:
+    """OSError unless this account can create and remove a file in directory. One attempt: on Windows
+    tempfile.mkstemp retries a denied folder thousands of times."""
+    probe = Path(directory) / f".write-probe-{secrets.token_hex(8)}"
+    os.close(os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    os.unlink(probe)
+
+
+def new_unique_directory(parent: Path, prefix: str) -> Path:
+    """A new folder named prefix plus a random suffix under parent, in one attempt (tempfile.mkdtemp
+    retries a denied folder thousands of times on Windows)."""
+    directory = Path(parent) / f"{prefix}{secrets.token_hex(8)}"
+    directory.mkdir()
+    return directory
+
+
+def sweep_set_aside(directory: Path) -> None:
+    """Retry deleting what set_aside moved out of the way in directory; whatever is still held stays
+    for the next run."""
+    try:
+        leftovers = list(directory.glob(f"{_SET_ASIDE_PREFIX}*"))
+    except OSError:
+        return
+    for leftover in leftovers:
+        shutil.rmtree(leftover, ignore_errors=True)
 
 
 def set_aside(target: Path) -> bool:
@@ -188,16 +234,32 @@ def set_aside(target: Path) -> bool:
     return True
 
 
+def _usable_slots_directory(cache: Path) -> Path:
+    """The folder every slot lives in. One this account cannot use is moved aside whole; one that
+    cannot be moved either (a file in it still held) gives way to the next alternate name, so
+    Setup continues with a cache miss (#9055). A redirect stays a ValueError."""
+    for index in range(SOURCE_CACHE_ALTERNATE_SLOTS + 1):
+        slots = cache / (SOURCE_CACHE_DIRECTORY if index == 0 else f"{_ALTERNATE_CACHE_PREFIX}{index}")
+        try:
+            if _reject_redirect(slots):
+                require_writable_directory(slots)
+            return slots
+        except OSError as error:
+            print(f"[cookless] DAT source cache {slots} cannot be used ({error}); rebuilding it",
+                  flush=True)
+            if set_aside(slots):
+                return slots
+    raise OSError(f"no DAT source cache folder under {cache} can be written or moved aside; "
+                  "run Setup again without administrator")
+
+
 def prepare_cache(cache: Path, key: str, *, adopt_legacy: bool, create: bool = True) -> Path:
     """Open or create a compact cache slot bound to the full logical source key. A slot that
     cannot be read is a cache miss: it is moved aside and rebuilt, or, when it cannot be moved
     (a file still held open), the next alternate slot is used (#8985)."""
     key = require_slot_key(key)
-    slots = cache / SOURCE_CACHE_DIRECTORY
-    _reject_redirect(slots)
-    # Retry what an earlier run could not delete; whatever is still held stays for the next run.
-    for leftover in slots.glob(f"{_SET_ASIDE_PREFIX}*"):
-        shutil.rmtree(leftover, ignore_errors=True)
+    slots = _usable_slots_directory(cache)
+    sweep_set_aside(slots)
     for name in _cache_slot_names(key):
         target = slots / name
         try:
@@ -225,12 +287,22 @@ def _create_slot(cache: Path, slots: Path, target: Path, key: str, *, adopt_lega
         staged.mkdir()
         (staged / SOURCE_CACHE_KEY_FILE).write_bytes(f"{key}\n".encode("ascii"))
         if entries:
-            for name in ("AcAssets", "export-source"):
-                source = cache / name
-                _reject_redirect(source)
-                if source.is_dir():
-                    shutil.copytree(source, staged / name, copy_function=_link_or_copy,
-                                    ignore=_copy_regular_children)
+            try:
+                for name in ("AcAssets", "export-source"):
+                    source = cache / name
+                    _reject_redirect(source)
+                    if source.is_dir():
+                        shutil.copytree(source, staged / name, copy_function=_link_or_copy,
+                                        ignore=_copy_regular_children)
+            except OSError as error:
+                # Adopting the legacy cache only saves time; a file this account cannot read
+                # starts the slot empty instead (#9055).
+                print(f"[cookless] the legacy export cache cannot be adopted ({error}); starting empty",
+                      flush=True)
+                entries = {}
+                for name in ("AcAssets", "export-source"):
+                    shutil.rmtree(staged / name, ignore_errors=True)
+        if entries:
             _relocate_entries(entries, cache, staged, target)
             _write_export_cache(staged / EXPORT_CACHE_NAME, entries)
         try:

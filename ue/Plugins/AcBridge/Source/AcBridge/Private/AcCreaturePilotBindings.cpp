@@ -9,11 +9,14 @@
 #include "AcPresentationFrameDomain.h"
 #include "AcWorldPick.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Components/DecalComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "MaterialShared.h"
+#include "Materials/MaterialInstance.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialParameterCollection.h"
@@ -33,6 +36,10 @@ static const TCHAR* const BindingMagmaBridgeMaterialPath =
 	TEXT("/Game/Mattekar/RuntimeContent/M_CreatureMagmaBridge.M_CreatureMagmaBridge");
 static const TCHAR* const BindingMagmaSpatterMaterialPath =
 	TEXT("/Game/Mattekar/RuntimeContent/M_CreatureMagmaSpatter.M_CreatureMagmaSpatter");
+static const TCHAR* const BindingPrismRayMaterialPath =
+	TEXT("/Game/Mattekar/RuntimeContent/M_CreaturePrismRay.M_CreaturePrismRay");
+static const TCHAR* const BindingPrismCausticsMaterialPath =
+	TEXT("/Game/Mattekar/RuntimeContent/M_CreaturePrismCaustics.M_CreaturePrismCaustics");
 static const TCHAR* const BindingStoneDustMaterialPath =
 	TEXT("/Game/Mattekar/RuntimeContent/M_CreatureStoneDust.M_CreatureStoneDust");
 static const TCHAR* const BindingsWeatherCollectionPath =
@@ -505,6 +512,461 @@ static void UpdateMagmaBridgeMesh(UProceduralMeshComponent* Mesh,
 	Mesh->SetVisibility(true);
 }
 
+static bool IsBindingMaterialReady(const UMaterialInterface* Material)
+{
+	if (!Material)
+	{
+		return false;
+	}
+#if WITH_EDITOR
+	for (const UMaterialInterface* Current = Material; Current;)
+	{
+		if (!Current->IsComplete())
+		{
+			return false;
+		}
+		const UMaterialInstance* Instance = Cast<UMaterialInstance>(Current);
+		Current = Instance ? Instance->Parent.Get() : nullptr;
+	}
+#endif
+	return true;
+}
+
+static void RequestBindingMaterialShaders(UMaterialInterface* Material)
+{
+#if WITH_EDITOR
+	TArray<UMaterialInterface*, TInlineAllocator<4>> Incomplete;
+	for (UMaterialInterface* Current = Material; Current;)
+	{
+		if (!Current->IsComplete())
+		{
+			Incomplete.AddUnique(Current);
+		}
+		const UMaterialInstance* Instance = Cast<UMaterialInstance>(Current);
+		Current = Instance ? Instance->Parent.Get() : nullptr;
+	}
+	if (Incomplete.IsEmpty())
+	{
+		return;
+	}
+	FMaterialUpdateContext UpdateContext(FMaterialUpdateContext::EOptions::SyncWithRenderingThread);
+	for (UMaterialInterface* Item : Incomplete)
+	{
+		UpdateContext.AddMaterialInterface(Item);
+		Item->CacheShaders(EMaterialShaderPrecompileMode::Background);
+	}
+#else
+	(void)Material;
+#endif
+}
+
+struct FCrystalRaySpec
+{
+	FVector Start = FVector::ZeroVector;
+	FVector End = FVector::ZeroVector;
+	double HalfWidthCm = 2.0;
+	float Intensity = 1.0f;
+	float Seed = 0.0f;
+	float RayClass = 1.0f;
+};
+
+static void UpdateCrystalRayMesh(UProceduralMeshComponent* Mesh,
+	TConstArrayView<FAcCreatureBindingsSim::FLinkPose> LinkPoses, const FVector& CameraLocation,
+	const FQuat& BodyRotation, float WidthCm, int32 Strands, double Scale, float MotionBoost,
+	float ArmLEnergy, float ArmREnergy, float TorsoEnergy, float ObjectSeed,
+	int32& InOutBuiltRayCount)
+{
+	if (!Mesh) { return; }
+
+	TArray<FCrystalRaySpec, TInlineAllocator<32>> Rays;
+	const double BaseHalfWidth = FMath::Clamp(static_cast<double>(WidthCm), 1.0, 12.0) * 0.5 * Scale;
+
+	// 1. Delicate straight optical light-rays bridging each intact floating crystal joint.
+	for (int32 LinkIndex = 0; LinkIndex < LinkPoses.Num(); ++LinkIndex)
+	{
+		const FAcCreatureBindingsSim::FLinkPose& Link = LinkPoses[LinkIndex];
+		const double Gap = (Link.PointB - Link.PointA).Size();
+		const double MaxGap = FMath::Max(Link.RestLengthCm * 4.6, Link.RestLengthCm + 145.0 * Scale);
+		if (Gap < 1.5 || Gap > MaxGap)
+		{
+			continue;
+		}
+		const float Seed = FMath::Frac(ObjectSeed + static_cast<float>(LinkIndex) * 0.371f);
+		// Primary torso/pelvis/shoulder/thigh rays read strongest; active attacking limbs flare brighter.
+		const float Hierarchy = (LinkIndex == 0) ? 1.15f : (LinkIndex <= 4 ? 0.92f : 0.78f);
+		const float LimbBoost = (LinkIndex == 1 || LinkIndex == 2) ? (1.0f + 0.90f * ArmLEnergy)
+			: (LinkIndex == 3 || LinkIndex == 4) ? (1.0f + 0.90f * ArmREnergy)
+			: (LinkIndex == 0) ? (1.0f + 0.65f * TorsoEnergy) : 1.0f;
+		Rays.Add({Link.PointA, Link.PointB, BaseHalfWidth * (1.0 + 0.25 * (LimbBoost - 1.0)),
+			Hierarchy * MotionBoost * LimbBoost, Seed, 1.0f});
+
+		if (Strands >= 2)
+		{
+			const FVector Axis = (Link.PointB - Link.PointA) / Gap;
+			const FVector Ref = (FMath::Abs(Axis.Z) < 0.9) ? FVector::UpVector : FVector::ForwardVector;
+			const FVector Perp = FVector::CrossProduct(Axis, Ref).GetSafeNormal();
+			const double FanCm = BaseHalfWidth * 0.85;
+			Rays.Add({Link.PointA + Perp * (FanCm * 0.35), Link.PointB - Perp * FanCm,
+				BaseHalfWidth * 0.72, Hierarchy * 0.58f * MotionBoost * LimbBoost, FMath::Frac(Seed + 0.43f), 1.0f});
+		}
+	}
+
+	// 2. Radial Empyrean prism diffraction rays fanning softly outward from the pelvis core gem.
+	if (!LinkPoses.IsEmpty())
+	{
+		const FVector PelvisCore = LinkPoses[0].PointA;
+		static const FVector LocalRadialDirs[4] = {
+			FVector( 0.86, 0.08,  0.48),
+			FVector(-0.86, 0.08,  0.48),
+			FVector( 0.84, 0.04, -0.44),
+			FVector(-0.84, 0.04, -0.44)
+		};
+		const float AttackPeak = FMath::Max3(ArmLEnergy, ArmREnergy, TorsoEnergy);
+		const double RadialLen = (78.0 + 22.0 * AttackPeak) * Scale;
+		for (int32 DirIndex = 0; DirIndex < 4; ++DirIndex)
+		{
+			const FVector WorldDir = BodyRotation.RotateVector(LocalRadialDirs[DirIndex]).GetSafeNormal();
+			const float Seed = FMath::Frac(ObjectSeed + 0.71f + static_cast<float>(DirIndex) * 0.23f);
+			Rays.Add({PelvisCore + WorldDir * (6.0 * Scale), PelvisCore + WorldDir * RadialLen,
+				BaseHalfWidth * (1.15 + 0.30 * AttackPeak), 0.88f * MotionBoost * (1.0f + 0.75f * AttackPeak), Seed, 0.0f});
+		}
+	}
+
+	const int32 RayCount = Rays.Num();
+	if (RayCount == 0)
+	{
+		Mesh->SetVisibility(false);
+		return;
+	}
+
+	const int32 TotalVerts = RayCount * 4;
+	TArray<FVector> Positions;
+	TArray<FVector> Normals;
+	TArray<FVector2D> Uvs;
+	TArray<FLinearColor> Colors;
+	TArray<FProcMeshTangent> Tangents;
+	Positions.SetNumUninitialized(TotalVerts);
+	Normals.SetNumUninitialized(TotalVerts);
+	Uvs.SetNumUninitialized(TotalVerts);
+	Colors.SetNumUninitialized(TotalVerts);
+	Tangents.SetNumUninitialized(TotalVerts);
+
+	for (int32 RayIndex = 0; RayIndex < RayCount; ++RayIndex)
+	{
+		const FCrystalRaySpec& Ray = Rays[RayIndex];
+		const FVector Delta = Ray.End - Ray.Start;
+		const FVector Axis = Delta.GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+		const FVector Mid = 0.5 * (Ray.Start + Ray.End);
+		const FVector ToCam = (CameraLocation - Mid).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+		FVector Side = FVector::CrossProduct(Axis, ToCam);
+		if (Side.SizeSquared() > 1e-6)
+		{
+			Side.Normalize();
+		}
+		else
+		{
+			const FVector Ref = (FMath::Abs(Axis.Z) < 0.9) ? FVector::UpVector : FVector::ForwardVector;
+			Side = FVector::CrossProduct(Axis, Ref).GetSafeNormal();
+		}
+		const FVector Normal = FVector::CrossProduct(Side, Axis).GetSafeNormal(UE_SMALL_NUMBER, ToCam);
+		const FVector Offset = Side * Ray.HalfWidthCm;
+		const FLinearColor Color(Ray.Intensity, Ray.Seed, Ray.RayClass, 1.0f);
+		const FProcMeshTangent Tangent(Axis, false);
+		const int32 BaseV = RayIndex * 4;
+
+		Positions[BaseV + 0] = Ray.Start - Offset;
+		Positions[BaseV + 1] = Ray.Start + Offset;
+		Positions[BaseV + 2] = Ray.End - Offset;
+		Positions[BaseV + 3] = Ray.End + Offset;
+
+		Uvs[BaseV + 0] = FVector2D(0.0, 0.0);
+		Uvs[BaseV + 1] = FVector2D(0.0, 1.0);
+		Uvs[BaseV + 2] = FVector2D(1.0, 0.0);
+		Uvs[BaseV + 3] = FVector2D(1.0, 1.0);
+
+		for (int32 Corner = 0; Corner < 4; ++Corner)
+		{
+			Normals[BaseV + Corner] = Normal;
+			Colors[BaseV + Corner] = Color;
+			Tangents[BaseV + Corner] = Tangent;
+		}
+	}
+
+	if (InOutBuiltRayCount != RayCount)
+	{
+		TArray<int32> Triangles;
+		Triangles.SetNumUninitialized(RayCount * 6);
+		for (int32 RayIndex = 0; RayIndex < RayCount; ++RayIndex)
+		{
+			const int32 BaseV = RayIndex * 4;
+			const int32 BaseT = RayIndex * 6;
+			Triangles[BaseT + 0] = BaseV + 0;
+			Triangles[BaseT + 1] = BaseV + 1;
+			Triangles[BaseT + 2] = BaseV + 2;
+			Triangles[BaseT + 3] = BaseV + 2;
+			Triangles[BaseT + 4] = BaseV + 1;
+			Triangles[BaseT + 5] = BaseV + 3;
+		}
+		Mesh->CreateMeshSection_LinearColor(0, Positions, Triangles, Normals, Uvs, Colors, Tangents, false);
+		InOutBuiltRayCount = RayCount;
+	}
+	else
+	{
+		Mesh->UpdateMeshSection_LinearColor(0, Positions, Normals, Uvs, Colors, Tangents);
+	}
+	Mesh->SetVisibility(true);
+}
+
+void UAcCreaturePilotComponent::UpdateCrystalBindings(float DeltaTime, const FAcCreaturePilotBindings& Config,
+	TConstArrayView<FAcCreatureBindingsSim::FLinkPose> LinkPoses, UObject* Outer,
+	double Scale, double GroundZCm, bool bAlive)
+{
+	if (BindingFilamentMesh) { BindingFilamentMesh->SetVisibility(false); }
+	if (BindingMoteMesh) { BindingMoteMesh->SetVisibility(false); }
+	if (BindingPebbleMesh) { BindingPebbleMesh->SetVisibility(false); }
+	if (BindingDustMesh) { BindingDustMesh->SetVisibility(false); }
+
+	const FVector ComponentLoc = GetComponentLocation();
+	const float ClampedDt = FMath::Clamp(DeltaTime, 0.0f, 0.1f);
+
+	static const FName BoneTorso(TEXT("torso"));
+	static const FName BoneArmL(TEXT("forearm_l"));
+	static const FName BoneArmR(TEXT("forearm_r"));
+	static const FName BoneShinL(TEXT("shin_l"));
+	static const FName BoneShinR(TEXT("shin_r"));
+	const auto SafeBoneTransform = [this](const FName& BoneName, const FVector& Fallback) -> FTransform
+	{
+		return DoesSocketExist(BoneName) ? GetSocketTransform(BoneName, RTS_World)
+			: FTransform(GetComponentQuat(), Fallback);
+	};
+	const FTransform TorsoXf = SafeBoneTransform(BoneTorso, ComponentLoc + FVector(0.0, 0.0, 185.0 * Scale));
+	const FTransform ArmLXf = SafeBoneTransform(BoneArmL, ComponentLoc + FVector(75.0 * Scale, 0.0, 130.0 * Scale));
+	const FTransform ArmRXf = SafeBoneTransform(BoneArmR, ComponentLoc + FVector(-75.0 * Scale, 0.0, 130.0 * Scale));
+	const FTransform ShinLXf = SafeBoneTransform(BoneShinL, ComponentLoc + FVector(30.0 * Scale, 0.0, 45.0 * Scale));
+	const FTransform ShinRXf = SafeBoneTransform(BoneShinR, ComponentLoc + FVector(-30.0 * Scale, 0.0, 45.0 * Scale));
+
+	float SpeedCmPerSec = 0.0f;
+	float ArmLSpeed = 0.0f;
+	float ArmRSpeed = 0.0f;
+	float TorsoSpeed = 0.0f;
+	FVector ArmLVel = FVector::ZeroVector;
+	FVector ArmRVel = FVector::ZeroVector;
+	if (bHasCrystalLastLocation && ClampedDt > 1e-4f)
+	{
+		const FVector RootDelta = ComponentLoc - CrystalLastLocation;
+		const double StepDist = RootDelta.Size();
+		if (StepDist < 200.0)
+		{
+			SpeedCmPerSec = static_cast<float>(StepDist / ClampedDt);
+			// Limb swing velocity relative to root (so stationary punches & twists drive strong caustic projection).
+			const FVector ArmLDelta = (ArmLXf.GetLocation() - CrystalPrevArmL) - RootDelta;
+			const FVector ArmRDelta = (ArmRXf.GetLocation() - CrystalPrevArmR) - RootDelta;
+			const FVector TorsoDelta = (TorsoXf.GetLocation() - CrystalPrevTorso) - RootDelta;
+			ArmLVel = ArmLDelta / ClampedDt;
+			ArmRVel = ArmRDelta / ClampedDt;
+			ArmLSpeed = static_cast<float>(ArmLVel.Size());
+			ArmRSpeed = static_cast<float>(ArmRVel.Size());
+			TorsoSpeed = static_cast<float>(TorsoDelta.Size() / ClampedDt);
+		}
+		else
+		{
+			bHasCrystalSmoothState = false;
+		}
+	}
+	CrystalLastLocation = ComponentLoc;
+	CrystalPrevArmL = ArmLXf.GetLocation();
+	CrystalPrevArmR = ArmRXf.GetLocation();
+	CrystalPrevTorso = TorsoXf.GetLocation();
+	bHasCrystalLastLocation = true;
+
+	const auto UpdateEnergy = [ClampedDt](float& InOutEnergy, float Speed, float Threshold, float Range)
+	{
+		const float Target = FMath::Clamp((Speed - Threshold) / Range, 0.0f, 1.0f);
+		const float Rate = (Target > InOutEnergy) ? 14.0f : 3.2f;
+		InOutEnergy = FMath::FInterpTo(InOutEnergy, Target, ClampedDt, Rate);
+	};
+	UpdateEnergy(CrystalArmLEnergy, ArmLSpeed, 35.0f * static_cast<float>(Scale), 240.0f * static_cast<float>(Scale));
+	UpdateEnergy(CrystalArmREnergy, ArmRSpeed, 35.0f * static_cast<float>(Scale), 240.0f * static_cast<float>(Scale));
+	UpdateEnergy(CrystalTorsoEnergy, TorsoSpeed + 0.5f * FMath::Max(ArmLSpeed, ArmRSpeed),
+		28.0f * static_cast<float>(Scale), 180.0f * static_cast<float>(Scale));
+
+	const float ActivitySpeed = SpeedCmPerSec + 0.85f * FMath::Max(ArmLSpeed, ArmRSpeed) + 0.5f * TorsoSpeed;
+	CrystalMotionPhase = FMath::Fmod(CrystalMotionPhase + ClampedDt * (0.48f + ActivitySpeed * 0.0085f), 1000.0f);
+
+	if (!bAlive || Config.Strength <= 0.0f)
+	{
+		if (BindingMagmaMesh) { BindingMagmaMesh->SetVisibility(false); }
+		if (BindingCausticDecal) { BindingCausticDecal->SetVisibility(false); }
+		return;
+	}
+
+	// 1. Prismatic light-ray ribbons bridging floating crystal joints and fanning from the pelvis core.
+	FVector CameraLocation = ComponentLoc + FVector(0.0, -300.0, 150.0);
+	if (const UWorld* World = GetWorld())
+	{
+		if (const APlayerController* Controller = World->GetFirstPlayerController())
+		{
+			if (const APlayerCameraManager* Camera = Controller->PlayerCameraManager)
+			{
+				CameraLocation = Camera->GetCameraLocation();
+			}
+		}
+	}
+	if (!BindingMagmaMesh)
+	{
+		if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, BindingPrismRayMaterialPath))
+		{
+			UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(BaseMaterial, Outer);
+			Mid->SetVectorParameterValue(TEXT("RayColour"), Config.Colour);
+			Mid->SetScalarParameterValue(TEXT("RayStrength"), Config.Strength);
+			BindingMagmaMaterial = Mid;
+			BindingMagmaMesh = CreateMagmaBridgeMesh(Outer, Mid);
+			BindingMagmaMesh->SetCastShadow(false);
+		}
+		else
+		{
+			UE_LOG(LogAcCharacter, Warning, TEXT("AC_CREATURE_PILOT object=0x%08X: no prism ray material (%s)"),
+				TargetObjectId, BindingPrismRayMaterialPath);
+		}
+	}
+	if (BindingMagmaMesh)
+	{
+		const float MotionBoost = 1.0f + FMath::Clamp(ActivitySpeed / 350.0f, 0.0f, 0.55f);
+		const float ObjectSeed = FMath::Frac(static_cast<float>(TargetObjectId) * 0.61803399f);
+		UpdateCrystalRayMesh(BindingMagmaMesh, LinkPoses, CameraLocation, GetComponentQuat(),
+			Config.WidthCm, Config.Strands, Scale, MotionBoost,
+			CrystalArmLEnergy, CrystalArmREnergy, CrystalTorsoEnergy, ObjectSeed, MagmaBuiltStrandCount);
+	}
+
+	// 2. Ground-projected rainbow prismatic caustics ("splitting" light from real moving legs, arms, and torso).
+	if (!BindingCausticDecal)
+	{
+		if (UMaterialInterface* CausticBase = LoadObject<UMaterialInterface>(nullptr, BindingPrismCausticsMaterialPath))
+		{
+			if (!bCausticShadersRequested)
+			{
+				RequestBindingMaterialShaders(CausticBase);
+				bCausticShadersRequested = true;
+			}
+			UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(CausticBase, Outer);
+			UDecalComponent* Decal = NewObject<UDecalComponent>(Outer);
+			Decal->SetFlags(RF_Transient);
+			Decal->SetUsingAbsoluteLocation(true);
+			Decal->SetUsingAbsoluteRotation(true);
+			Decal->SetUsingAbsoluteScale(true);
+			Decal->SetFadeScreenSize(0.0f);
+			Decal->SetDecalMaterial(Mid);
+			Decal->SetVisibility(false);
+			Decal->ComponentTags.Add(AcWorldPick::NoPickTag);
+			Decal->RegisterComponent();
+			BindingCausticMaterial = Mid;
+			BindingCausticDecal = Decal;
+		}
+		else
+		{
+			UE_LOG(LogAcCharacter, Warning, TEXT("AC_CREATURE_PILOT object=0x%08X: no prism caustics material (%s)"),
+				TargetObjectId, BindingPrismCausticsMaterialPath);
+		}
+	}
+	if (BindingCausticDecal && BindingCausticMaterial)
+	{
+		if (!IsBindingMaterialReady(BindingCausticMaterial))
+		{
+			if (BindingCausticDecal->IsVisible()) { BindingCausticDecal->SetVisibility(false); }
+		}
+		else
+		{
+			const float ObjectSeed = FMath::Frac(static_cast<float>(TargetObjectId) * 0.61803399f);
+			const double DecalRadiusCm = 245.0 * Scale;
+			const FVector DecalOrigin(ComponentLoc.X, ComponentLoc.Y, GroundZCm + 24.0 * Scale);
+			// Keep the decal world-axis aligned so actor yaw snaps on combat->idle never spin the projected caustics.
+			const FRotator DecalRot(-90.0, 0.0, 0.0);
+			BindingCausticDecal->SetWorldLocation(DecalOrigin);
+			BindingCausticDecal->SetWorldRotation(DecalRot);
+			BindingCausticDecal->DecalSize = FVector(105.0 * Scale, DecalRadiusCm, DecalRadiusCm);
+
+			// Project each real crystal limb into UE's DeferredDecal UV space (p = (UV - 0.5)*2 = (Local.Z/R, Local.Y/R)).
+			const FTransform DecalXf(DecalRot, DecalOrigin);
+			const auto ProjectToDecalP = [&DecalXf, DecalRadiusCm, GroundZCm, Scale](const FVector& WorldPos, double OutwardBiasCm) -> FVector2D
+			{
+				const double HeightAboveGround = FMath::Max(0.0, WorldPos.Z - GroundZCm);
+				const FVector Local = DecalXf.InverseTransformPosition(WorldPos);
+				FVector2D P(Local.Z / DecalRadiusCm, Local.Y / DecalRadiusCm);
+				if (OutwardBiasCm > 0.0)
+				{
+					// Smooth radial push that vanishes continuously at the origin (never 180-degree flips across zero).
+					const double Len = P.Size();
+					const double SmoothLen = FMath::Sqrt(Len * Len + 0.16 * 0.16);
+					const double Push = (OutwardBiasCm + HeightAboveGround * 0.22) / DecalRadiusCm;
+					P += (P / SmoothLen) * Push;
+				}
+				return FVector2D(FMath::Clamp(P.X, -0.84, 0.84), FMath::Clamp(P.Y, -0.84, 0.84));
+			};
+
+			const FVector2D RawLegLP = ProjectToDecalP(ShinLXf.GetLocation(), 30.0 * Scale);
+			const FVector2D RawLegRP = ProjectToDecalP(ShinRXf.GetLocation(), 30.0 * Scale);
+			const FVector2D RawArmLP = ProjectToDecalP(ArmLXf.GetLocation(), 38.0 * Scale);
+			const FVector2D RawArmRP = ProjectToDecalP(ArmRXf.GetLocation(), 38.0 * Scale);
+			// No radial push on Torso so leaning across the center never flips direction.
+			const FVector2D RawTorsoP = ProjectToDecalP(TorsoXf.GetLocation(), 0.0);
+
+			const FVector TorsoFwdLocal = DecalXf.InverseTransformVectorNoScale(TorsoXf.GetUnitAxis(EAxis::Y));
+			const FVector2D TorsoDir(TorsoFwdLocal.Z, TorsoFwdLocal.Y);
+			const float TargetTorsoAngle = (TorsoDir.SizeSquared() > 1e-4)
+				? static_cast<float>(FMath::Atan2(TorsoDir.Y, TorsoDir.X)) : CrystalTorsoAngle;
+			const float TargetArmLAngle = (RawArmLP.SizeSquared() > 1e-4)
+				? static_cast<float>(FMath::Atan2(RawArmLP.Y, RawArmLP.X)) : CrystalArmLAngle;
+			const float TargetArmRAngle = (RawArmRP.SizeSquared() > 1e-4)
+				? static_cast<float>(FMath::Atan2(RawArmRP.Y, RawArmRP.X)) : CrystalArmRAngle;
+
+			if (!bHasCrystalSmoothState)
+			{
+				CrystalSmoothLegL = RawLegLP;
+				CrystalSmoothLegR = RawLegRP;
+				CrystalSmoothArmL = RawArmLP;
+				CrystalSmoothArmR = RawArmRP;
+				CrystalSmoothTorso = RawTorsoP;
+				CrystalArmLAngle = TargetArmLAngle;
+				CrystalArmRAngle = TargetArmRAngle;
+				CrystalTorsoAngle = TargetTorsoAngle;
+				bHasCrystalSmoothState = true;
+			}
+			else
+			{
+				// Smooth critically damped tracking: crisp during fast punches, zero pop across animation boundaries.
+				const double PosAlpha = 1.0 - FMath::Exp(-12.0 * static_cast<double>(ClampedDt));
+				const float AngAlpha = 1.0f - FMath::Exp(-8.5f * ClampedDt);
+				CrystalSmoothLegL = FMath::Lerp(CrystalSmoothLegL, RawLegLP, PosAlpha);
+				CrystalSmoothLegR = FMath::Lerp(CrystalSmoothLegR, RawLegRP, PosAlpha);
+				CrystalSmoothArmL = FMath::Lerp(CrystalSmoothArmL, RawArmLP, PosAlpha);
+				CrystalSmoothArmR = FMath::Lerp(CrystalSmoothArmR, RawArmRP, PosAlpha);
+				CrystalSmoothTorso = FMath::Lerp(CrystalSmoothTorso, RawTorsoP, PosAlpha);
+				CrystalArmLAngle += FMath::FindDeltaAngleRadians(CrystalArmLAngle, TargetArmLAngle) * AngAlpha;
+				CrystalArmRAngle += FMath::FindDeltaAngleRadians(CrystalArmRAngle, TargetArmRAngle) * AngAlpha;
+				CrystalTorsoAngle += FMath::FindDeltaAngleRadians(CrystalTorsoAngle, TargetTorsoAngle) * AngAlpha;
+			}
+
+			BindingCausticMaterial->SetScalarParameterValue(TEXT("PrismStrength"), Config.Strength);
+			BindingCausticMaterial->SetScalarParameterValue(TEXT("PrismPhase"), CrystalMotionPhase);
+			BindingCausticMaterial->SetScalarParameterValue(TEXT("PrismSeed"), ObjectSeed);
+			BindingCausticMaterial->SetScalarParameterValue(TEXT("PrismYaw"), 0.0f);
+			BindingCausticMaterial->SetVectorParameterValue(TEXT("PrismColour"), Config.Colour);
+			BindingCausticMaterial->SetVectorParameterValue(TEXT("PrismLegs"),
+				FLinearColor(static_cast<float>(CrystalSmoothLegL.X), static_cast<float>(CrystalSmoothLegL.Y),
+					static_cast<float>(CrystalSmoothLegR.X), static_cast<float>(CrystalSmoothLegR.Y)));
+			BindingCausticMaterial->SetVectorParameterValue(TEXT("PrismArms"),
+				FLinearColor(static_cast<float>(CrystalSmoothArmL.X), static_cast<float>(CrystalSmoothArmL.Y),
+					static_cast<float>(CrystalSmoothArmR.X), static_cast<float>(CrystalSmoothArmR.Y)));
+			BindingCausticMaterial->SetVectorParameterValue(TEXT("PrismArmMeta"),
+				FLinearColor(CrystalArmLAngle, CrystalArmLEnergy, CrystalArmRAngle, CrystalArmREnergy));
+			BindingCausticMaterial->SetVectorParameterValue(TEXT("PrismTorso"),
+				FLinearColor(static_cast<float>(CrystalSmoothTorso.X), static_cast<float>(CrystalSmoothTorso.Y),
+					CrystalTorsoAngle, CrystalTorsoEnergy));
+			if (!BindingCausticDecal->IsVisible()) { BindingCausticDecal->SetVisibility(true); }
+		}
+	}
+}
+
 void UAcCreaturePilotComponent::UpdateBindings(float DeltaTime)
 {
 	LoadFx();
@@ -556,6 +1018,7 @@ void UAcCreaturePilotComponent::UpdateBindings(float DeltaTime)
 		if (BindingPebbleMesh) { BindingPebbleMesh->SetVisibility(false); }
 		if (BindingDustMesh) { BindingDustMesh->SetVisibility(false); }
 		if (BindingMagmaMesh) { BindingMagmaMesh->SetVisibility(false); }
+		if (BindingCausticDecal) { BindingCausticDecal->SetVisibility(false); }
 		return;
 	}
 
@@ -569,6 +1032,19 @@ void UAcCreaturePilotComponent::UpdateBindings(float DeltaTime)
 		Pose.PointB = GetSocketTransform(Link.BoneB,RTS_World).TransformPosition(Link.PositionB);
 		Pose.RestLengthCm = Link.RestLengthCm * Scale;
 	}
+
+	UObject* Outer = GetOwner() ? static_cast<UObject*>(GetOwner()) : static_cast<UObject*>(this);
+	const double GroundZCm = GetComponentLocation().Z;
+
+	// Crystal style: whisper-thin prismatic diffraction rays across floating joints + ground-projected rainbow caustics.
+	if (Config.Style == EAcCreatureBindingStyle::Crystal)
+	{
+		UpdateCrystalBindings(DeltaTime, Config, LinkPoses, Outer, Scale, GroundZCm, bAlive);
+		return;
+	}
+
+	if (BindingCausticDecal) { BindingCausticDecal->SetVisibility(false); }
+
 	TArray<FAcCreatureBindingsSim::FDustSource, TInlineAllocator<FAcCreaturePilotFx::MaxBindingDustPoints>> DustSources;
 	for (const FAcCreaturePilotDustPoint& Point : BindingDustPoints)
 	{
@@ -596,11 +1072,8 @@ void UAcCreaturePilotComponent::UpdateBindings(float DeltaTime)
 		}
 	}
 	const bool bIsMagma = (Config.Style == EAcCreatureBindingStyle::Magma);
-	const double GroundZCm = GetComponentLocation().Z;
 	BindingsSim.Step(LinkPoses,DustSources,FVector(Wind.R,Wind.G,0.0) * DustWindAccelerationCm,
 		Config.DustRate,Config.PebbleCount,Config.Strands,Scale,DeltaTime,bAlive,bIsMagma,GroundZCm);
-
-	UObject* Outer = GetOwner() ? static_cast<UObject*>(GetOwner()) : static_cast<UObject*>(this);
 
 	// Magma style: continuous viscous flowing molten-rock bridges with tearing outer threads, plus flung molten
 	// lava globs that arc off swinging limbs/snapping threads and splatter/cool on the ground.
@@ -880,11 +1353,28 @@ void UAcCreaturePilotComponent::DestroyBindings()
 	if (BindingPebbleMesh) { BindingPebbleMesh->DestroyComponent(); BindingPebbleMesh = nullptr; }
 	if (BindingDustMesh) { BindingDustMesh->DestroyComponent(); BindingDustMesh = nullptr; }
 	if (BindingMagmaMesh) { BindingMagmaMesh->DestroyComponent(); BindingMagmaMesh = nullptr; }
+	if (BindingCausticDecal) { BindingCausticDecal->DestroyComponent(); BindingCausticDecal = nullptr; }
 	BindingFilamentMaterial = nullptr;
 	BindingMoteMaterial = nullptr;
 	BindingPebbleMaterial = nullptr;
 	BindingDustMaterial = nullptr;
 	BindingMagmaMaterial = nullptr;
+	BindingCausticMaterial = nullptr;
 	MagmaBuiltStrandCount = 0;
+	CrystalMotionPhase = 0.0f;
+	CrystalSmoothLegL = FVector2D::ZeroVector;
+	CrystalSmoothLegR = FVector2D::ZeroVector;
+	CrystalSmoothArmL = FVector2D::ZeroVector;
+	CrystalSmoothArmR = FVector2D::ZeroVector;
+	CrystalSmoothTorso = FVector2D::ZeroVector;
+	CrystalArmLEnergy = 0.0f;
+	CrystalArmREnergy = 0.0f;
+	CrystalTorsoEnergy = 0.0f;
+	CrystalArmLAngle = 0.7f;
+	CrystalArmRAngle = -0.7f;
+	CrystalTorsoAngle = 0.0f;
+	bHasCrystalLastLocation = false;
+	bHasCrystalSmoothState = false;
+	bCausticShadersRequested = false;
 	bBindingsLive = false;
 }

@@ -20,7 +20,8 @@ public static class PlayerMods
 
     public static string Folder(string root) => Path.Combine(root, FolderName);
 
-    /// <summary>The installed mods by name, with their status; none when the folder is missing.</summary>
+    /// <summary>The installed mods by name, with their status; none when the folder is missing or
+    /// cannot be read (another account's, #9054). Setup only shows this list and never saves it.</summary>
     public static IReadOnlyList<Mod> List(string root)
     {
         string folder = Folder(root);
@@ -28,8 +29,17 @@ public static class PlayerMods
         {
             return [];
         }
+        string[] folders;
+        try
+        {
+            folders = Directory.GetDirectories(folder);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
         IReadOnlyList<string> notes = LastLaunchNotes(root);
-        return Directory.GetDirectories(folder)
+        return folders
             .Select(Path.GetFileName)
             .OfType<string>()
             .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)

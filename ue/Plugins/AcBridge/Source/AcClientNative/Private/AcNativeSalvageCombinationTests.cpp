@@ -251,6 +251,15 @@ bool FAcNativeSalvageYieldChatTest::RunTest(const FString&)
 		60, 0, 0x40180000, 6, 0});
 	Access::Inbound(*Worker, {0xF7B0, Access::Player + 1, 1, 0x02B4, 18, 0, 1,
 		60, 0, 0x40180000, 1, 0});
+	// The Salvaging skill, a material no table names and an augmentation's bonus; an item that was not suitable;
+	// nothing at all.
+	constexpr uint32 Bag = 0x80001230;
+	Access::PlaceSalvageBag(*Worker, Bag);
+	Access::DescribeSalvageBag(*Worker, Bag, 2);
+	Access::Inbound(*Worker, {0xF7B0, Access::Player, 3, 0x02B4, 40, 0, 1,
+		900, 0, 0x40180000, 3, 25});
+	Access::Inbound(*Worker, {0xF7B0, Access::Player, 4, 0x02B4, 40, 1, Bag, 0, 0});
+	Access::Inbound(*Worker, {0xF7B0, Access::Player, 5, 0x02B4, 40, 0, 0, 0});
 	Worker->ReadUiEvents(LastSequence, Events, Dropped);
 
 	TArray<FString> Lines;
@@ -262,10 +271,12 @@ bool FAcNativeSalvageYieldChatTest::RunTest(const FString&)
 			Lines.Add(Text->Text);
 		}
 	}
-	TestEqual(TEXT("One yield line per local material row, in wire order"), FString::Join(Lines, TEXT("\n")),
-		FString(TEXT("You obtain 1 Gold (ws 6.00) using your knowledge of Item Tinkering.\n")
-			TEXT("You obtain 2 Silver (ws 6.25) using your knowledge of Item Tinkering.\n")
-			TEXT("You obtain 6 Gold (ws 6.00) using your knowledge of Weapon Tinkering.")));
+	TestEqual(TEXT("Retail's line for each of the player's results"), FString::Join(Lines, TEXT("\n")),
+		FString(TEXT("You obtain 1 Gold (ws 6.00) and 2 Silver (ws 6.25) using your knowledge of Item Tinkering.\n")
+			TEXT("You obtain 6 Gold (ws 6.00) using your knowledge of Weapon Tinkering.\n")
+			TEXT("You obtain 3 Unknown (ws 6.00) using your knowledge of Salvaging. Your augmentation has given you a return bonus of 25%!\n")
+			TEXT("The following were not suitable for salvaging: .\n")
+			TEXT("Salvaging Failed!")));
 	return true;
 }
 

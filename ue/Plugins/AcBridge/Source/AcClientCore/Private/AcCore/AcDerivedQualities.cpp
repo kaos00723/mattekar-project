@@ -146,7 +146,9 @@ namespace AcCore
 
 	static uint32_t GetSkillRanks(const std::vector<uint32_t>& Thresholds, uint32_t Spent)
 	{
-		const auto Above = std::upper_bound(Thresholds.begin(), Thresholds.end(), Spent);
+		// A server's own curve may not rise throughout; the ranks end at the first threshold not reached.
+		const auto Above = std::find_if(Thresholds.begin(), Thresholds.end(),
+			[Spent](uint32_t Threshold) { return Threshold > Spent; });
 		return Above == Thresholds.begin() ? 0 : static_cast<uint32_t>(Above - Thresholds.begin() - 1);
 	}
 
@@ -190,6 +192,20 @@ namespace AcCore
 		return GetRecordLevel(Record->second, Class, Tables);
 	}
 
+	uint32_t FDerivedQualities::GetSkillClass(uint32_t Id) const
+	{
+		const auto Record = Qualities.Skills.Entries.find(Id);
+		const uint32_t Class = Record != Qualities.Skills.Entries.end() ? Record->second.AdvancementClass : Untrained;
+		return Class < Untrained || Class > Specialized ? Untrained : Class;
+	}
+
+	bool FDerivedQualities::IsSkillUsable(uint32_t Id) const
+	{
+		const auto Definition = Tables.Skills.find(Id);
+		return Definition != Tables.Skills.end() &&
+			AsSigned(Definition->second.MinimumClass) <= static_cast<int32_t>(GetSkillClass(Id));
+	}
+
 	std::optional<uint32_t> FDerivedQualities::GetSkill(uint32_t Id, bool bRaw) const
 	{
 		const auto Definition = Tables.Skills.find(Id);
@@ -201,14 +217,10 @@ namespace AcCore
 		const auto& Records = Qualities.Skills.Entries;
 		const auto Record = Records.find(Id);
 		const bool bHasRecord = Record != Records.end();
-		uint32_t Class = bHasRecord ? Record->second.AdvancementClass : Untrained;
-		if (Class < Untrained || Class > Specialized)
-		{
-			Class = Untrained;
-		}
+		const uint32_t Class = GetSkillClass(Id);
 
 		uint32_t Value = 0;
-		if (AsSigned(Definition->second.MinimumClass) <= static_cast<int32_t>(Class))
+		if (IsSkillUsable(Id))
 		{
 			const std::optional<uint32_t> Formula = Calculate(Definition->second.Formula, bRaw);
 			if (!Formula)

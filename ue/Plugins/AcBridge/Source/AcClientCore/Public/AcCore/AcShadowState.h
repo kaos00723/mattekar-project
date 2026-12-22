@@ -130,6 +130,9 @@ namespace AcCore
 			double ReceivedAt = 0.0, const FMessageObserver& Observe = {},
 			FInboundDispatchObservation* DispatchObservation = nullptr);
 		AC_CORE_API void Reset();
+		// The installed DAT's property types (DecodePlayerDescription), set before the player's description arrives.
+		// They outlast Reset.
+		void SetPropertyTypes(FUiPropertyTypes Types) { PropertyTypes = std::move(Types); }
 		// Hide objects from unloaded landblocks, then forget them after retail's reentry grace. In an enclosed
 		// player cell (EnclosedVisibleCells: its stab list), an interior object outside that cell and its
 		// stab list departs too, as retail releases every other dungeon cell (#8244).
@@ -141,6 +144,8 @@ namespace AcCore
 		const std::map<uint32_t, FShadowItem>& GetItems() const { return Items; }
 		AC_CORE_API bool IsItemOwned(uint32_t Id) const;
 		const std::optional<FPlayerDescriptionQualities>& GetQualities() const { return Qualities; }
+		// The last PlayerDescription did not say what the player holds (FPlayerDescription::bOwnedItemsUnread).
+		bool AreOwnedItemsUnread() const { return bOwnedItemsUnread; }
 		// The player module as the last PlayerDescription gave it (its options and gameplay options archive).
 		const std::optional<FPlayerDescriptionOptions>& GetPlayerOptions() const { return PlayerOptions; }
 		// The world's name as the login's WorldInfo gave it; empty until one arrives. It outlasts Reset.
@@ -252,6 +257,8 @@ namespace AcCore
 		std::optional<FPlayerDescriptionQualities> Qualities;
 		std::optional<FPlayerDescriptionOptions> PlayerOptions;
 		std::string WorldName;
+		FUiPropertyTypes PropertyTypes;
+		bool bOwnedItemsUnread = false;
 		bool bRadarBlankedByEnvironment = false;
 		std::map<uint32_t, FShadowConfirmation> Confirmations;
 		FEnchantmentRegistry EnchantmentRegistry;

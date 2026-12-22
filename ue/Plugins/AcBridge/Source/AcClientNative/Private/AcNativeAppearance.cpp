@@ -10,6 +10,7 @@
 #include "Math/UnrealMathUtility.h"
 #include "Misc/Crc.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeLock.h"
 
 THIRD_PARTY_INCLUDES_START
 #include "ac_part_material_source.h"
@@ -20,6 +21,10 @@ THIRD_PARTY_INCLUDES_END
 #include <utility>
 
 DEFINE_LOG_CATEGORY_STATIC(LogAcNativeAppearance, Log, All);
+
+static constexpr size_t MaxSetups = 512;
+static constexpr size_t MaxParts = 8192;
+static constexpr size_t MaxPreparedPalettes = 512;
 
 static float PaletteDistanceSquared(const AcObject& Object, const AcObject& Player)
 {
@@ -34,15 +39,155 @@ static float PaletteDistanceSquared(const AcObject& Object, const AcObject& Play
 	return FMath::IsFinite(DistanceSquared) ? DistanceSquared : TNumericLimits<float>::Max();
 }
 
+static TSharedPtr<const AcCore::FDatContainer> OpenPortal(const FString& Directory)
+{
+	TSharedPtr<AcCore::FDatContainer> Container = MakeShared<AcCore::FDatContainer>();
+	const bool bOpened = Container->Open(*FPaths::Combine(Directory, TEXT("client_portal.dat")));
+	UE_LOG(LogAcNativeAppearance, Verbose, TEXT("Appearance DAT directory=%s opened=%d"), *Directory, bOpened);
+	return bOpened ? Container : TSharedPtr<AcCore::FDatContainer>();
+}
+
+static std::vector<uint32> ReadSetupParts(const AcCore::FDatContainer& Portal, uint32 Model)
+{
+	std::vector<uint8> Bytes;
+	AcCore::FDatSetup Setup;
+	return Portal.ReadBytes(Model, Bytes) && AcCore::DecodeDatSetup(Bytes.data(), Bytes.size(), Setup)
+		? std::move(Setup.Parts) : std::vector<uint32>();
+}
+
+static bool IsSameSubpalette(const AcCore::FSubpalette& Left, const AcCore::FSubpalette& Right)
+{
+	return Left.PaletteId == Right.PaletteId && Left.Offset == Right.Offset && Left.ColorCount == Right.ColorCount;
+}
+
 bool FAcNativeAppearance::EnsurePortal(const FString& Directory)
 {
 	if (!bTriedOpen)
 	{
 		bTriedOpen = true;
-		bOpened = Portal.Open(*FPaths::Combine(Directory, TEXT("client_portal.dat")));
-		UE_LOG(LogAcNativeAppearance, Verbose, TEXT("Appearance DAT directory=%s opened=%d"), *Directory, bOpened);
+		Portal = OpenPortal(Directory);
 	}
-	return bOpened;
+	return Portal.IsValid();
+}
+
+void FAcNativeAppearance::Prepare(const AcCore::FCreateObject& Object, const FString& DatDirectory, FCriticalSection& Mutex)
+{
+	const uint32 Model = Object.Physics.SetupId;
+	const AcCore::FObjDesc& Appearance = Object.Appearance;
+	bool bNeedsPortal = false;
+	TSharedPtr<const AcCore::FDatContainer> Dat;
+	{
+		FScopeLock Lock(&Mutex);
+		bNeedsPortal = !bTriedOpen;
+		Dat = Portal;
+	}
+	if (bNeedsPortal)
+	{
+		Dat = OpenPortal(DatDirectory);
+		FScopeLock Lock(&Mutex);
+		if (!bTriedOpen)
+		{
+			bTriedOpen = true;
+			Portal = Dat;
+		}
+		Dat = Portal;
+	}
+	if (!Dat)
+	{
+		return;
+	}
+
+	std::vector<uint32> Parts;
+	bool bNeedsSetup = false;
+	if (Model >> 24 == 1)
+	{
+		Parts.push_back(Model);
+	}
+	else if (Model >> 24 == 2)
+	{
+		FScopeLock Lock(&Mutex);
+		const auto Found = Setups.find(Model);
+		bNeedsSetup = Found == Setups.end();
+		if (!bNeedsSetup)
+		{
+			Parts = Found->second;
+		}
+	}
+	if (bNeedsSetup)
+	{
+		Parts = ReadSetupParts(*Dat, Model);
+		FScopeLock Lock(&Mutex);
+		if (Setups.size() >= MaxSetups)
+		{
+			Setups.clear();
+		}
+		Setups.try_emplace(Model, Parts);
+	}
+	for (const AcCore::FAnimationPartChange& Change : Appearance.AnimationPartChanges)
+	{
+		if (Change.PartIndex < Parts.size())
+		{
+			Parts[Change.PartIndex] = Change.PartId;
+		}
+	}
+
+	const bool bHasPalette = Appearance.PaletteId && !Appearance.Subpalettes.empty();
+	std::map<uint32, uint32> NewPartPalettes;
+	std::map<uint32, FCachedPartTextures> NewPartTextures;
+	{
+		FScopeLock Lock(&Mutex);
+		for (const uint32 GfxObj : Parts)
+		{
+			if (bHasPalette && !PartPalettes.contains(GfxObj))
+			{
+				NewPartPalettes.try_emplace(GfxObj);
+			}
+		}
+		for (const AcCore::FTextureMapChange& Change : Appearance.TextureChanges)
+		{
+			const uint32 GfxObj = Change.PartIndex < Parts.size() ? Parts[Change.PartIndex] : 0;
+			if (GfxObj && !PartTextures.contains(GfxObj))
+			{
+				NewPartTextures.try_emplace(GfxObj);
+			}
+		}
+	}
+	for (auto& [GfxObj, Palette] : NewPartPalettes)
+	{
+		Palette = AcCore::FindDatPartPalette(*Dat, GfxObj);
+	}
+	for (auto& [GfxObj, Entry] : NewPartTextures)
+	{
+		Entry.bValid = AcCore::FindDatPartTextures(*Dat, GfxObj, Entry.Textures);
+	}
+	FCachedPalette Composed;
+	if (bHasPalette)
+	{
+		Composed.Base = Appearance.PaletteId;
+		Composed.Ranges = Appearance.Subpalettes;
+		Composed.Colors = AcCore::ComposeObjectPalette(*Dat, Composed.Base, Composed.Ranges);
+	}
+
+	FScopeLock Lock(&Mutex);
+	if (PartPalettes.size() + NewPartPalettes.size() > MaxParts)
+	{
+		PartPalettes.clear();
+	}
+	PartPalettes.merge(NewPartPalettes);
+	if (PartTextures.size() + NewPartTextures.size() > MaxParts)
+	{
+		PartTextures.clear();
+	}
+	PartTextures.merge(NewPartTextures);
+	if (bHasPalette)
+	{
+		// Objects no frame ever shows (another's pack items) leave theirs behind.
+		if (PreparedPalettes.size() >= MaxPreparedPalettes)
+		{
+			PreparedPalettes.clear();
+		}
+		PreparedPalettes.insert_or_assign(Object.ObjectId, std::move(Composed));
+	}
 }
 
 std::vector<uint32> FAcNativeAppearance::FindDefaultParts(uint32 Model)
@@ -54,19 +199,14 @@ std::vector<uint32> FAcNativeAppearance::FindDefaultParts(uint32 Model)
 	}
 	else if (Model >> 24 == 2)
 	{
-		if (Setups.size() >= 512)
+		if (Setups.size() >= MaxSetups)
 		{
 			Setups.clear();
 		}
 		const auto [Entry, bNew] = Setups.try_emplace(Model);
 		if (bNew)
 		{
-			std::vector<uint8> Bytes;
-			AcCore::FDatSetup Setup;
-			if (Portal.ReadBytes(Model, Bytes) && AcCore::DecodeDatSetup(Bytes.data(), Bytes.size(), Setup))
-			{
-				Entry->second = std::move(Setup.Parts);
-			}
+			Entry->second = ReadSetupParts(*Portal, Model);
 		}
 		Parts = Entry->second;
 	}
@@ -100,16 +240,80 @@ static void AppendPartSwaps(const AcCore::FCreateObject& Object, std::vector<uin
 
 uint32 FAcNativeAppearance::FindPartPalette(uint32 GfxObj)
 {
-	if (PartPalettes.size() >= 8192)
+	if (PartPalettes.size() >= MaxParts)
 	{
 		PartPalettes.clear();
 	}
 	const auto [Entry, bNew] = PartPalettes.try_emplace(GfxObj);
 	if (bNew)
 	{
-		Entry->second = AcCore::FindDatPartPalette(Portal, GfxObj);
+		Entry->second = AcCore::FindDatPartPalette(*Portal, GfxObj);
 	}
 	return Entry->second;
+}
+
+const FAcNativeAppearance::FCachedPartTextures& FAcNativeAppearance::FindPartTextures(uint32 GfxObj)
+{
+	if (PartTextures.size() >= MaxParts)
+	{
+		PartTextures.clear();
+	}
+	const auto [Entry, bNew] = PartTextures.try_emplace(GfxObj);
+	if (bNew)
+	{
+		Entry->second.bValid = AcCore::FindDatPartTextures(*Portal, GfxObj, Entry->second.Textures);
+	}
+	return Entry->second;
+}
+
+std::vector<AcCore::FTextureMapChange> FAcNativeAppearance::AppliedTextureChanges(
+	const AcCore::FCreateObject& Object, const FString& DatDirectory)
+{
+	const std::vector<AcCore::FTextureMapChange>& Changes = Object.Appearance.TextureChanges;
+	if (Changes.empty() || !EnsurePortal(DatDirectory))
+	{
+		return Changes;
+	}
+	std::vector<uint32> Parts = FindDefaultParts(Object.Physics.SetupId);
+	if (Parts.empty())
+	{
+		return Changes;
+	}
+	for (const AcCore::FAnimationPartChange& Swap : Object.Appearance.AnimationPartChanges)
+	{
+		if (Swap.PartIndex < Parts.size())
+		{
+			Parts[Swap.PartIndex] = Swap.PartId;
+		}
+	}
+	std::vector<AcCore::FTextureMapChange> Applied;
+	Applied.reserve(Changes.size());
+	for (const AcCore::FTextureMapChange& Change : Changes)
+	{
+		if (Change.PartIndex >= Parts.size())
+		{
+			continue;
+		}
+		const uint32 GfxObj = Parts[Change.PartIndex];
+		if (!GfxObj)
+		{
+			continue;
+		}
+		const FCachedPartTextures& SurfaceTextures = FindPartTextures(GfxObj);
+		if (!SurfaceTextures.bValid)
+		{
+			Applied.push_back(Change);
+			continue;
+		}
+		for (const uint32 OrigTexture : SurfaceTextures.Textures)
+		{
+			if (OrigTexture == Change.OldTextureId)
+			{
+				Applied.push_back(Change);
+			}
+		}
+	}
+	return Applied;
 }
 
 void FAcNativeAppearance::AppendPalette(const AcCore::FCreateObject& Object, const std::vector<uint32>& Parts,
@@ -118,17 +322,26 @@ void FAcNativeAppearance::AppendPalette(const AcCore::FCreateObject& Object, con
 	const AcCore::FObjDesc& Appearance = Object.Appearance;
 	FCachedPalette& Cached = Palettes[Object.ObjectId];
 	Cached.Seen = Generation;
-	const auto SameRange = [](const AcCore::FSubpalette& Left, const AcCore::FSubpalette& Right)
+	const auto IsComposedAs = [&Appearance](const FCachedPalette& Palette)
 	{
-		return Left.PaletteId == Right.PaletteId && Left.Offset == Right.Offset && Left.ColorCount == Right.ColorCount;
+		return Palette.Base == Appearance.PaletteId && std::equal(Palette.Ranges.begin(), Palette.Ranges.end(),
+			Appearance.Subpalettes.begin(), Appearance.Subpalettes.end(), IsSameSubpalette);
 	};
-	const bool bChanged = Cached.Base != Appearance.PaletteId || !std::equal(Cached.Ranges.begin(), Cached.Ranges.end(),
-		Appearance.Subpalettes.begin(), Appearance.Subpalettes.end(), SameRange);
+	const bool bChanged = !IsComposedAs(Cached);
 	if (bChanged)
 	{
 		Cached.Base = Appearance.PaletteId;
 		Cached.Ranges = Appearance.Subpalettes;
-		Cached.Colors = AcCore::ComposeObjectPalette(Portal, Cached.Base, Cached.Ranges);
+		const auto Prepared = PreparedPalettes.find(Object.ObjectId);
+		if (Prepared != PreparedPalettes.end() && IsComposedAs(Prepared->second))
+		{
+			Cached.Colors = std::move(Prepared->second.Colors);
+			PreparedPalettes.erase(Prepared);
+		}
+		else
+		{
+			Cached.Colors = AcCore::ComposeObjectPalette(*Portal, Cached.Base, Cached.Ranges);
+		}
 		UE_LOG(LogAcNativeAppearance, Verbose, TEXT("Palette input object=0x%08X base=0x%08X ranges=%u colors=%u parts=%u"),
 			Object.ObjectId, Cached.Base, static_cast<uint32>(Cached.Ranges.size()), static_cast<uint32>(Cached.Colors.size()),
 			static_cast<uint32>(Parts.size()));
@@ -274,17 +487,13 @@ bool FAcNativeAppearance::ComposeObject(const AcCore::FCreateObject& Object, con
 	// The composed palette on every part whose own palette is the object's base, as AppendPalette shifts them.
 	if (bHasPortal && Appearance.PaletteId && !Appearance.Subpalettes.empty())
 	{
-		const auto SameRange = [](const AcCore::FSubpalette& Left, const AcCore::FSubpalette& Right)
-		{
-			return Left.PaletteId == Right.PaletteId && Left.Offset == Right.Offset && Left.ColorCount == Right.ColorCount;
-		};
 		FCachedPalette& Cached = ComposedPalette;
 		if (Cached.Base != Appearance.PaletteId || !std::equal(Cached.Ranges.begin(), Cached.Ranges.end(),
-			Appearance.Subpalettes.begin(), Appearance.Subpalettes.end(), SameRange))
+			Appearance.Subpalettes.begin(), Appearance.Subpalettes.end(), IsSameSubpalette))
 		{
 			Cached.Base = Appearance.PaletteId;
 			Cached.Ranges = Appearance.Subpalettes;
-			Cached.Colors = AcCore::ComposeObjectPalette(Portal, Cached.Base, Cached.Ranges);
+			Cached.Colors = AcCore::ComposeObjectPalette(*Portal, Cached.Base, Cached.Ranges);
 		}
 		if (!Cached.Colors.empty() && Cached.Colors.size() <= AC_PALETTE_MAX_COLORS)
 		{

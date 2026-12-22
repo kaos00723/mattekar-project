@@ -23,6 +23,7 @@ private:
 	friend class FAcSharedStaticWeatherTest;
 	friend class FAcMirroredStaticWeatherTest;
 	friend class FAcActorSnowShelterTest;
+	friend class FAcTranslucentActorWeatherTest;
 
 	void LoadTerrainWorld(UAcWorldStreamer& Streamer);
 	void LoadTerrainCutMask();

@@ -67,6 +67,12 @@ bool TAcNativeSessionWorkerTestAccess<FAcNativeTitleFlowTest>::Run(FAcNativeTitl
 	Test.TestTrue(TEXT("The server response publishes the display change"), Worker.CopyTitles(Revision, Snapshot));
 	Test.TestEqual(TEXT("The display follows the server"), Snapshot.DisplayTitleId, 14u);
 	Test.TestTrue(TEXT("Selecting an earned title cannot duplicate it"), Snapshot.TitleIds == TArray<uint32>({15u, 11u, 14u}));
+
+	// #9041: a custom server may repeat a title, send a zero, and display one it doesn't list.
+	Receive({0xF7B0u, Player, 5u, AcCore::CharacterTitleTableEventType, 1u, 900u, 4u, 11u, 0u, 14u, 11u});
+	Test.TestTrue(TEXT("An untidy table still publishes"), Worker.CopyTitles(Revision, Snapshot));
+	Test.TestTrue(TEXT("With each title once"), Snapshot.TitleIds == TArray<uint32>({11u, 14u}));
+	Test.TestEqual(TEXT("And the title it displays"), Snapshot.DisplayTitleId, 900u);
 	Worker.Publish(EAcNativeSessionPhase::Closing);
 	Revision = 0;
 	Test.TestFalse(TEXT("Closing cannot expose the title table"), Worker.CopyTitles(Revision, Snapshot));

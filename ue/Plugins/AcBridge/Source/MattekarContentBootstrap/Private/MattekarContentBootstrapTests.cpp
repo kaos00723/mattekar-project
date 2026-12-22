@@ -4,6 +4,8 @@
 #include "MattekarContentBootstrapValidation.h"
 
 #include "HAL/PlatformFileManager.h"
+#include "HAL/PlatformMisc.h"
+#include "HAL/PlatformProcess.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
@@ -266,6 +268,53 @@ bool FMattekarContentBootstrapRetiredAncestryTest::RunTest(const FString&)
 		MattekarContentBootstrapPrivate::ValidateAncestry(Root, Start, false, Error));
 
 	TestTrue(TEXT("the fixture is removed"), PlatformFile.DeleteDirectoryRecursively(*Root));
+	return true;
+}
+
+// #9058: an install.lock an elevated run left unwritable to this account still gives a game its lease
+// (byte-range locks need only read access); one it cannot open at all says so instead of blaming an installer.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMattekarContentBootstrapDeniedLeaseTest,
+	"Mattekar.ContentBootstrap.DeniedInstallLock",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMattekarContentBootstrapDeniedLeaseTest::RunTest(const FString& Parameters)
+{
+	const FString Root = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::AutomationTransientDir(),
+		TEXT("DeniedLease"), FGuid::NewGuid().ToString(EGuidFormats::Digits)));
+	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
+	PlatformFile.CreateDirectoryTree(*Root);
+	const FString Lock = FPaths::Combine(Root, TEXT("install.lock"));
+	TestTrue(TEXT("the lock file exists"), FFileHelper::SaveStringToFile(FString(), *Lock));
+	const FString Account = FPlatformMisc::GetEnvironmentVariable(TEXT("USERDOMAIN")) + TEXT("\\") +
+		FPlatformMisc::GetEnvironmentVariable(TEXT("USERNAME"));
+	auto Icacls = [&Lock](const FString& Arguments)
+	{
+		int32 ReturnCode = -1;
+		FPlatformProcess::ExecProcess(TEXT("icacls.exe"),
+			*FString::Printf(TEXT("\"%s\" %s"), *Lock.Replace(TEXT("/"), TEXT("\\")), *Arguments),
+			&ReturnCode, nullptr, nullptr);
+		return ReturnCode == 0;
+	};
+	ON_SCOPE_EXIT
+	{
+		Icacls(TEXT("/reset"));
+		PlatformFile.DeleteDirectoryRecursively(*Root);
+	};
+
+	FString Error;
+	if (TestTrue(TEXT("write is denied to this account"), Icacls(FString::Printf(TEXT("/deny \"%s\":(WD,AD,WEA,WA)"), *Account))))
+	{
+		AddExpectedMessagePlain(TEXT("not writable by this account"), ELogVerbosity::Warning,
+			EAutomationExpectedMessageFlags::Contains, 1);
+		TestTrue(TEXT("an unwritable lock still gives the lease"), FMattekarContentBootstrap::OpenLeaseFileForTesting(Lock, Error));
+	}
+	Icacls(TEXT("/reset"));
+	if (TestTrue(TEXT("read and write are denied to this account"), Icacls(FString::Printf(TEXT("/deny \"%s\":(R,W)"), *Account))))
+	{
+		TestFalse(TEXT("an unopenable lock fails"), FMattekarContentBootstrap::OpenLeaseFileForTesting(Lock, Error));
+		TestTrue(TEXT("and says the account cannot open it"), Error.Contains(TEXT("not accessible to this account")));
+		TestFalse(TEXT("rather than blaming an installer"), Error.Contains(TEXT("installer may be active")));
+	}
 	return true;
 }
 

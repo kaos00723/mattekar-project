@@ -2,6 +2,26 @@
 
 #include "Algo/Reverse.h"
 
+// A wall can have several faces on the same plane beside an opening.
+// Check the projected pivot against the actual convex face, in AC metres.
+bool AcEnvCellPatch::OnMountingFace(const FAcEnvCellPatch& Patch, const FVector& Pivot)
+{
+	const FVector Along = AcEnvCellPatch::Along(Patch.Normal);
+	const FVector Up = FVector::CrossProduct(Patch.Normal, Along);
+	const FVector2D Point(FVector::DotProduct(Pivot, Along), FVector::DotProduct(Pivot, Up));
+	bool bPositive = false;
+	bool bNegative = false;
+	for (int32 Index = 0; Index < Patch.Outline.Num(); ++Index)
+	{
+		const FVector2D& Start = Patch.Outline[Index];
+		const FVector2D Edge = Patch.Outline[(Index + 1) % Patch.Outline.Num()] - Start;
+		const double Side = FVector2D::CrossProduct(Edge, Point - Start);
+		bPositive |= Side > .0001;
+		bNegative |= Side < -.0001;
+	}
+	return bPositive != bNegative;
+}
+
 FVector AcEnvCellPatch::Along(const FVector& Normal)
 {
 	return FMath::Abs(Normal.Z) > .999 ? (FVector::ForwardVector - Normal * Normal.X).GetSafeNormal() :

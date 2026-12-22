@@ -279,6 +279,7 @@ bool UAcBridgeInput::RequestNativeVendor(const FAcInventoryOperationRequest& Req
 	Command.SessionGeneration = Request.VendorSessionGeneration;
 	Command.StageRevision = StageRevision;
 	Command.bWholeStageSide = bWholeStageSide;
+	Command.bSingleItem = !bWholeStageSide;
 	Command.Order.VendorId = Request.SourceIid;
 	Command.Quote = Request.VendorTotal;
 	Command.bClose = Request.Action == AC_INVENTORY_ACTION_VENDOR_CLOSE;

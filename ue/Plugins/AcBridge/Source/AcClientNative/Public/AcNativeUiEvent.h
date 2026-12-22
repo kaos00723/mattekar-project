@@ -36,7 +36,8 @@ struct FAcNativeCombatFeedback
 	uint32 Flags = 0;
 	uint32 DamageType = 0;
 	int32 Amount = 0;
-	float HealthFraction = 0.0f;
+	// Share of the defender's maximum health removed by this hit, clamped [0,1].
+	float DamageFraction = 0.0f;
 	int32 HitPart = -1;
 	uint32 AttackConditions = 0;
 	uint32 Vital = AC_UI_VITAL_HEALTH;
@@ -48,6 +49,11 @@ ACCLIENTNATIVE_API FString AcFormatCombatLine(const FAcNativeCombatFeedback& Hit
 
 /** A native command accepted after the Decal offer; UE owns the renderer's FPS display. */
 struct FAcNativeFrameRateToggle
+{
+};
+
+/** /decal restart (#9030): the lobby owns the plugin host. */
+struct FAcNativeDecalRestart
 {
 };
 
@@ -72,5 +78,5 @@ struct FAcNativeUiEvent
 {
 	// A published appraisal owns property tables. Share it with readers of the retained ring.
 	std::variant<FAcNativeGameplayText, FAcNativeAppraisalRef, FAcNativeComponentRestockRef, FAcNativeCombatFeedback,
-		FAcNativeFrameRateToggle, FAcNativeChatFileRequest> Payload;
+		FAcNativeFrameRateToggle, FAcNativeChatFileRequest, FAcNativeDecalRestart> Payload;
 };

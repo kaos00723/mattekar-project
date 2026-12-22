@@ -1,8 +1,7 @@
 """Mirror check: the runtime's exact-alias donors equal the catalog's alias routes.
 
-The catalog binds each alias to its donor's payload; the runtime keys the alias's season, wind and fern
-treatment on the same donor (AcSceneryExactAliases::FindDonor). A drift would draw the donor's mesh
-without its seasonal response, or the reverse.
+The runtime keys the alias's season, wind and fern treatment on its retail donor
+(AcSceneryExactAliases::FindDonor), including when a large variant has its own geometry.
 """
 import re
 import unittest
@@ -25,7 +24,7 @@ def _catalog_donors():
     by_asset = {}
     for setup, asset in primary.items():
         by_asset.setdefault(asset, []).append(setup)
-    donors = {}
+    donors = {part: setup for _, _, setup, part, _ in temperate_tree_catalog.FERN_BINDINGS}
     for alias, asset in temperate_tree_catalog.EXACT_ALIASES.items():
         (donor,) = by_asset[asset]
         donors[alias] = donor

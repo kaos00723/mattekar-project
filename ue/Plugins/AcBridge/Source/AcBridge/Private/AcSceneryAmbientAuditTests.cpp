@@ -84,6 +84,12 @@ bool FAcSceneryAmbientAuditClassifyTest::RunTest(const FString&)
 	Roof.bSeasonRelit = true;
 	TestEqual(TEXT("A Winter snow roof relit to the native share on purpose is not flagged"), Classify(Roof).Num(), 0);
 
+	FEntry Banner = Make(EKind::Static, Tree, Native);
+	Banner.bOutdoorBanner = true;
+	TestEqual(TEXT("A crest banner in the open keeps its share of the native one"), Classify(Banner).Num(), 0);
+	Banner.ChannelMask = Prop;
+	TestEqual(TEXT("...or the prop share while that is off"), Classify(Banner).Num(), 0);
+
 	// Winter swaps the mesh but keeps the component, so its channels.
 	FEntry Winter = Make(EKind::Scenery, Tree, Prop);
 	Winter.Alternates.Add({TEXT("Winter"), Bare, {Authored}});

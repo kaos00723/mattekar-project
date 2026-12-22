@@ -8,6 +8,7 @@
 #include "AcRetailUiDomain.h"
 #include "AcUiModel.h"
 #include "AcUiWindowManager.h"
+#include "AcUiZBands.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
@@ -61,6 +62,9 @@ void UAcNotificationsDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	EnsureWidget();
 	if (Widget != nullptr)
 	{
+		// Outside the world the character list or the lobby fills the screen.
+		const int32 ZOrder = Ctx.bInWorld ? AcUiZBands::Notifications : AcUiZBands::NotificationsOverShells;
+		Widget->ConfigureHudViewportZOrders(ZOrder, ZOrder);
 		Widget->ShowLines(Stack.GetLines());
 	}
 }

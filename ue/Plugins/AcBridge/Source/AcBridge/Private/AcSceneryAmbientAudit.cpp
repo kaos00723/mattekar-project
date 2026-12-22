@@ -11,6 +11,7 @@
 #include "AcLightingController.h"
 #include "AcSeasonAssets.h"
 #include "AcSeasonDomain.h"
+#include "AcWallArtAmbient.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkinnedMeshComponent.h"
@@ -125,7 +126,8 @@ namespace AcSceneryAmbientAudit
 			{
 				return Receiver != EReceiver::Prop;
 			}
-			return Receiver == EReceiver::Prop || (bMayBeStructure && Receiver == EReceiver::Architecture);
+			return Receiver == EReceiver::Prop || (bMayBeStructure && Receiver == EReceiver::Architecture) ||
+				(Entry.bOutdoorBanner && Receiver == EReceiver::Native);
 		};
 		const bool bCheckReceiver = IsLit(Entry.Slots) && !Entry.bSeasonRelit;
 		const bool bRemastered = IsRemasteredArt(Entry.Mesh, Entry.Slots);
@@ -471,6 +473,7 @@ static void RunSceneryAmbientAudit(const TArray<FString>& Arguments, UWorld* Wor
 					SlotNames.IsValidIndex(Index) ? SlotNames[Index] : NAME_None, Entry.Slots.Last())));
 			}
 			Entry.bSeasonRelit = IsWinterSnowRoof(*Component, Entry.Slots, bWinter);
+			Entry.bOutdoorBanner = AcWallArtAmbient::IsOutdoorBanner(*Component);
 			const TArray<FString> Flags = AcSceneryAmbientAudit::Classify(Entry);
 
 			TSharedRef<FJsonObject> Json = MakeShared<FJsonObject>();
@@ -487,6 +490,10 @@ static void RunSceneryAmbientAudit(const TArray<FString>& Arguments, UWorld* Wor
 			Json->SetStringField(TEXT("receiver"), AcSceneryAmbientAudit::ReceiverName(Entry.ChannelMask));
 			Json->SetBoolField(TEXT("visible"), Entry.bVisible);
 			if (Entry.bSeasonRelit) { Json->SetStringField(TEXT("note"), TEXT("winter_snow_roof: native on purpose (#7986)")); }
+			else if (Entry.bOutdoorBanner && AcDungeonAmbientChannels::ReceiverFor(Entry.ChannelMask) == AcDungeonAmbientChannels::EReceiver::Native)
+			{
+				Json->SetStringField(TEXT("note"), TEXT("outdoor_banner: ac.OutdoorBannerAmbientScale of the native share, kept by its material"));
+			}
 			Json->SetNumberField(TEXT("distance_m"), FMath::RoundToDouble(DistanceCm) / 100.0);
 			if (InstancesInRadius > 0) { Json->SetNumberField(TEXT("instances_in_radius"), InstancesInRadius); }
 			Json->SetArrayField(TEXT("slots"), SlotsJson);

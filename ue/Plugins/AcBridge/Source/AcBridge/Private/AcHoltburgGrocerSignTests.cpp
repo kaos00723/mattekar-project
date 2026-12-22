@@ -199,17 +199,21 @@ bool FAcGrocerSignAttachmentTest::RunTest(const FString&)
 		Presentation->Present(true);
 		TestTrue(TEXT("Round sign masks native board"), Board->GetMaterial(0) == Hidden);
 		UTexture* Face = nullptr;
+		UTexture* Relief = nullptr;
 		for (UStaticMeshComponent* Part : TInlineComponentArray<UStaticMeshComponent*>(Shop))
 		{
 			if (Part == Board) { continue; }
 			if (UMaterialInterface* Plaque = Part->GetMaterial(Part->GetMaterialIndex(TEXT("Plaque"))))
 			{
 				Plaque->GetTextureParameterValue(FMaterialParameterInfo(TEXT("Painting")), Face);
+				Plaque->GetTextureParameterValue(FMaterialParameterInfo(TEXT("Relief")), Relief);
 			}
-			TestTrue(TEXT("Round sign takes prop ambient"),
-				GetLightingChannelMaskForStruct(Part->LightingChannels) == AcDungeonAmbientChannels::PropExact);
+			TestTrue(TEXT("Round sign takes the full native ambient"),
+				GetLightingChannelMaskForStruct(Part->LightingChannels) == AcDungeonAmbientChannels::Native);
 		}
 		TestTrue(TEXT("Healer eye replaces the default wheat"), Face && Face->GetName() == TEXT("T_050017DA"));
+		TestTrue(TEXT("Healer cracks follow its own painting"),
+			Relief && Relief->GetName() == TEXT("T_050017DA_Relief"));
 		Presentation->Present(false);
 		TestTrue(TEXT("Round sign restores native board"), Board->GetMaterial(0) == Original);
 	}

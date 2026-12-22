@@ -1,0 +1,189 @@
+// Physically oriented atmospheric rainbows & secondary bows (issue #9068).
+// Evaluates primary (~40-42 deg, red outside / violet inside) and fainter reversed secondary
+// (~50-53 deg, red inside / violet outside) spectral dispersion cones strictly around the
+// antisolar axis (-SunDirection), with subtle physical inner-sky brightening (creating authentic
+// Alexander's dark band contrast between 42.5 and 50 deg). Modulated by live AcCloudField.ush
+// sun-side cloud breaks and antisolar rain-curtain density so rainbows bloom organically when
+// sunlight breaks onto passing showers. Rendered additive in MTP_AfterMotionBlur (display-referred,
+// matching #8959 and #8998) for zero TSR/DLSS volumetric cloud shimmer and clean depth occlusion
+// behind nearer terrain, hills, trees, and buildings.
+#pragma once
+
+#include "/Plugin/AcBridge/Private/AcCloudField.ush"
+
+float AcRainbowGaussian(float ThetaDeg, float CenterDeg, float SigmaDeg)
+{
+	float D = (ThetaDeg - CenterDeg) / SigmaDeg;
+	return exp(-D * D);
+}
+
+// Evaluate display-referred additive RGB for one rainbow-dome pixel (MTP_AfterMotionBlur).
+// SunDirection: unit vector pointing from ground toward the sun.
+// SunColor: linear RGB sun color (warms sunrise/sunset bows naturally).
+// CloudTravel: xy = MacroTravelUV, z = MacroScaleCm.
+// WindDirection: xy = normalized WindDir, z = DetailPhase.
+// CloudParams: x = Coverage, y = CloudType, z = LayerBottomCm, w = RainIntensity.
+// RainbowParams: x = Strength (0..1), y = SecondaryWeight (0..1), z = OpacityScale, w = ForceBlend (0..1).
+float3 AcRainbowEvaluate(
+	float3 WorldPosCm,
+	float3 CameraPosCm,
+	float3 SunDirection,
+	float3 SunColor,
+	float3 CloudTravel,
+	float3 WindDirection,
+	float4 CloudParams,
+	float4 RainbowParams)
+{
+	float Strength = saturate(RainbowParams.x);
+	float SecondaryWeight = saturate(RainbowParams.y);
+	float OpacityScale = max(RainbowParams.z, 0.0f);
+	float ForceBlend = saturate(RainbowParams.w);
+	if (Strength <= 0.002f || OpacityScale <= 0.001f)
+	{
+		return float3(0.0f, 0.0f, 0.0f);
+	}
+
+	float3 ViewDelta = WorldPosCm - CameraPosCm;
+	float ViewLen = length(ViewDelta);
+	if (ViewLen <= 1.0f)
+	{
+		return float3(0.0f, 0.0f, 0.0f);
+	}
+	float3 ViewDir = ViewDelta / ViewLen;
+
+	// Clip smoothly below the horizon and sea level so rainbow legs dissolve into distant mist
+	// instead of cutting a sharp band over flat ocean water.
+	if (ViewDir.z < -0.055f || WorldPosCm.z < -8000.0f)
+	{
+		return float3(0.0f, 0.0f, 0.0f);
+	}
+	float HorizonFade = smoothstep(-0.045f, 0.045f, ViewDir.z) * smoothstep(-4000.0f, 22000.0f, WorldPosCm.z);
+	if (HorizonFade <= 0.002f)
+	{
+		return float3(0.0f, 0.0f, 0.0f);
+	}
+
+	float3 SunDir = length(SunDirection) > 0.001f ? normalize(SunDirection) : float3(0.0f, 0.0f, 1.0f);
+	float3 AntisolarDir = -SunDir;
+	float CosTheta = clamp(dot(ViewDir, AntisolarDir), -1.0f, 1.0f);
+	float ThetaDeg = acos(CosTheta) * 57.2957795f;
+	if (ThetaDeg < 33.5f || ThetaDeg > 55.5f)
+	{
+		return float3(0.0f, 0.0f, 0.0f);
+	}
+
+	// Primary rainbow (~40.0..42.3 deg, ~1.7 deg optical FWHM): overlapping spectral dispersion
+	// lobes (red outside -> violet inside), softened with Mie atmospheric scatter so it reads as
+	// translucent light in rain rather than a painted stripe.
+	float3 PrimarySpectrum =
+		AcRainbowGaussian(ThetaDeg, 42.02f, 0.34f) * float3(1.00f, 0.14f, 0.04f) +
+		AcRainbowGaussian(ThetaDeg, 41.68f, 0.32f) * float3(1.00f, 0.50f, 0.06f) +
+		AcRainbowGaussian(ThetaDeg, 41.36f, 0.32f) * float3(0.95f, 0.88f, 0.14f) +
+		AcRainbowGaussian(ThetaDeg, 41.02f, 0.34f) * float3(0.24f, 0.88f, 0.34f) +
+		AcRainbowGaussian(ThetaDeg, 40.66f, 0.36f) * float3(0.14f, 0.48f, 1.00f) +
+		AcRainbowGaussian(ThetaDeg, 40.28f, 0.38f) * float3(0.46f, 0.20f, 0.88f);
+	PrimarySpectrum *= 0.72f;
+	float PrimaryLuma = dot(PrimarySpectrum, float3(0.299f, 0.587f, 0.114f));
+	PrimarySpectrum = lerp(PrimarySpectrum, float3(PrimaryLuma, PrimaryLuma, PrimaryLuma), 0.20f);
+
+	// Whisper-soft physical single-reflection brightening inside the primary bow (34.2..40.5 deg),
+	// leaving the 42.5..50.0 deg gap darker as Alexander's dark band without ever darkening hills.
+	float InnerLift = (1.0f - smoothstep(39.6f, 41.2f, ThetaDeg)) * smoothstep(34.2f, 39.2f, ThetaDeg);
+	float3 InnerGlow = float3(0.92f, 0.95f, 1.00f) * (InnerLift * 0.065f);
+
+	// Secondary rainbow (~50.2..53.2 deg): delicate, ghostly (~18-20% of primary), wider, reversed
+	// spectral order (red inside -> violet outside).
+	float3 SecondarySpectrum = float3(0.0f, 0.0f, 0.0f);
+	if (SecondaryWeight > 0.005f && ThetaDeg > 48.5f)
+	{
+		SecondarySpectrum =
+			AcRainbowGaussian(ThetaDeg, 50.48f, 0.50f) * float3(1.00f, 0.16f, 0.05f) +
+			AcRainbowGaussian(ThetaDeg, 51.05f, 0.52f) * float3(0.98f, 0.72f, 0.12f) +
+			AcRainbowGaussian(ThetaDeg, 51.70f, 0.54f) * float3(0.22f, 0.84f, 0.56f) +
+			AcRainbowGaussian(ThetaDeg, 52.42f, 0.58f) * float3(0.36f, 0.28f, 0.94f);
+		float SecLuma = dot(SecondarySpectrum, float3(0.299f, 0.587f, 0.114f));
+		SecondarySpectrum = lerp(SecondarySpectrum, float3(SecLuma, SecLuma, SecLuma), 0.32f) * (0.16f * SecondaryWeight);
+	}
+
+	float3 Spectral = PrimarySpectrum + SecondarySpectrum + InnerGlow;
+	if (max(Spectral.r, max(Spectral.g, Spectral.b)) <= 0.001f)
+	{
+		return float3(0.0f, 0.0f, 0.0f);
+	}
+
+	// Sample the exact volumetric cloud macro field in both the sunward and antisolar directions:
+	// 1. Sun-side break: rainbow brightens as clouds open behind the viewer and sunlight hits the rain.
+	// 2. Antisolar rain curtain: segments brighten over distant showers and fade organically into clear gaps.
+	float2 WindDir = length(WindDirection.xy) > 0.001f ? normalize(WindDirection.xy) : float2(0.819f, 0.574f);
+	float CloudBottomCm = max(CloudParams.z, 120000.0f);
+	float Coverage = CloudParams.x;
+	float CloudType = CloudParams.y;
+
+	float UnusedTop = 0.0f;
+	float UnusedCirrus = 0.0f;
+	float SunFactor = 1.0f;
+	if (ForceBlend < 0.99f)
+	{
+		float2 SunCloudXY = CameraPosCm.xy + SunDir.xy * (CloudBottomCm / max(SunDir.z, 0.16f));
+		float SunLowerMacro = 0.0f;
+		float UnusedStorm = 0.0f;
+		AcCloudSampleMacro(
+			SunCloudXY,
+			CloudTravel.xy,
+			CloudTravel.z,
+			Coverage,
+			CloudType,
+			0.0f,
+			WindDir,
+			SunLowerMacro,
+			UnusedTop,
+			UnusedCirrus,
+			UnusedStorm);
+		float SunBreak = 1.0f - smoothstep(0.28f, 0.76f, SunLowerMacro);
+		SunFactor = lerp(lerp(0.16f, 1.0f, SunBreak), 1.0f, ForceBlend);
+	}
+
+	float AntiLowerMacro = 0.0f;
+	float AntiStormCell = 0.0f;
+	AcCloudSampleMacro(
+		WorldPosCm.xy,
+		CloudTravel.xy,
+		CloudTravel.z,
+		Coverage,
+		CloudType,
+		0.0f,
+		WindDir,
+		AntiLowerMacro,
+		UnusedTop,
+		UnusedCirrus,
+		AntiStormCell);
+	float RainSignal = saturate(AntiStormCell * 0.62f + AntiLowerMacro * 0.58f);
+	float AutoCurtain = lerp(0.14f, 1.18f, smoothstep(0.12f, 0.62f, RainSignal));
+	float ForcedCurtain = lerp(0.55f, 1.12f, smoothstep(0.10f, 0.65f, RainSignal));
+	float CurtainFactor = lerp(AutoCurtain, ForcedCurtain, ForceBlend);
+
+	// Longer raindrop sightlines near the horizon make the lower legs brighter than the high apex.
+	float LegWeight = lerp(1.18f, 0.62f, smoothstep(0.06f, 0.52f, ViewDir.z));
+
+	// Two-scale soft vertical rain-veil variation so the bow feels suspended in falling droplets.
+	float AzimuthCoord = atan2(ViewDir.y, ViewDir.x);
+	float VeilBroad = AcCloudNoise2D(float2(AzimuthCoord * 5.0f + WindDirection.z * 0.06f, ViewDir.z * 2.8f));
+	float VeilFine = AcCloudNoise2D(float2(AzimuthCoord * 18.0f + WindDirection.z * 0.14f, ViewDir.z * 6.5f));
+	float VeilMod = lerp(0.76f, 1.12f, VeilBroad * 0.65f + VeilFine * 0.35f);
+
+	// Gently warm low-sun rainbows from the live client sun color while preserving spectral separation.
+	float SunLuma = max(dot(SunColor, float3(0.299f, 0.587f, 0.114f)), 0.05f);
+	float3 SunTint = lerp(
+		float3(1.0f, 1.0f, 1.0f),
+		clamp(SunColor / SunLuma, float3(0.55f, 0.55f, 0.55f), float3(1.55f, 1.32f, 1.12f)),
+		0.62f);
+
+	// Preserve linear Gaussian edge rolloff and the ~5:1 primary:secondary luminance ratio (avoiding
+	// nonlinear shoulder inflation on faint tails), with a gentle soft knee for high opacity overrides.
+	// Cancel PreExposure for MTP_AfterMotionBlur (r.Translucency.AfterMotionBlur.Display=1).
+	float3 Tinted = max(float3(0.0f, 0.0f, 0.0f), Spectral * SunTint);
+	float FinalWeight = Strength * SunFactor * CurtainFactor * LegWeight * VeilMod * HorizonFade * OpacityScale * 0.165f;
+	float3 DisplayAdd = Tinted * FinalWeight;
+	DisplayAdd = DisplayAdd / (1.0f + DisplayAdd * 0.35f);
+	return DisplayAdd * View.OneOverPreExposure;
+}

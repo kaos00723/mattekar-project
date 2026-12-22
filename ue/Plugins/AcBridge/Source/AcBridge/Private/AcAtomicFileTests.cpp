@@ -11,6 +11,7 @@
 #include "Misc/Guid.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/Paths.h"
+#include "Util/AcExclusiveFileLockForTests.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -20,6 +21,14 @@ namespace
 	{
 		const FTCHARToUTF8 Utf8(Text);
 		return TArray<uint8>(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+	}
+
+	bool HasTemporaries(const FString& Destination)
+	{
+		TArray<FString> Found;
+		IFileManager::Get().FindFiles(Found, *FPaths::Combine(FPaths::GetPath(Destination),
+			FPaths::GetCleanFilename(Destination) + TEXT("*.tmp")), true, false);
+		return !Found.IsEmpty();
 	}
 
 	FString AtomicFileTestRead(const FString& Path)
@@ -83,14 +92,14 @@ bool FAcAtomicFileWriteTest::RunTest(const FString&)
 		AcUtil::AcWriteFileAtomically(Path, AtomicFileTestBytes(TEXT("first"))) ==
 			EAcAtomicWriteResult::Written);
 	TestEqual(TEXT("new file holds the bytes"), AtomicFileTestRead(Path), FString(TEXT("first")));
-	TestFalse(TEXT("no temporary after a new write"), Files.FileExists(*Temporary));
+	TestFalse(TEXT("no temporary after a new write"), HasTemporaries(Path));
 
 	TestTrue(TEXT("existing file is replaced"),
 		AcUtil::AcWriteFileAtomically(Path, AtomicFileTestBytes(TEXT("second, longer"))) ==
 			EAcAtomicWriteResult::Written);
 	TestEqual(TEXT("replacement holds the new bytes"),
 		AtomicFileTestRead(Path), FString(TEXT("second, longer")));
-	TestFalse(TEXT("no temporary after a replace"), Files.FileExists(*Temporary));
+	TestFalse(TEXT("no temporary after a replace"), HasTemporaries(Path));
 
 	// A regular file where a parent directory should be. Windows CreateDirectoryW reports
 	// ERROR_ALREADY_EXISTS for it, so the refusal can surface at the directory or write step.
@@ -101,14 +110,19 @@ bool FAcAtomicFileWriteTest::RunTest(const FString&)
 	TestEqual(TEXT("the blocking file is untouched"),
 		AtomicFileTestRead(Path), FString(TEXT("second, longer")));
 
-	// A directory squatting on the temporary name: the write step fails.
-	TestTrue(TEXT("temporary name occupied"), Files.CreateDirectory(*Temporary));
-	TestTrue(TEXT("an unopenable temporary reports the write step"),
+	// #9059: a leftover Path.tmp an earlier (perhaps elevated) run could not remove no longer blocks saves:
+	// each write uses a temporary of its own.
+	TestTrue(TEXT("leftover temporary written"), FFileHelper::SaveStringToFile(TEXT("stale"), *Temporary));
+	TestTrue(TEXT("leftover temporary made read-only"), Files.SetReadOnly(*Temporary, true));
+	TestTrue(TEXT("a leftover temporary does not block the write"),
 		AcUtil::AcWriteFileAtomically(Path, AtomicFileTestBytes(TEXT("third"))) ==
-			EAcAtomicWriteResult::WriteFailed);
-	TestEqual(TEXT("a failed write keeps the existing file"),
-		AtomicFileTestRead(Path), FString(TEXT("second, longer")));
-	Files.DeleteDirectory(*Temporary);
+			EAcAtomicWriteResult::Written);
+	TestEqual(TEXT("the write reaches the destination"), AtomicFileTestRead(Path), FString(TEXT("third")));
+	Files.SetReadOnly(*Temporary, false);
+	Files.DeleteFile(*Temporary);
+	TestTrue(TEXT("restore the earlier bytes"),
+		AcUtil::AcWriteFileAtomically(Path, AtomicFileTestBytes(TEXT("second, longer"))) ==
+			EAcAtomicWriteResult::Written);
 
 #if PLATFORM_WINDOWS
 	// MoveFileExW refuses to replace a read-only destination: the publish step fails.
@@ -118,7 +132,7 @@ bool FAcAtomicFileWriteTest::RunTest(const FString&)
 			EAcAtomicWriteResult::PublishFailed);
 	TestEqual(TEXT("a failed publish keeps the existing file"),
 		AtomicFileTestRead(Path), FString(TEXT("second, longer")));
-	TestFalse(TEXT("a failed publish removes its temporary"), Files.FileExists(*Temporary));
+	TestFalse(TEXT("a failed publish removes its temporary"), HasTemporaries(Path));
 	Files.SetReadOnly(*Path, false);
 #endif
 
@@ -156,7 +170,7 @@ bool FAcAtomicFileRelativePathTest::RunTest(const FString&)
 	TestTrue(TEXT("a long relative path replaces atomically"),
 		AcUtil::AcWriteFileAtomically(Relative, AtomicFileTestBytes(TEXT("replacement"))) == AcUtil::EAcAtomicWriteResult::Written);
 	TestEqual(TEXT("the replacement reaches the same destination"), AtomicFileTestRead(Destination), FString(TEXT("replacement")));
-	TestFalse(TEXT("the temporary was consumed"), FPaths::FileExists(Destination + TEXT(".tmp")));
+	TestFalse(TEXT("the temporary was consumed"), HasTemporaries(Destination));
 	return true;
 }
 
@@ -182,7 +196,7 @@ bool FAcAtomicFileJournalStoreTest::RunTest(const FString&)
 	TestTrue(TEXT("journal lives in the test scope"),
 		Path.StartsWith(FAtomicFileTestAccount::Directory()));
 	TestTrue(TEXT("journal recovery companion written"), FPaths::FileExists(Path + TEXT(".lkg")));
-	TestFalse(TEXT("no journal temporary remains"), FPaths::FileExists(Path + TEXT(".tmp")));
+	TestFalse(TEXT("no journal temporary remains"), HasTemporaries(Path));
 
 	FAcJournalPageStore Reader;
 	TArray<FAcJournalPageValue> Loaded;
@@ -218,7 +232,7 @@ bool FAcAtomicFileMarkerStoreTest::RunTest(const FString&)
 	TestTrue(TEXT("markers live in the test scope"),
 		Path.StartsWith(FAtomicFileTestAccount::Directory()));
 	TestTrue(TEXT("marker recovery companion written"), FPaths::FileExists(Path + TEXT(".lkg")));
-	TestFalse(TEXT("no marker temporary remains"), FPaths::FileExists(Path + TEXT(".tmp")));
+	TestFalse(TEXT("no marker temporary remains"), HasTemporaries(Path));
 
 	FAcMapMarkerStore Reader;
 	Reader.Load(Diagnostic);
@@ -255,7 +269,7 @@ bool FAcAtomicFilePoiStoreTest::RunTest(const FString&)
 	TestTrue(TEXT("user POIs live in the test scope"),
 		Path.StartsWith(FAtomicFileTestAccount::Directory()));
 	TestTrue(TEXT("POI recovery companion written"), FPaths::FileExists(Path + TEXT(".lkg")));
-	TestFalse(TEXT("no POI temporary remains"), FPaths::FileExists(Path + TEXT(".tmp")));
+	TestFalse(TEXT("no POI temporary remains"), HasTemporaries(Path));
 
 	FAcMapPoiStore Reader;
 	Reader.Load(Diagnostic);
@@ -268,5 +282,65 @@ bool FAcAtomicFilePoiStoreTest::RunTest(const FString&)
 	TestTrue(TEXT("POI diagnostic reports the recovery"), Diagnostic.Contains(TEXT("recovered")));
 	return true;
 }
+
+#if PLATFORM_WINDOWS
+// #9059: markers and user POIs that exist but cannot be read (antivirus holding them, an ACL) with no
+// recovery copy must not be taken for "none" and then overwritten by the next edit.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcAtomicFileUnreadableStoresTest,
+	"Mattekar.Util.AtomicFile.UnreadableStoresAreNotOverwritten",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcAtomicFileUnreadableStoresTest::RunTest(const FString&)
+{
+	const FAtomicFileTestAccount Account;
+	FString Diagnostic;
+	FAcMapMarkerStore Writer;
+	Writer.Load(Diagnostic);
+	FString Id;
+	TestTrue(TEXT("a marker is saved"), Writer.Create(1.0, 2.0, TEXT("Kept marker"),
+		FString(), TEXT("pin"), TEXT("gold"), Id, Diagnostic));
+	const FString MarkerPath = Writer.GetPath();
+	IFileManager::Get().Delete(*(MarkerPath + TEXT(".lkg")));
+	const FString MarkersBefore = AtomicFileTestRead(MarkerPath);
+
+	const FString PoiId = TEXT("user:landmark:kept_test");
+	const FString Source = FPaths::Combine(FAtomicFileTestAccount::Directory(), TEXT("import.json"));
+	FFileHelper::SaveStringToFile(FString::Printf(
+		TEXT("{\"schema\": 1, \"records\": [{\"id\": \"%s\", \"category\": \"landmark\", ")
+		TEXT("\"name\": \"Kept POI\", \"icon\": \"star\", \"east_west\": 1.0, ")
+		TEXT("\"north_south\": 2.0}]}"), *PoiId), *Source);
+	FAcMapPoiStore PoiWriter;
+	PoiWriter.Load(Diagnostic);
+	TestTrue(TEXT("a user POI is saved"), PoiWriter.ImportUser(Source, true, true, Diagnostic));
+	const FString PoiPath = PoiWriter.GetUserPath();
+	IFileManager::Get().Delete(*(PoiPath + TEXT(".lkg")));
+	const FString PoisBefore = AtomicFileTestRead(PoiPath);
+
+	FAcMapMarkerStore Markers;
+	FAcMapPoiStore Pois;
+	{
+		const FAcExclusiveFileLockForTests MarkerLock(MarkerPath);
+		const FAcExclusiveFileLockForTests PoiLock(PoiPath);
+		if (!TestTrue(TEXT("both files are held"), MarkerLock.IsLocked() && PoiLock.IsLocked()))
+		{
+			return false;
+		}
+		Markers.Load(Diagnostic);
+		Pois.Load(Diagnostic);
+	}
+	TestFalse(TEXT("unreadable markers are read-only"), Markers.IsWritable());
+	TestFalse(TEXT("unreadable user POIs are read-only"), Pois.IsUserWritable());
+	FString NewId;
+	TestFalse(TEXT("a new marker is refused"), Markers.Create(3.0, 4.0, TEXT("New"),
+		FString(), TEXT("pin"), TEXT("gold"), NewId, Diagnostic));
+	TestFalse(TEXT("a POI import is refused"), Pois.ImportUser(Source, true, true, Diagnostic));
+	TestEqual(TEXT("markers.json is untouched"), AtomicFileTestRead(MarkerPath), MarkersBefore);
+	TestEqual(TEXT("the user POI file is untouched"), AtomicFileTestRead(PoiPath), PoisBefore);
+
+	TestTrue(TEXT("a reload after the lock clears reads the POIs"), Pois.ReloadUser(Diagnostic));
+	TestTrue(TEXT("and saving is back on"), Pois.IsUserWritable() && HasUserPoi(Pois, PoiId));
+	return true;
+}
+#endif
 
 #endif

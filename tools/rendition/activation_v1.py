@@ -18,6 +18,7 @@ import shutil
 import stat
 import struct
 import sys
+import time
 import uuid
 from dataclasses import dataclass
 from enum import IntEnum
@@ -35,9 +36,29 @@ LOCK_NAME = "install.lock"
 SETS_NAME = "Sets"
 STAGING_NAME = "Staging"
 HISTORY_NAME = "History"
+# A dev checkout's custom-DAT slots beside its legacy Local (tools/dev_custom_world.py): the editor
+# switches to one for a session on that folder and keeps the legacy set otherwise. No default.
+EDITOR_SOURCES_NAME = "editor-sources.json"
 RETIRED_SUFFIX = ".retired.json"
 BOOTSTRAP_RECORD_NAME = "bootstrap.v1.bin"
 _BOOTSTRAP_HEADER = struct.Struct("<4sIQ32s32s32s")
+# A scanner or indexer briefly holding a just-written file fails a rename or reopen with
+# access denied (5), a sharing violation (32) or a lock violation (33) (#9056).
+_TRANSIENT_WINERRORS = frozenset((5, 32, 33))
+_TRANSIENT_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4)
+_ERROR_ACCESS_DENIED = 5
+
+
+def _retry_transient(operation: Callable[[], object]):
+    """Run ``operation``, retrying a few times while Windows reports a transient hold."""
+    for delay in _TRANSIENT_RETRY_DELAYS:
+        try:
+            return operation()
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in _TRANSIENT_WINERRORS:
+                raise
+        time.sleep(delay)
+    return operation()
 
 
 class ActivationError(RuntimeError):
@@ -82,9 +103,14 @@ def _entry(path: Path, relative_name: str) -> artifact.ArtifactEntry:
     return artifact.ArtifactEntry(relative_name, path.stat().st_size, digest.digest())
 
 
-def _flush_file(path: Path) -> None:
-    with path.open("rb+") as stream:
-        os.fsync(stream.fileno())
+def _flush_file(path: Path, *, retry: bool = True) -> None:
+    def flush():
+        with path.open("rb+") as stream:
+            os.fsync(stream.fileno())
+    if retry:
+        _retry_transient(flush)
+    else:
+        flush()
 
 
 def _publish_bytes(path: Path, data: bytes) -> None:
@@ -98,21 +124,27 @@ def _publish_bytes(path: Path, data: bytes) -> None:
         _replace_write_through(temporary, path)
         _flush_file(path)
     finally:
-        try:
+        # A leftover temporary is harmless; failing here would hide the real error.
+        with contextlib.suppress(OSError):
             temporary.unlink()
-        except FileNotFoundError:
-            pass
+
+
+def _kernel32():
+    return ctypes.WinDLL("kernel32", use_last_error=True)
 
 
 def _replace_write_through(source: Path, destination: Path) -> None:
     """Atomically publish one same-volume path and wait for Windows metadata IO."""
     if os.name == "nt":
         flags = 0x1 | 0x8  # MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
-        move_file = ctypes.windll.kernel32.MoveFileExW
+        move_file = _kernel32().MoveFileExW
         move_file.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
         move_file.restype = ctypes.c_int
-        if not move_file(str(source), str(destination), flags):
-            raise ctypes.WinError()
+
+        def move():
+            if not move_file(str(source), str(destination), flags):
+                raise ctypes.WinError(ctypes.get_last_error())
+        _retry_transient(move)
         return
     os.replace(source, destination)
     try:
@@ -185,14 +217,20 @@ def _open_install_lock(path: Path, root: Path):
         if path.exists() and _is_reparse(path):
             _raise("Local install lock is a symbolic/reparse point")
         return path.open("a+b")
-    create_file = ctypes.windll.kernel32.CreateFileW
+    create_file = _kernel32().CreateFileW
     create_file.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
                             ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
                             ctypes.c_void_p]
     create_file.restype = ctypes.c_void_p
     handle = create_file(str(path), 0xC0000000, 0, None, 4, 0x80 | 0x200000, None)
     if handle == ctypes.c_void_p(-1).value:
-        _raise("Local install lock is in use by the runtime or another installer")
+        error = ctypes.get_last_error()
+        if error == _ERROR_ACCESS_DENIED:
+            # An administrator run can leave the lock owned by another account (#9056): waiting for
+            # the runtime to exit would never help.
+            _raise(f"Local install lock {path} is not accessible to this account; "
+                   "run Mattekar Setup again without administrator")
+        _raise(f"Local install lock is in use by the runtime or another installer (error {error})")
     try:
         if _is_reparse(path):
             _raise("Local install lock is a symbolic/reparse point")
@@ -542,8 +580,16 @@ def _clear_root_locked(root: Path) -> None:
     There is no journal: the pointer files go first so that a crash part-way leaves a root
     with no active or backup pointer and only orphan directories (sets, history, staging),
     which the next activation replaces rather than trusts (see activate). A crash before the
-    pointers are gone leaves the previous state intact."""
+    pointers are gone leaves the previous state intact.
+
+    A dev checkout's Local also holds custom-DAT slots, listed in EDITOR_SOURCES_NAME. Each slot is
+    an activation root of its own, checked against the Base when a session selects it, so clearing
+    the set beside them keeps the index and the slots (#9088). A player's Local has no such index."""
     entries = [entry for entry in root.iterdir() if entry.name != LOCK_NAME]
+    if (root / EDITOR_SOURCES_NAME).is_file():
+        own_directories = (SETS_NAME, STAGING_NAME, HISTORY_NAME)
+        entries = [entry for entry in entries if entry.name != EDITOR_SOURCES_NAME
+                   and (entry.name in own_directories or not _is_ordinary_directory(entry))]
     for entry in entries:
         if not _is_ordinary_directory(entry):
             remove_name(entry)
@@ -790,33 +836,40 @@ def _clear_read_only_if_set(path) -> bool:
 
 
 def replace_name(source, destination) -> None:
-    """``os.replace``, also over a read-only destination name (a sealed file under Wine)."""
+    """``os.replace``, also over a read-only destination name (a sealed file under Wine), retried
+    while a scanner briefly holds either name."""
     try:
         os.replace(source, destination)
     except PermissionError:
-        if not _clear_read_only_if_set(destination):
-            raise
-        os.replace(source, destination)
+        _clear_read_only_if_set(destination)
+        _retry_transient(lambda: os.replace(source, destination))
 
 
 def remove_name(path, *, missing_ok: bool = False) -> None:
-    """Unlink one name, also a read-only one (a sealed file under Wine)."""
+    """Unlink one name, also a read-only one (a sealed file under Wine), retried while a scanner
+    briefly holds it."""
     try:
         os.unlink(path)
     except FileNotFoundError:
         if not missing_ok:
             raise
     except PermissionError:
-        if not _clear_read_only_if_set(path):
-            raise
-        os.unlink(path)
+        _clear_read_only_if_set(path)
+        try:
+            _retry_transient(lambda: os.unlink(path))
+        except FileNotFoundError:
+            if not missing_ok:
+                raise
 
 
 def remove_tree(path) -> None:
-    """``shutil.rmtree``, also removing read-only files (sealed files under Wine)."""
+    """``shutil.rmtree``, also removing read-only files (sealed files under Wine), retrying a
+    file a scanner briefly holds."""
     def retry_read_only(function, failed, error):
-        if function in (os.unlink, os.remove) and _clear_read_only_if_set(failed):
-            function(failed)
+        if function in (os.unlink, os.remove, os.rmdir) and isinstance(error, PermissionError):
+            if function is not os.rmdir:
+                _clear_read_only_if_set(failed)
+            _retry_transient(lambda: function(failed))
         else:
             raise error
     if sys.version_info >= (3, 12):
@@ -839,8 +892,9 @@ def _link_sealed(source: Path, destination: Path) -> bool:
     except OSError:
         return False
     try:
+        # A sealed link refuses the open for good: no transient retry (it would only add delay).
         with contextlib.suppress(PermissionError):
-            _flush_file(destination)
+            _flush_file(destination, retry=False)
         _seal(destination)
     except OSError:
         remove_name(destination)
@@ -1013,8 +1067,13 @@ def activate(local_root: Path, complete_record: install_record.InstallRecord,
             _ensure_directory(root, SETS_NAME)
             _replace_write_through(staging, final_set)
         finally:
-            if staging.exists():
-                remove_tree(staging)
+            # A staging folder still held by a scanner is left for the next run; failing here
+            # would hide the activation's own result or error (#9056).
+            try:
+                if staging.exists():
+                    remove_tree(staging)
+            except OSError as error:
+                _report(f"staging folder {staging} could not be removed ({error}); leaving it")
 
         current_snapshot = (root / ACTIVE_NAME).read_bytes() if (root / ACTIVE_NAME).is_file() else None
         if current_snapshot != active_snapshot:
@@ -1036,6 +1095,9 @@ def activate(local_root: Path, complete_record: install_record.InstallRecord,
                     _publish_bytes(_history_path(root, old_backup), old_backup.canonical_json())
                 except ValueError:
                     pass
+                except OSError as error:
+                    # History is a convenience; an unreadable old backup must not block the commit.
+                    _report(f"previous backup {old_backup_path} could not be kept in history ({error})")
             _publish_bytes(old_backup_path, previous.canonical_json())
         _publish_bytes(root / ACTIVE_NAME, new_active.canonical_json())
 

@@ -360,12 +360,19 @@ internal static partial class Exporter
         if (File.Exists(dest)) return true;
         // ExportTexture names by the 0x06 id; decode into a temp dir then rename to the
         // requested id (so UE can load an override by its 0x05 SurfaceTexture id directly).
-        var tmp = Path.Combine(dir, "_tmp");
+        // A unique scratch directory: a fixed one left by an elevated run would refuse our decode.
+        var tmp = FileReplace.TemporaryPathFor(Path.Combine(dir, "_tmp"));
         Directory.CreateDirectory(tmp);
-        ImageDecode.Export(tex, tmp);
-        var produced = Path.Combine(tmp, $"{texId:X8}.{ext}");
-        if (File.Exists(produced)) File.Move(produced, dest, overwrite: true);
-        try { Directory.Delete(tmp, recursive: true); } catch { /* best effort */ }
+        try
+        {
+            ImageDecode.Export(tex, tmp);
+            var produced = Path.Combine(tmp, $"{texId:X8}.{ext}");
+            if (File.Exists(produced)) FileReplace.Move(produced, dest);
+        }
+        finally
+        {
+            FileReplace.TryDelete(tmp);
+        }
         return File.Exists(dest);
     }
 

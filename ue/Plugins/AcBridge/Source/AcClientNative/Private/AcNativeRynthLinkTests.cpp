@@ -224,7 +224,7 @@ bool FAcNativeRynthLinkConnectionTest::RunTest(const FString& Parameters)
 	Rynth.Send(RynthFrames::Print, PrintBody);
 	Rynth.Send(RynthFrames::Select, RynthTestWords({0x80001234}));
 	Rynth.Send(RynthFrames::SendAction, RynthTestWords({0x4A, 0x80001234, 42}));
-	Rynth.Send(RynthFrames::SendActionTracked, RynthTestWords({7, 0x1B, 0x80001234}));
+	Rynth.Send(RynthFrames::SendActionTracked, RynthTestWords({7, 0x01E9}));
 	Rynth.Send(0x90, RynthTestWords({0x45000005, 1}));
 	const double Deadline = FPlatformTime::Seconds() + 3.0;
 	FAcRynthLinkRequests Answer;
@@ -249,9 +249,9 @@ bool FAcNativeRynthLinkConnectionTest::RunTest(const FString& Parameters)
 		const FAcRynthLinkAction& Cast = Answer.Actions[0];
 		TestTrue(TEXT("a targeted cast, untracked"), Cast.bValid && !Cast.bTracked && Cast.Action.Type == 0x4Au);
 		TestTrue(TEXT("its target and spell"), Cast.Action.Object == 0x80001234u && Cast.Action.Second == 42u);
-		const FAcRynthLinkAction& Drop = Answer.Actions[1];
-		TestTrue(TEXT("a drop is not Rynth's: refused, with its id to answer"),
-			!Drop.bValid && Drop.bTracked && Drop.Id == 7u && Drop.Action.Type == 0x1Bu);
+		const FAcRynthLinkAction& Ping = Answer.Actions[1];
+		TestTrue(TEXT("a ping is not Rynth's: refused, with its id to answer"),
+			!Ping.bValid && Ping.bTracked && Ping.Id == 7u && Ping.Action.Type == 0x01E9u);
 	}
 	TestTrue(TEXT("the unknown frame left the connection up"), Link.IsConnected());
 
@@ -787,13 +787,16 @@ bool FAcNativeRynthActionsTest::RunTest(const FString& Parameters)
 	Attack.Second = 2;
 	Attack.Power = 0.5f;
 	TestEqual(TEXT("no attack out of melee"), Access::Run(*Worker, Attack), EActionStatus::Refused);
-	AcCore::RynthLink::FAction Drop;
-	Drop.Type = 0x1B;
-	TestEqual(TEXT("an unknown type is refused"), Access::Run(*Worker, Drop), EActionStatus::Refused);
+	AcCore::RynthLink::FAction Ping;
+	Ping.Type = 0x01E9;
+	TestEqual(TEXT("an unknown type is refused"), Access::Run(*Worker, Ping), EActionStatus::Refused);
 
 	// Logging off, nothing more is started.
 	Access::RequestCharacterLogoff(*Worker);
 	TestEqual(TEXT("refused while logging off"), Access::Run(*Worker, Talk), EActionStatus::Refused);
+	AcCore::RynthLink::FAction Recall;
+	Recall.Type = Types::RecallMarketplace;
+	TestEqual(TEXT("a recall too"), Access::Run(*Worker, Recall), EActionStatus::Refused);
 	return true;
 }
 

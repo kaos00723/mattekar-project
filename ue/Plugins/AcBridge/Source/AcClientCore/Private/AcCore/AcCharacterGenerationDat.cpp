@@ -240,7 +240,13 @@ namespace AcCore
 			Definition.Category = Reader.U32();
 			Definition.CreationUse = Reader.U32();
 			Definition.MinimumLevel = Reader.U32();
-			Reader.Skip(6 * sizeof(uint32_t) + 3 * sizeof(double)); // Formula and scaling.
+			Definition.Formula.Constant = Reader.U32();
+			Definition.Formula.FirstFactor = Reader.U32();
+			Definition.Formula.SecondFactor = Reader.U32();
+			Definition.Formula.Divisor = Reader.U32();
+			Definition.Formula.FirstAttribute = Reader.U32();
+			Definition.Formula.SecondAttribute = Reader.U32();
+			Reader.Skip(3 * sizeof(double)); // Scaling.
 		}
 		if (!Reader.IsComplete())
 		{
@@ -292,7 +298,9 @@ namespace AcCore
 		return true;
 	}
 
-	static bool LoadCreationClothing(const FDatContainer& Portal, const FCreationGender& Gender,
+	// Retail loads a clothing table only when its style is worn, and shows a style without one uncoloured:
+	// one bad table must not close the creator.
+	static void LoadCreationClothing(const FDatContainer& Portal, const FCreationGender& Gender,
 		std::map<uint32_t, std::vector<uint32_t>>& OutPalettes)
 	{
 		std::vector<uint8_t> Bytes;
@@ -300,15 +308,15 @@ namespace AcCore
 		{
 			for (const FCreationClothingStyle& Style : *Styles)
 			{
-				const auto [Palette, bInserted] = OutPalettes.try_emplace(Style.ClothingTableId);
-				if (bInserted && (!Portal.ReadBytes(Style.ClothingTableId, Bytes) ||
-					!DecodeCreationClothingTableDat(Bytes.data(), Bytes.size(), Style.ClothingTableId, Palette->second)))
+				std::vector<uint32_t> Palettes;
+				if (OutPalettes.find(Style.ClothingTableId) == OutPalettes.end() &&
+					Portal.ReadBytes(Style.ClothingTableId, Bytes) &&
+					DecodeCreationClothingTableDat(Bytes.data(), Bytes.size(), Style.ClothingTableId, Palettes))
 				{
-					return false;
+					OutPalettes.emplace(Style.ClothingTableId, std::move(Palettes));
 				}
 			}
 		}
-		return true;
 	}
 
 	bool LoadCharacterGenerationTables(const FDatContainer& Portal, FCharacterGenerationTables& OutTables)
@@ -327,10 +335,7 @@ namespace AcCore
 		{
 			for (const auto& [GenderId, Gender] : Heritage.Genders)
 			{
-				if (!LoadCreationClothing(Portal, Gender, Tables.ClothingPaletteTemplates))
-				{
-					return false;
-				}
+				LoadCreationClothing(Portal, Gender, Tables.ClothingPaletteTemplates);
 			}
 		}
 		OutTables = std::move(Tables);
@@ -367,5 +372,23 @@ namespace AcCore
 		}
 		const auto Found = Skills.find(SkillId);
 		return Found == Skills.end() ? FCreationSkillCosts{} : Found->second.Costs;
+	}
+
+	std::vector<uint32_t> FCharacterGenerationTables::GetClothingColors(const FCreationGender& Gender,
+		const FCreationClothingStyle& Style) const
+	{
+		std::vector<uint32_t> Offered;
+		const auto Found = ClothingPaletteTemplates.find(Style.ClothingTableId);
+		if (Found != ClothingPaletteTemplates.end())
+		{
+			for (const uint32_t Color : Gender.ClothingColors)
+			{
+				if (std::find(Found->second.begin(), Found->second.end(), Color) != Found->second.end())
+				{
+					Offered.push_back(Color);
+				}
+			}
+		}
+		return Offered;
 	}
 }

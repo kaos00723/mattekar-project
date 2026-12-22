@@ -243,6 +243,9 @@ namespace AcHostPrivate {
         // The log sits beside this host, in the version's game folder (ADR 0047) -- not beside
         // the front door or the player's launcher -- so name it in full.
         std::wstring Message = Reason;
+        if (!g_launchFailureDetail.empty()) {
+            Message += L"\n\n" + g_launchFailureDetail;
+        }
         Message += L"\n\nDetails (the client chosen, the injector's output) are in " + g_logPath + L".";
         if (ClientStillRunning) {
             Message += L"\n\nThe legacy client has not closed. Close its error window "

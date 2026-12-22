@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DatClosingDoorCollision.h"
 #include "DatDepartedObjectCollision.h"
 #include "DatInterpretedCombat.h"
 #include "DatNativeRemoteResidency.h"
@@ -160,6 +161,7 @@ namespace AcCoreTest
 		WriteMovementDat(CellPath, Cells);
 		AcCoreTest::CheckPlayerHouseEntry(Folder, SetupId, EndCell, RestrictedCell, HouseMarker);
 		AcCoreTest::CheckDepartedObjectCollision(Folder, SetupId, EndCell, PropSetupId);
+		AcCoreTest::CheckClosingDoorCollision(Folder, SetupId, EndCell, PropSetupId);
 		AcCoreTest::CheckInterpretedCombat(Folder, SetupId, StartCell, AnimationId, true);
 		AcCoreTest::CheckInterpretedCombat(Folder, SetupId, StartCell, AnimationId, false);
 		AcCoreTest::CheckLethalSwingFromApproach(Folder, SetupId, StartCell, CombatReadyAnimation, CombatRunAnimation, AnimationId);

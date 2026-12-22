@@ -145,7 +145,8 @@ static bool AppendOriginalViewLandscape(AcOriginalView::FTerrain& Terrain, AcOri
 	const FAcCoherentPresentationFrameV1& Presentation, const FIntVector& WorldOrigin,
 	const FVector& Camera, const FVector& Forward, AcOriginalView::FFrame& Frame,
 	int32 RequestedRadius, AcOriginalView::FLandscapeCoverage& OutCoverage, uint32& OutTerrainDraws,
-	uint32& OutPending, uint32& OutMissing, uint32& OutStaticDraws, AcOriginalView::FFrameTexturePins& OutTexturePins)
+	uint32& OutPending, uint32& OutMissing, uint32& OutStaticDraws, AcOriginalView::FFrameTexturePins& OutTexturePins,
+	bool bPreferStandardDetail)
 {
 	const FVector Absolute = Camera + FVector(WorldOrigin);
 	constexpr double BlockSize = AcUtil::AcLandblockMeters * AcUtil::AcToUe;
@@ -198,6 +199,9 @@ static bool AppendOriginalViewLandscape(AcOriginalView::FTerrain& Terrain, AcOri
 	const int32 TerrainDraws = Frame.Draws.Num();
 	AcOriginalView::FSceneryDraws SceneryDraws;
 	const AcOriginalViewScenePrivate::FOriginalViewObjectTextures ObjectTextures{Scenery, OutPending, OutTexturePins};
+	// Retail's mesh batcher (0x59E5B0) picks the deferred clip-map pass from the surface alone, so a landblock
+	// static takes it as scenery and a room's statics do, with the authored image (#9237).
+	const AcOriginalViewScenePrivate::FOriginalViewPlacedTextures PlacedTextures{OutTexturePins, bPreferStandardDetail};
 	for (const AcOriginalViewScenePrivate::FOriginalViewPlacement& Placement : Placements)
 	{
 		if ((Placement.bScenery || Placement.bBuilding) &&
@@ -215,7 +219,7 @@ static bool AppendOriginalViewLandscape(AcOriginalView::FTerrain& Terrain, AcOri
 		else
 		{
 			AcOriginalViewScenePrivate::AppendOriginalViewMesh(Cache, Placement, Camera, Frame, OutPending, OutMissing, nullptr, nullptr,
-				&VisibleFrustum, false, &ObjectTextures, nullptr, &Streamer);
+				&VisibleFrustum, false, &ObjectTextures, &PlacedTextures, &Streamer);
 		}
 	}
 	OutStaticDraws += static_cast<uint32>(Frame.Draws.Num() - TerrainDraws);
@@ -653,7 +657,7 @@ bool AcOriginalView::FScene::AppendLandscape(UAcWorldStreamer& Streamer, UAcRunt
 	if (!AppendOriginalViewLandscape(Dat->Terrain, Scenery, Streamer, Cache,
 		Owner.GetDomain<UAcObjectMirror>(), Context.PresentationFrame(), Origin, Camera, Forward,
 		Frame, RequestedRadius, LandscapeCoverage, TerrainDraws, PendingPlacements, MissingDraws, StaticDraws,
-		OutTexturePins))
+		OutTexturePins, PrefersStandardObjectTextures(Context)))
 	{
 		return false;
 	}

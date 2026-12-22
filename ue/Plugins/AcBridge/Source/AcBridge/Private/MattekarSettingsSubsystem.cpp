@@ -13,6 +13,7 @@
 #include "AcOverlayComposite.h"
 #include "AcPreWorldDomain.h"
 #include "AcRynthPanelsDomain.h"
+#include "AcScreenSleep.h"
 #include "AcStatusOnlyDomain.h"
 #include "AcWorldHibernateRenderer.h"
 #include "AcPreWorldModel.h"
@@ -321,6 +322,8 @@ void UMattekarSettingsSubsystem::Deinitialize()
 	{
 		EngineSettings->EndRuntimeFrameRateLimit();
 	}
+	// Back to the engine's own inhibitor before the session goes.
+	FAcScreenSleep::ApplyToProcess(false);
 	CloseSystemMenu();
 	ClosedSettingsWidget = nullptr;
 	ClosedSettingsWorld.Reset();
@@ -677,7 +680,7 @@ bool UMattekarSettingsSubsystem::ValidateDeepLink(
 	{
 		static const TSet<FName> Settings = {
 			NAME_None, TEXT("DisplayMode"), TEXT("Resolution"), TEXT("VSync"),
-			TEXT("FrameRateLimit"), TEXT("BackgroundFrameRateLimit"), TEXT("UnfocusedMode"), TEXT("ResolutionScale"), TEXT("Upscaler"),
+			TEXT("FrameRateLimit"), TEXT("BackgroundFrameRateLimit"), TEXT("UnfocusedMode"), TEXT("LetScreenTurnOff"), TEXT("ResolutionScale"), TEXT("Upscaler"),
 			TEXT("FrameGeneration"), TEXT("LowLatency"), TEXT("OverallQuality"),
 			TEXT("DetectRecommendedGraphics"), TEXT("WeatherQuality"), TEXT("SurfaceDetail"), TEXT("BiomeDressingQuality"),
 			TEXT("CharacterDetail"), TEXT("AutoExposure"), TEXT("DepthOfField"), TEXT("Brightness"), TEXT("NightMode"), TEXT("DungeonMode"), TEXT("ViewDistanceQuality"),

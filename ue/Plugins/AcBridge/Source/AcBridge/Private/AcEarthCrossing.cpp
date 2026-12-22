@@ -10,6 +10,9 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
 
 static FVector CrossingTurn(const FVector& Point, int32 Quarter)
 {
@@ -166,6 +169,17 @@ bool AcEarthCrossing::IsSupportedLayout(const FAcEnvCell& Cell, TFunctionRef<con
 	return bConnected;
 }
 
+// The starter crossings already have a warm pool over the guide. Its bare
+// marker also occurs at floor level and on walls in other dungeons.
+static bool HasCrossingCrownLight(const FAcEnvCell& Cell)
+{
+	const FVector Center = Cell.AcPos + FVector(0., 0., 3.);
+	return Cell.Statics.ContainsByPredicate([&Center](const FAcScenePlacement& Placement)
+	{
+		return Placement.ModelId == 0x02000835 && Placement.AcPos.Equals(Center, .01);
+	});
+}
+
 bool AcEarthCrossing::Attach(UStaticMeshComponent& Shell, const FAcEnvCell& Cell, const TMap<FName, int32>& Slots,
 	TFunctionRef<const FAcEnvCell*(uint16)> FindCell)
 {
@@ -222,6 +236,14 @@ bool AcEarthCrossing::Attach(UStaticMeshComponent& Shell, const FAcEnvCell& Cell
 	if (!Body) { return false; }
 	AcEarthTunnel::FinishBody(*Body, Shell, Cell, Slots, AcEarthTunnel::EFittedBody::Crossing);
 	Body->ComponentTags.Add(TEXT("MattekarEarthCrossing"));
+	if (Part == 0 && HasCrossingCrownLight(Cell))
+	{
+		// Run the fissure from the approach across the pool, clear of
+		// the specular highlight seen at the entrance. Negative strike
+		// seed selects hot rock. The existing marker supplies all the light.
+		Body->SetCustomPrimitiveDataVector4(8, FVector4(-90., 0., 375., 0.));
+		Body->SetCustomPrimitiveDataVector3(12, FVector(.72, -.13, -1.6));
+	}
 	if (Boundary)
 	{
 		const FVector Position = bPlaster ? CrossingTurn(FVector(0, 500, 0), Part - 1) : FVector::ZeroVector;
@@ -249,3 +271,25 @@ bool AcEarthCrossing::Attach(UStaticMeshComponent& Shell, const FAcEnvCell& Cell
 	Shell.ComponentTags.Add(TEXT("MattekarEarthTunnelBound"));
 	return true;
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCrossingCrownLightTest, "Mattekar.WorldStream.EarthTunnel.Junction.CrownLight",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcCrossingCrownLightTest::RunTest(const FString&)
+{
+	FAcEnvCell Cell;
+	Cell.AcPos = FVector(40., -20., -6.);
+	FAcScenePlacement& Marker = Cell.Statics.AddDefaulted_GetRef();
+	Marker.ModelId = 0x02000835;
+	Marker.AcPos = Cell.AcPos;
+	TestFalse(TEXT("Floor fill keeps the crown plain"), HasCrossingCrownLight(Cell));
+	Marker.AcPos += FVector(1., 0., 3.);
+	TestFalse(TEXT("Off-centre lights cannot claim the crown"), HasCrossingCrownLight(Cell));
+	Marker.AcPos.X = Cell.AcPos.X;
+	TestTrue(TEXT("Centred bare light opens the fissure"), HasCrossingCrownLight(Cell));
+	Marker.ModelId = 0x02000081;
+	TestFalse(TEXT("A hanging fixture supplies its own source"), HasCrossingCrownLight(Cell));
+	return true;
+}
+#endif

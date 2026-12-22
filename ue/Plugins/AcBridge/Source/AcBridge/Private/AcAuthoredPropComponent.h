@@ -215,6 +215,7 @@ private:
 	bool bSourceVisible = true;
 	bool bSourceHidden = false;
 	bool bSourceBlockedCamera = false;
+	TWeakObjectPtr<UStaticMeshComponent> ReleasedSilkProxy;
 	bool bSupportSettled = false;
 	bool bHideShoLanternHousing = false;
 	bool bApplied = false;

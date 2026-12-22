@@ -120,6 +120,23 @@ public partial class App : Application
             UninstallCommand.Run(opts);
             return;
         }
+        switch (ElevationWarning.For(opts, ElevationWarning.IsElevated()))
+        {
+            case ElevationWarning.Response.LogOnly:
+                opts.RunningElevated = true;   // the run's own log says so (#9053)
+                break;
+            case ElevationWarning.Response.Ask:
+                opts.RunningElevated = true;
+                ShutdownMode previous = ShutdownMode;
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;   // closing the question must not end Setup
+                if (!ElevationWarning.AskToContinue())
+                {
+                    Shutdown(0);
+                    return;
+                }
+                ShutdownMode = previous;
+                break;
+        }
         var win = new MainWindow(opts);
         if (opts.CheckUpdate || opts.ApplyUpdate is not null)
         {
@@ -164,6 +181,7 @@ public sealed class StartOptions
     public bool CheckRequested;         // --check-for-updates: the player asked (the lobby's Check for updates)
     public string? ApplyUpdate;         // --apply-update: the version a handed-over update applies
     public bool Uninstall;              // --uninstall: remove the install (Apps & Features runs it)
+    public bool RunningElevated;        // run as administrator: the run log warns (#9053)
     public bool Quiet;                  // --quiet: an uninstall that asks nothing
     public bool RemoveSettings;         // --remove-settings: a quiet uninstall also removes Saved\ and the cfg
     public bool GameDataFolders;         // --game-data-folders: open the installed maintenance page

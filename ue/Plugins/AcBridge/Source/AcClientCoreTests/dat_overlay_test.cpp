@@ -1,5 +1,6 @@
 #include "DatTestFile.h"
 
+#include "AcCore/AcClientRuleProfile.h"
 #include "AcCore/AcDatContainer.h"
 #include "AcCore/AcDatDownloadMessages.h"
 #include "AcCore/AcDatOverlay.h"
@@ -7,11 +8,20 @@
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
 #include <vector>
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <sddl.h>
+#pragma comment(lib, "advapi32.lib")
+#endif
 
 using AcCore::ActivateDatOverlay;
 using AcCore::ApplyDatOverlayIteration;
@@ -42,6 +52,26 @@ using AcCore::StoreDatOverlayRecord;
 using AcCoreTest::AppendWords;
 
 static constexpr uint64_t PortalStamp = 1ull << 32u;
+
+#if defined(_WIN32)
+// The account running the test as icacls takes it ("*S-1-..."): a CI runner's service account has no
+// USERDOMAIN\USERNAME that icacls can resolve.
+static std::string CurrentAccountForIcacls()
+{
+	HANDLE Token = nullptr;
+	assert(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Token));
+	DWORD Size = 0;
+	GetTokenInformation(Token, TokenUser, nullptr, 0, &Size);
+	std::vector<uint8_t> Buffer(Size);
+	assert(GetTokenInformation(Token, TokenUser, Buffer.data(), Size, &Size));
+	CloseHandle(Token);
+	char* Text = nullptr;
+	assert(ConvertSidToStringSidA(reinterpret_cast<TOKEN_USER*>(Buffer.data())->User.Sid, &Text));
+	const std::string Account = std::string("*") + Text;
+	LocalFree(Text);
+	return Account;
+}
+#endif
 
 static std::vector<uint8_t> ReadAll(const std::filesystem::path& Path)
 {
@@ -126,9 +156,29 @@ int main()
 		assert(FDatContainer::ReadInstalledRecord(PortalPath, 0x06000002u, Bytes) && (Bytes == std::vector<uint8_t>{4, 5}));
 		assert(!FDatContainer::ReadInstalledRecord(PortalPath, 0x06000002u, Bytes, 1) && Bytes.empty());
 		assert(!FDatContainer::ReadInstalledRecord(PortalPath, 0x06000004u, Bytes) && Bytes.empty());
-		// The installed iteration picks the client rules (#7832): the set's highest, 0 for a missing DAT.
+		// The set's highest, 0 for a missing DAT.
 		assert(ReadInstalledDatIteration(PortalPath) == 5u);
 		assert(ReadInstalledDatIteration(DatDirectory / "client_cell_1.dat") == 0u);
+	}
+
+	{
+		// Dark Destiny is told by its own scenery, not by a high iteration, which any custom server may have (#9037).
+		const std::filesystem::path CustomPath = DatDirectory / "custom_portal.dat";
+		std::vector<uint8_t> CustomIterations;
+		AppendWords(CustomIterations, {15000u, 0u - 15000u, 1u});
+		std::vector<uint8_t> OtherSetup;
+		AppendWords(OtherSetup, {0x02002240u, 4u, 1u, 0x01002240u});
+		AcCoreTest::WriteMovementDat(CustomPath, {
+			{0x02002240u, OtherSetup}, {DatIterationRecordId, CustomIterations}});
+		assert(ReadInstalledDatIteration(CustomPath) == 15000u);
+		assert(!AcCore::IsDarkDestinyPortalDat(CustomPath));
+
+		const std::filesystem::path DarkDestinyPath = DatDirectory / "dark_destiny_portal.dat";
+		std::vector<uint8_t> DarkDestinySetup;
+		AppendWords(DarkDestinySetup, {0x02002240u, 4u, 1u, 0x01005AE3u});
+		AcCoreTest::WriteMovementDat(DarkDestinyPath, {{0x02002240u, DarkDestinySetup}});
+		assert(AcCore::IsDarkDestinyPortalDat(DarkDestinyPath));
+		assert(!AcCore::IsDarkDestinyPortalDat(DatDirectory / "missing.dat"));
 	}
 
 	// No overlay: nothing is reported, as before patching existed.
@@ -256,6 +306,32 @@ int main()
 		assert(Dat.Open(PortalPath) && Dat.ReadBytes(0x06000005u, Bytes) && (Bytes == std::vector<uint8_t>{5, 0, 0, 0}));
 	}
 
+#if defined(_WIN32)
+	// #9060: an overlay an administrator run left unwritable to this account keeps its patches and takes new ones,
+	// instead of turning server DAT patches off for good.
+	{
+		DeactivateDatOverlay();
+		const std::string Path = OverlayPath.string();
+		const std::string Deny = "icacls \"" + Path + "\" /deny " + CurrentAccountForIcacls() + ":(WD,AD,WEA,WA) >nul";
+		assert(std::system(Deny.c_str()) == 0);
+		{
+			std::ofstream Probe(OverlayPath, std::ios::binary | std::ios::app);
+			assert(!Probe);
+		}
+		const bool bActivated = ActivateDatOverlay(OverlayRoot, ServerKey, DatDirectory);
+		std::system(("icacls \"" + Path + "\" /reset >nul 2>nul").c_str());
+		assert(bActivated && IsDatOverlayActive());
+		FDatContainer Dat;
+		std::vector<uint8_t> Bytes;
+		assert(Dat.Open(PortalPath) && Dat.ReadBytes(0x06000001u, Bytes) && (Bytes == std::vector<uint8_t>{7, 7, 7}));
+		assert(Dat.Open(PortalPath) && Dat.ReadBytes(0x06000005u, Bytes) && (Bytes == std::vector<uint8_t>{5, 0, 0, 0}));
+		assert(StoreDatOverlayRecord(EDatOverlayFile::Portal, 0x06000009u, 10, false, IterationRecord.data(), 4));
+		assert(ActivateDatOverlay(OverlayRoot, ServerKey, DatDirectory));
+		FDatContainer Reopened;
+		assert(Reopened.Open(PortalPath) && Reopened.ReadBytes(0x06000009u, Bytes) && (Bytes == std::vector<uint8_t>{5, 0, 0, 0}));
+	}
+#endif
+
 	// A record satisfies the pending iterations up to its own: an older copy leaves a later iteration waiting, and
 	// one sent at its newest iteration (as ACE sends a record several iterations list) satisfies them all.
 	{
@@ -291,6 +367,15 @@ int main()
 
 	// Another server's overlay starts from the installed DATs.
 	assert(ActivateDatOverlay(OverlayRoot, MakeDatOverlayServerKey("127.0.0.1", 9000), DatDirectory));
+	{
+		// A server's patch can bring Dark Destiny's scenery to other DATs; the installed file alone does not have it.
+		std::vector<uint8_t> PatchedSetup;
+		AppendWords(PatchedSetup, {0x02002240u, 4u, 1u, 0x01005AE3u});
+		assert(StoreDatOverlayRecord(EDatOverlayFile::Portal, 0x02002240u, 10, false, PatchedSetup.data(),
+			PatchedSetup.size()));
+		assert(AcCore::IsDarkDestinyPortalDat(PortalPath, true));
+		assert(!AcCore::IsDarkDestinyPortalDat(PortalPath));
+	}
 	assert(HasSpans(InterrogationRoundTrip(), {{1, 5}}));
 	{
 		FDatContainer Dat;

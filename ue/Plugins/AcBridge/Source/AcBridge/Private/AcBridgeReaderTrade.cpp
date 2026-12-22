@@ -6,11 +6,11 @@
 #include "HAL/PlatformMisc.h"
 #include "Templates/UniquePtr.h"
 
-static bool CopyTradeList(const AcInventoryNode* Nodes, uint32 Count, TArray<FAcInventoryNodeState>& Out)
+static bool CopyTradeList(TConstArrayView<AcInventoryNode> Nodes, TArray<FAcInventoryNodeState>& Out)
 {
-	Out.Reset(static_cast<int32>(Count));
+	Out.Reset(Nodes.Num());
 	TSet<uint32> Seen;
-	for (uint32 Index = 0; Index < Count; ++Index)
+	for (int32 Index = 0; Index < Nodes.Num(); ++Index)
 	{
 		const AcInventoryNode& Node = Nodes[Index];
 		bool bDuplicate = false;
@@ -99,39 +99,42 @@ bool FAcBridgeReader::ReadBridgeTradeSession(uint32& InOutSeq, FAcTradeSessionSt
 			continue;
 		}
 		InOutSeq = Seq;
-		return DecodeTradeSnapshot(Copy.Get(), Out);
+		// Counts past the arrays are malformed, and read as empty lists that the counts disagree with.
+		const bool bFits = Copy->self_count <= AC_TRADE_MAX_ITEMS && Copy->partner_count <= AC_TRADE_MAX_ITEMS;
+		return DecodeTradeSnapshot(*Copy, MakeArrayView(Copy->self_items, bFits ? Copy->self_count : 0u),
+			MakeArrayView(Copy->partner_items, bFits ? Copy->partner_count : 0u), Out);
 	}
 	return false;
 }
 
-bool FAcBridgeReader::DecodeTradeSnapshot(const AcTradeSession* Copy, FAcTradeSessionState& Out)
+bool FAcBridgeReader::DecodeTradeSnapshot(const AcTradeSession& Snapshot,
+	TConstArrayView<AcInventoryNode> SelfItems, TConstArrayView<AcInventoryNode> PartnerItems, FAcTradeSessionState& Out)
 {
-	if (Copy->schema != AC_TRADE_SCHEMA)
+	if (Snapshot.schema != AC_TRADE_SCHEMA)
 	{
 		return false;
 	}
 	FAcTradeSessionState Tmp;
-	Tmp.bValid = (Copy->flags & AC_TRADE_SESSION_VALID) != 0u;
-	Tmp.BridgeEpoch = Copy->bridge_epoch;
-	Tmp.SessionGeneration = Copy->session_generation;
-	Tmp.LastRequestSeq = Copy->last_request_seq;
-	Tmp.LastResult = Copy->last_result;
-	Tmp.LastRefusal = Copy->last_refusal;
-	const bool bOpen = Tmp.bValid && (Copy->flags & AC_TRADE_SESSION_OPEN) != 0u;
-	// An open trade names its partner and fits its lists; a malformed one reads as no trade.
-	if (bOpen && Copy->partner_iid != 0u && Copy->self_count <= AC_TRADE_MAX_ITEMS &&
-		Copy->partner_count <= AC_TRADE_MAX_ITEMS &&
-		CopyTradeList(Copy->self_items, Copy->self_count, Tmp.SelfItems) &&
-		CopyTradeList(Copy->partner_items, Copy->partner_count, Tmp.PartnerItems))
+	Tmp.bValid = (Snapshot.flags & AC_TRADE_SESSION_VALID) != 0u;
+	Tmp.BridgeEpoch = Snapshot.bridge_epoch;
+	Tmp.SessionGeneration = Snapshot.session_generation;
+	Tmp.LastRequestSeq = Snapshot.last_request_seq;
+	Tmp.LastResult = Snapshot.last_result;
+	Tmp.LastRefusal = Snapshot.last_refusal;
+	const bool bOpen = Tmp.bValid && (Snapshot.flags & AC_TRADE_SESSION_OPEN) != 0u;
+	// An open trade names its partner and its counts match its lists; a malformed one reads as no trade.
+	if (bOpen && Snapshot.partner_iid != 0u && Snapshot.self_count == static_cast<uint32>(SelfItems.Num()) &&
+		Snapshot.partner_count == static_cast<uint32>(PartnerItems.Num()) &&
+		CopyTradeList(SelfItems, Tmp.SelfItems) && CopyTradeList(PartnerItems, Tmp.PartnerItems))
 	{
 		Tmp.bOpen = true;
-		Tmp.bInitiator = (Copy->flags & AC_TRADE_SESSION_INITIATOR) != 0u;
-		Tmp.bAccepted = (Copy->flags & AC_TRADE_SESSION_ACCEPTED) != 0u;
-		Tmp.bPartnerAccepted = (Copy->flags & AC_TRADE_SESSION_PARTNER_ACCEPTED) != 0u;
-		Tmp.bSelfOverflow = (Copy->flags & AC_TRADE_SESSION_SELF_OVERFLOW) != 0u;
-		Tmp.bPartnerOverflow = (Copy->flags & AC_TRADE_SESSION_PARTNER_OVERFLOW) != 0u;
-		Tmp.PartnerIid = Copy->partner_iid;
-		Tmp.PartnerName = AcCopyInlineName(Copy->partner_name, AC_INVENTORY_NAME_MAX);
+		Tmp.bInitiator = (Snapshot.flags & AC_TRADE_SESSION_INITIATOR) != 0u;
+		Tmp.bAccepted = (Snapshot.flags & AC_TRADE_SESSION_ACCEPTED) != 0u;
+		Tmp.bPartnerAccepted = (Snapshot.flags & AC_TRADE_SESSION_PARTNER_ACCEPTED) != 0u;
+		Tmp.bSelfOverflow = (Snapshot.flags & AC_TRADE_SESSION_SELF_OVERFLOW) != 0u;
+		Tmp.bPartnerOverflow = (Snapshot.flags & AC_TRADE_SESSION_PARTNER_OVERFLOW) != 0u;
+		Tmp.PartnerIid = Snapshot.partner_iid;
+		Tmp.PartnerName = AcCopyInlineName(Snapshot.partner_name, AC_INVENTORY_NAME_MAX);
 	}
 	else
 	{

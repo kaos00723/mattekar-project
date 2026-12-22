@@ -51,6 +51,12 @@ static bool FindOriginalViewRoomSurface(UAcAssetLibrary& Assets, const FAcRuntim
 	return OutTexture != nullptr;
 }
 
+bool AcOriginalView::FScene::PrefersStandardObjectTextures(const FAcFrameContextV2& Context) const
+{
+	return TexturePreferences.EnvironmentDetail != 0 ||
+		(Context.Frame->header.flags & AC_FRAME_STANDARD_OBJECT_TEXTURES) != 0;
+}
+
 bool AcOriginalView::FScene::AppendRooms(const FRoomViews& Views, const FAcFrameContextV2& Context,
 	const FVector& Camera, const FVector& Forward, FFrame& OutFrame, FFrameTexturePins& OutTexturePins,
 	AcOriginalViewScenePrivate::FObjectDrawReport* Report)
@@ -86,8 +92,7 @@ bool AcOriginalView::FScene::AppendRooms(const FRoomViews& Views, const FAcFrame
 	const TConstArrayView<FLocalLight> ShellDeviceLights = MakeArrayView(DeviceLights).Left(MaxIndoorDeviceLights);
 	const FVector3f Ambient = (Context.Frame->header.lighting.flags & AC_LIGHTING_STATE_VALID) != 0
 		? OutFrame.ObjectAmbient : FVector3f(0.2f);
-	const bool bPreferStandardDetail = TexturePreferences.EnvironmentDetail != 0 ||
-		(Context.Frame->header.flags & AC_FRAME_STANDARD_OBJECT_TEXTURES) != 0;
+	const bool bPreferStandardDetail = PrefersStandardObjectTextures(Context);
 	struct FRoomGeometry
 	{
 		const FAcEnvCell* Cell = nullptr;

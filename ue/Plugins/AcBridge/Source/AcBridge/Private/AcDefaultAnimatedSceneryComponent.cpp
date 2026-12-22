@@ -1,6 +1,7 @@
 #include "AcDefaultAnimatedSceneryComponent.h"
 
 #include "AcBridgeSubsystem.h"
+#include "AcAuthoredSceneryMotion.h"
 #include "AcCharacterPresentationDomain.h"
 #include "AcDungeonAmbientChannels.h"
 #include "AcRuntimeAnimSequence.h"
@@ -13,6 +14,10 @@
 #include "Engine/SkinnedAssetCommon.h"
 #include "Engine/StaticMesh.h"
 #include "Util/AcMeshCollision.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
 
 // Retail generates landscape scenery only on its full-detail landblocks next to the viewer, so an
 // ambient orbiter (the circling birds, setups 0x02000493/0x02000494: two quads about half a metre
@@ -88,9 +93,34 @@ UAcDefaultAnimatedSceneryComponent* UAcDefaultAnimatedSceneryComponent::CreateBo
 	return Component;
 }
 
+bool UAcDefaultAnimatedSceneryComponent::AllowsDefaultAnimation(UStaticMesh* ResolvedMesh)
+{
+	// Consult the actual placement mesh. Classic and missing replacements keep their normal rig.
+	return !ResolvedMesh || !ResolvedMesh->GetAssetUserDataOfClass(UAcAuthoredSceneryMotion::StaticClass());
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcAuthoredSceneryMotionTest, "Mattekar.WorldArt.SceneryMotionOwner",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FAcAuthoredSceneryMotionTest::RunTest(const FString&)
+{
+	UStaticMesh* Replacement = NewObject<UStaticMesh>();
+	Replacement->AddAssetUserData(NewObject<UAcAuthoredSceneryMotion>(Replacement));
+	using Animation = UAcDefaultAnimatedSceneryComponent;
+	TestFalse(TEXT("Resolved mesh owns motion"), Animation::AllowsDefaultAnimation(Replacement));
+	TestTrue(TEXT("Stock fallback allows the overlay"), Animation::AllowsDefaultAnimation(NewObject<UStaticMesh>()));
+	TestTrue(TEXT("Unresolved mesh allows the overlay"), Animation::AllowsDefaultAnimation(nullptr));
+	return true;
+}
+#endif
+
 UAcDefaultAnimatedSceneryComponent* UAcDefaultAnimatedSceneryComponent::CreateForPlacement(
 	UAcCharacterPresentationDomain* Presentation, UStaticMeshComponent& Static, uint32 ModelId)
 {
+	if (!AllowsDefaultAnimation(Static.GetStaticMesh()))
+	{
+		return nullptr;
+	}
 	FVector3f AngularVelocity = FVector3f::ZeroVector;
 	bool bPending = false;
 	AActor* Owner = Static.GetOwner();

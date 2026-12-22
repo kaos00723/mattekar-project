@@ -15,8 +15,6 @@
 #include <algorithm>
 #include <string_view>
 
-static const TCHAR* const NotInMagicModeNotice = TEXT("Enter magic combat mode before casting a spell.");
-
 EAcNativeGameplayResult FAcNativeSessionWorker::RequestCombat(const FAcNativeCombatInput& Input)
 {
 	FScopeLock Lock(&UpdateMutex);
@@ -153,7 +151,7 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 		PostGameplayNotice(TEXT("The installed spell tables are unavailable."));
 		return AcDecal::EResult::Unavailable;
 	}
-	const AcCore::FSpellCastDecision Cast = AcCore::PlanKnownSpellCast(SpellDat, WorldState,
+	const AcCore::FSpellCastDecision Cast = AcCore::PlanSpellCast(SpellDat, WorldState,
 		SpellId, Selection, AccountBytes);
 	if (OutTarget && Cast.Outcome == AcCore::ESpellCastOutcome::SendTargeted)
 	{
@@ -168,23 +166,12 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 		PostGameplayNotice(Refusal);
 		return AcDecal::EResult::Refused;
 	}
-	// ACE answers a cast outside magic mode with a bare UseDone and no words (#8665). The sent stance is the player's
-	// mode at once, so a magic stance still waiting to be sent makes the cast wait too: busy for a plugin, which asks
-	// again, and held by the gameplay pump for the player (PumpHeldSpellCast).
-	const AcCore::ECombatMode Mode = AcCore::GetPlayerCombatMode(WorldState);
+	// The sent stance is the player's mode at once, so a magic stance still waiting to be sent makes the cast wait too:
+	// busy for a plugin, which asks again, and held by the gameplay pump for the player (PumpHeldSpellCast).
 	if (IsMagicStancePending())
 	{
 		UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast spell=%u waits for the magic stance to be sent"), SpellId);
 		return AcDecal::EResult::Busy;
-	}
-	if (Mode != AcCore::ECombatMode::Magic)
-	{
-		UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast refused spell=%u: combat mode %u is not magic"), SpellId,
-			static_cast<uint32>(Mode));
-		FAcOperationHistory::Add(FString::Printf(TEXT("Cast refused before sending: spell %u: combat mode %u is not magic"),
-			SpellId, static_cast<uint32>(Mode)));
-		PostGameplayNotice(NotInMagicModeNotice);
-		return AcDecal::EResult::Refused;
 	}
 	if (Decal)
 	{
@@ -206,6 +193,8 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 		UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast sent spell=%u target=0x%08X sequence=%u"), SpellId,
 			Cast.Outcome == AcCore::ESpellCastOutcome::SendTargeted ? Cast.TargetId : 0u, Sequence);
 		CastAwaitingDone = SpellId;
+		// As in retail, the server decides whether the mode allows it (#9043).
+		bCastIgnoredOutsideMagic = AcCore::GetPlayerCombatMode(WorldState) != AcCore::ECombatMode::Magic;
 		return AcDecal::EResult::Succeeded;
 	}
 	UE_LOG(LogAcNativeSession, Warning, TEXT("Spell cast spell=%u was not sent"), SpellId);
@@ -214,6 +203,23 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 		FinishSpellCast();
 	}
 	return AcDecal::EResult::Unavailable;
+}
+
+void FAcNativeSessionWorker::ObserveCastOutsideMagic(const AcCore::FInboundMessage& Message)
+{
+	// ACE drops a cast outside magic mode with a bare UseDone and no words (#8665); a server that allows it moves the
+	// player, plays its effect or enchants the player first. One of these from elsewhere only costs the notice.
+	const bool bPlayerActed = Message.ObjectId == PlayerId &&
+		(std::holds_alternative<AcCore::FUpdateMotion>(Message.Payload) ||
+			std::holds_alternative<AcCore::FPlayScriptId>(Message.Payload) ||
+			std::holds_alternative<AcCore::FPlayScriptType>(Message.Payload));
+	const AcCore::FMagicCombatEvent* Magic = std::get_if<AcCore::FMagicCombatEvent>(&Message.Payload);
+	const bool bEnchanted = Magic && (Magic->Type == AcCore::EMagicCombatEventType::UpdateEnchantment ||
+		Magic->Type == AcCore::EMagicCombatEventType::UpdateMultipleEnchantments);
+	if (bPlayerActed || bEnchanted)
+	{
+		bCastIgnoredOutsideMagic = false;
+	}
 }
 
 static constexpr uint32 CombatCreatureItemType = 0x10u;
@@ -339,14 +345,6 @@ void FAcNativeSessionWorker::ObserveCombatAutoTargetLocked(const AcCore::FInboun
 		bCombatAutoTargetPending = false;
 		// The dead cast nothing: a cast still waiting for its stance goes with the stance.
 		HeldSpellCast.Reset();
-	}
-	else if (Event->Type == EMagicCombatEventType::AttackerNotification)
-	{
-		const auto* Hit = std::get_if<AcCore::FCombatHit>(&Event->Payload);
-		if (Hit && Hit->HealthFraction == 0.0 && !Hit->OtherName.empty())
-		{
-			ConfirmCombatTargetDeathLocked(FindNamedCombatVictim(WorldState, Hit->OtherName), TEXT("weapon hit"));
-		}
 	}
 	else if (Event->Type == EMagicCombatEventType::KillerNotification)
 	{

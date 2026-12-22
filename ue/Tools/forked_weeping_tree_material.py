@@ -118,9 +118,18 @@ def finish(material, source, vertex, uv, turn, moved, position):
     connect(custom(material, 'Forked tree pigment', 'return Field.rgb;', [('Field', field, '')]),
             prop.MP_BASE_COLOR)
     connect(custom(material, 'Light through the tissue between veins', """
-        float strength=lerp(.44,.58,Olive)*(1-.58*saturate(Field.a*7));
+        float strength=lerp(.44,.31,Olive)*(1-.58*saturate(Field.a*7));
         return UV.x<1.5 ? Field.rgb*strength : float3(0,0,0);
     """, [('UV', uv, ''), ('Field', field, ''), ('Olive', olive, '')]), prop.MP_SUBSURFACE_COLOR)
+    # The east curtain ends below the tall leader. Keep the outer tips open
+    # to the sky, and leave the green form and the bare wood unchanged.
+    connect(custom(material, 'Olive curtain shelter', """
+        float top=lerp(1520.,1120.,smoothstep(140.,430.,Local.x));
+        float rim=smoothstep(480.,740.,length(Local.xy));
+        float openSky=max(rim,smoothstep(top-540.,top,Local.z));
+        return lerp(1.,lerp(.38,.91,openSky),Olive*step(UV.x,1.5));
+    """, [('UV', uv, ''), ('Local', local, ''), ('Olive', olive, '')], output.CMOT_FLOAT1),
+            prop.MP_AMBIENT_OCCLUSION)
     connect(custom(material, 'Rough fissures and smoother ridges', """
         return UV.x<1.5 ? .69+.10*saturate(Field.a*7) : clamp(.96-.065*Field.a,.90,.99);
     """, [('UV', uv, ''), ('Field', field, '')], output.CMOT_FLOAT1), prop.MP_ROUGHNESS)

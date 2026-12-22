@@ -548,6 +548,7 @@ private:
 	friend class FAcWorldTeardownSkipsRedundantDestroyTest;
 	friend class FAcNativeParticleRoomAdmissionTest;
 	friend class FAcWorldStreamerInteriorAmbientTest;
+	friend class FAcDungeonVolumeLightingTest;
 	friend class FAcWorldStreamerDepthNudgeTest;
 	friend class FAcOriginalViewTerrainCutTest;
 	friend class FAcWorldStreamerBuildingCellTest;
@@ -561,6 +562,7 @@ private:
 	friend class FAcSharedStaticWeatherTest;
 	friend class FAcActorWeatherOwnershipTest;
 	friend class FAcActorSnowShelterTest;
+	friend class FAcTranslucentActorWeatherTest;
 	friend class FAcTerrainTierRefreshTest;
 	bool PublishWaterLifecycle(EAcWaterLandblockLifecycleV1 Kind, uint32 Landblock, uint64 StreamGeneration);
 	static bool BuildWaterOwnershipBinding(const FAcWaterArtifactGroup& Artifacts, uint32 BoundLandblock,
@@ -668,6 +670,7 @@ private:
 	// in private pending maps and therefore never satisfy IsLandblockRealized. This preserves
 	// "spawned == resident" for portal release while allowing ordinary movement to obey its frame budget.
 	bool AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds);
+	void ApplyCellStaticMaterials(UStaticMeshComponent& Mesh, const FAcEnvCell& Cell, uint32 FullCellId);
 	void CancelPendingEnvCell(uint32 FullCellId);
 	void LoadLandblockObjectMap();
 	/** The landblock statics standing inside this EnvCell (landblock_object_cells.bin). Reads the
@@ -692,8 +695,7 @@ private:
 		TMap<uint32, FAcDistinctPlacementModels>& Cache);
 	static const TArray<uint32>& DistinctPlacementModels(uint32 CacheKey,
 		const TArray<FAcScenePlacement>& Placements, TMap<uint32, FAcDistinctPlacementModels>& Cache);
-	bool SceneryAssetsReady(const TArray<FAcScenePlacement>& Placements);
-	void TouchSceneryMeshResidency(uint32 LandblockWord, const TArray<FAcScenePlacement>& Placements);
+	bool SceneryAssetsReady(const TArray<FAcScenePlacement>& Placements, TSet<uint32>& OutAnimatedModels);
 	bool EnvCellMeshesReady(uint32 FullCellId, const FAcEnvCell& Cell);
 	// Retail auto-plays Setup.DefaultAnimation on every placed setup (CPartArray_InitDefaults), not
 	// just scenery. True while that loop's runtime rig is still building; gate a block's spawn on it.
@@ -903,7 +905,7 @@ private:
 	/** Resolve a bound slot material past any transient dissolve override, so nothing that caches
 	 *  or wraps what a mesh is wearing bakes a fade material into a lasting binding. */
 	UMaterialInterface* ResolveStableSurfaceSource(UMaterialInterface* Bound) const;
-	void FinishCragstoneStructure(UMeshComponent& Source, uint32 Identity, const TArray<uint32>* CellSurfaces = nullptr);
+	void FinishCragstoneStructure(UMeshComponent& Source, uint32 Identity, const TArray<uint32>* CellSurfaces = nullptr, uint32 FullCellId = 0);
 	void BindSurfaceCoverage(UMaterialInstanceDynamic& MID, uint32 Word);
 	void RefreshSurfaceShaderTier(uint8 Tier, uint64 Generation);
 	void RefreshResidentSurfaceShaderMaterials();

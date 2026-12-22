@@ -133,6 +133,21 @@ inline std::wstring SetupPath(const std::wstring& root, const std::wstring& vers
     return root + L"\\versions\\" + version + L"\\setup\\MattekarSetup.exe";
 }
 
+// The box when the install record (current.json) cannot be read: a file this account may not
+// read (#9057) is told apart from a missing one.
+inline std::wstring UnreadableRecordMessage(DWORD error) {
+    if (error == ERROR_ACCESS_DENIED) {
+        return L"Mattekar cannot read its install record (current.json): Windows denied access.\n\n"
+               L"This can happen after Mattekar was run as administrator. Run MattekarSetup (not as "
+               L"administrator) to repair it.";
+    }
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+        return L"Mattekar is not fully installed (current.json is missing).\n\nRun MattekarSetup to repair it.";
+    }
+    return L"Mattekar could not read its install record (current.json, error " + std::to_wstring(error) +
+           L").\n\nRun MattekarSetup to repair it.";
+}
+
 // Whether update.json allows the launch-time check: only an explicit "checks": false turns it off.
 // Narrow on purpose (setup writes the file); anything unreadable leaves the decision to setup,
 // which plays the installed version on any doubt.
@@ -168,12 +183,30 @@ inline bool IsWindowsSecurityBlock(DWORD error) {
     return error == ERROR_VIRUS_INFECTED || error == ERROR_VIRUS_DELETED;
 }
 
-// The box shown when CreateProcess for what (L"open Setup", L"start its host") failed with error.
-inline std::wstring StartFailureMessage(const wchar_t* what, DWORD error) {
+// The box shown when CreateProcess for what (L"open Setup", L"start its host") failed with error;
+// executable is the program Windows was asked to start.
+inline std::wstring StartFailureMessage(const wchar_t* what, const std::wstring& executable, DWORD error) {
     if (IsWindowsSecurityBlock(error)) {
         return L"Windows Security stopped a Mattekar file from being started.\n\n"
                L"To allow it, open Windows Security, go to Protection history, select the blocked "
                L"Mattekar item and choose Allow (or Restore). Then start Mattekar again.";
+    }
+    if (error == ERROR_ELEVATION_REQUIRED) {
+        // #9057: "Run this program as an administrator" set on a Mattekar file's Compatibility tab.
+        const size_t separator = executable.find_last_of(L"\\/");
+        const std::wstring name = separator == std::wstring::npos ? executable : executable.substr(separator + 1);
+        return std::wstring(L"Mattekar could not ") + what + L": Windows asks for administrator rights "
+               L"to start " + (name.empty() ? std::wstring(L"it") : name) + L".\n\nMattekar should not run "
+               L"as administrator. Right-click " + (name.empty() ? std::wstring(L"that program") : name) +
+               L" in " + (separator == std::wstring::npos ? std::wstring(L"the Mattekar folder")
+                                                          : executable.substr(0, separator)) +
+               L", choose Properties, and on the Compatibility tab clear \"Run this program as an "
+               L"administrator\". Then start Mattekar again.";
+    }
+    if (error == ERROR_ACCESS_DENIED) {
+        return std::wstring(L"Mattekar could not ") + what + L": Windows denied access to it.\n\n"
+               L"This can happen after Mattekar was run as administrator. Run MattekarSetup (not as "
+               L"administrator) to repair the install, then start Mattekar again.";
     }
     return std::wstring(L"Mattekar could not ") + what + L" (error " + std::to_wstring(error) +
            L").\n\nRun MattekarSetup to repair it.";

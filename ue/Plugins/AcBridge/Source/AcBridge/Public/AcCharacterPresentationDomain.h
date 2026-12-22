@@ -276,6 +276,7 @@ private:
 	friend class FAcRuntimeSkeletalObservedDemandTest;
 	friend class FAcMirroredStaticWeatherTest;
 	friend class FAcActorSnowShelterTest;
+	friend class FAcTranslucentActorWeatherTest;
 	void SeatAttachments(const FAcCoherentPresentationFrameV1& Presentation);
 	void PrepareObservedRuntimeAnimation(const AcObject& Object, bool bLocalPlayer);
 	void LoadCreatureReplacements();
@@ -577,6 +578,8 @@ private:
 	/** Read for the loading hold's budget scale (#4480). It ticks later: last frame's hold. */
 	UPROPERTY(Transient)
 	TObjectPtr<class UAcTeleportGate> TeleportGate = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<class UAcEffectsDomain> Effects = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UMattekarRenditionSubsystem> RenditionSubsystem;
 

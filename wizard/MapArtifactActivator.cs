@@ -614,9 +614,19 @@ public sealed class MapArtifactActivator
     {
         string path = Path.Combine(activationRoot, ".map-activation.lock");
         MapArtifactDownloader.RejectReparsePoint(path, "map activation lock");
-        return new FileStream(
-            path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
-            bufferSize: 1, FileOptions.None);
+        CacheAccess.CleanUpSetAsideFiles(path);
+        try
+        {
+            return new FileStream(
+                path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
+                bufferSize: 1, FileOptions.None);
+        }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error) && CacheAccess.SetAsideFile(path))
+        {
+            return new FileStream(
+                path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
+                bufferSize: 1, FileOptions.None);
+        }
     }
 
     private static MapActivationJournal? LoadJournal(string path)
@@ -722,7 +732,7 @@ public sealed class MapArtifactActivator
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(temporary, path, overwrite: true);
+            CacheAccess.ReplaceFile(temporary, path, restoreOnFailure: true);
         }
         finally
         {

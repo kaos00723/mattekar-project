@@ -121,7 +121,9 @@ class ACBRIDGE_API UAcSurfaceResponseDomain : public UAcDomain
 	GENERATED_BODY()
 
 public:
-	static constexpr uint32 MaxStaticSpatialPlacements = 16384;
+	/** Static placements that keep their own snow. A full streaming window holds well over 30,000, and a
+	 *  row of identical props stripes in snow when only part of it fits (#9184). */
+	static constexpr uint32 MaxStaticSpatialPlacements = 65536;
 	virtual void Initialize(UAcBridgeSubsystem& Owner) override;
 	virtual void Deinitialize() override;
 	virtual void TickDomain(const FAcFrameContextV2& Ctx, float Dt) override;

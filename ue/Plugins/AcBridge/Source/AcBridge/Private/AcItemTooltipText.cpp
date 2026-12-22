@@ -2,6 +2,7 @@
 #include "AcInventoryHelpers.h"
 
 #include "AcBridgeReaderTypes.h"
+#include "AcCore/AcDatNames.h"
 #include "AcCore/AcItemNames.h"
 #include "AcMagicWidgetParts.h"
 
@@ -200,8 +201,8 @@ namespace AcItemTooltipText
 
 	FText MaterialName(int32 MaterialType)
 	{
-		const std::string_view Name = AcCore::GetMaterialName(static_cast<uint32>(MaterialType));
-		return Name.empty() ? FText::GetEmpty() : FText::AsCultureInvariant(UTF8_TO_TCHAR(Name.data()));
+		const std::string Name = AcCore::GetMaterialName(static_cast<uint32>(MaterialType));
+		return Name.empty() ? FText::GetEmpty() : FText::AsCultureInvariant(UTF8_TO_TCHAR(Name.c_str()));
 	}
 
 	FText AttributeName(int32 AttributeId)
@@ -251,6 +252,19 @@ namespace AcItemTooltipText
 		return FText::AsCultureInvariant(Out);
 	}
 
+	/** Known, unless the session's DATs have another word for Id (AcCore::ChooseDatName). */
+	static FText SessionName(std::map<uint32_t, std::string> AcCore::FDatNames::*Names, int32 Id, const FText& Known)
+	{
+		const std::shared_ptr<const AcCore::FDatNames> Session = AcCore::GetSessionDatNames();
+		if (!Session || Id < 0)
+		{
+			return Known;
+		}
+		const std::string KnownName(TCHAR_TO_UTF8(*Known.ToString()));
+		const std::string Name = AcCore::ChooseDatName((*Session).*Names, static_cast<uint32>(Id), KnownName);
+		return Name == KnownName ? Known : FText::AsCultureInvariant(UTF8_TO_TCHAR(Name.c_str()));
+	}
+
 	FText HeritageName(int32 HeritageGroup)
 	{
 		static const FText Names[] = {
@@ -262,7 +276,13 @@ namespace AcItemTooltipText
 			LOCTEXT("HeritageUndead", "Undead"), LOCTEXT("HeritageOlthoi", "Olthoi"),
 			LOCTEXT("HeritageOlthoiAcid", "Olthoi"),
 		};
-		return HeritageGroup >= 1 && HeritageGroup <= UE_ARRAY_COUNT(Names) ? Names[HeritageGroup - 1] : FText::GetEmpty();
+		const FText Known = HeritageGroup >= 1 && HeritageGroup <= UE_ARRAY_COUNT(Names) ? Names[HeritageGroup - 1]
+			: FText::GetEmpty();
+		// Retail names these two itself, whatever the DAT calls them, and shows nothing for none (0x5B57C0).
+		constexpr int32 Umbraen = 5;
+		constexpr int32 OlthoiAcid = 13;
+		return HeritageGroup <= 0 || HeritageGroup == Umbraen || HeritageGroup == OlthoiAcid ? Known
+			: SessionName(&AcCore::FDatNames::Heritages, HeritageGroup, Known);
 	}
 
 	FText CreatureTypeName(int32 CreatureType)
@@ -320,7 +340,8 @@ namespace AcItemTooltipText
 			LOCTEXT("CreatureType100", "Gurog"), LOCTEXT("CreatureType101", "A'nekshay"),
 
 		};
-		return CreatureType >= 0 && CreatureType < UE_ARRAY_COUNT(Names) ? Names[CreatureType] : FText::GetEmpty();
+		return SessionName(&AcCore::FDatNames::CreatureTypes, CreatureType,
+			CreatureType >= 0 && CreatureType < UE_ARRAY_COUNT(Names) ? Names[CreatureType] : FText::GetEmpty());
 	}
 
 	FText SetName(int32 SetId)

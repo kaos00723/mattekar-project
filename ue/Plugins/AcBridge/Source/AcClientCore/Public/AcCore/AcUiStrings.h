@@ -45,15 +45,23 @@ namespace AcCore
 	AC_CORE_API std::u16string RenderUiString(const FUiStringRow& Row,
 		const std::map<uint32_t, std::u16string>& Values = {});
 
-	// A 0x25 enum-to-id map: client enums to data ids.
+	// A 0x22 enum mapper: the name of each value, and the mapper it builds on (0 for none).
+	AC_CORE_API bool DecodeEnumNames(const uint8_t* Bytes, size_t Size, std::map<uint32_t, std::string>& OutNames,
+		uint32_t& OutBaseId);
+
+	// A 0x25 or 0x27 enum-to-id map: client enums to data ids, and the enums' names.
 	class FUiEnumIdMap final
 	{
 	public:
 		AC_CORE_API static bool Decode(const uint8_t* Bytes, size_t Size, FUiEnumIdMap& OutMap);
 		// The data id for an enum, or 0 when the map has none.
 		AC_CORE_API uint32_t FindId(uint32_t Enum) const;
+		const std::map<uint32_t, uint32_t>& GetIds() const { return Ids; }
+		// The client half's names, then the internal half's for the enums it lacks, as retail finds a name.
+		const std::map<uint32_t, std::string>& GetNames() const { return NamesByEnum; }
 
 	private:
 		std::map<uint32_t, uint32_t> Ids;
+		std::map<uint32_t, std::string> NamesByEnum;
 	};
 }

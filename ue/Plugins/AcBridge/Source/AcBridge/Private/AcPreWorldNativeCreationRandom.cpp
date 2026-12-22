@@ -44,12 +44,12 @@ void FAcPreWorldNativeCreation::RandomizeFace(AcCore::FCharacterCreation& InOutC
 	InOutChoice.HairShade = FMath::FRand();
 }
 
-bool FAcPreWorldNativeCreation::RandomizeClothing(AcCore::FCharacterCreation& InOutChoice) const
+void FAcPreWorldNativeCreation::RandomizeClothing(AcCore::FCharacterCreation& InOutChoice) const
 {
 	const AcCore::FCreationGender* Gender = Tables.FindGender(InOutChoice.Heritage, InOutChoice.Gender);
 	if (!Gender)
 	{
-		return false;
+		return;
 	}
 	// A new style, then a colour the style's clothing table and the gender both offer, then a shade.
 	const auto Roll = [&](AcCore::FCreationClothing& Clothing, const std::vector<AcCore::FCreationClothingStyle>& Styles,
@@ -62,7 +62,7 @@ bool FAcPreWorldNativeCreation::RandomizeClothing(AcCore::FCharacterCreation& In
 			if (Clothing.Style == -1)
 			{
 				Clothing.PaletteTemplateId = 0;
-				return true;
+				return;
 			}
 		}
 		else
@@ -71,34 +71,20 @@ bool FAcPreWorldNativeCreation::RandomizeClothing(AcCore::FCharacterCreation& In
 		}
 		if (Clothing.Style < 0)
 		{
-			return false;
+			Clothing.PaletteTemplateId = 0;
+			return;
 		}
-		const auto Found = Tables.ClothingPaletteTemplates.find(Styles[Clothing.Style].ClothingTableId);
-		if (Found == Tables.ClothingPaletteTemplates.end())
-		{
-			return false;
-		}
-		std::vector<uint32> Offered;
-		for (uint32 Key : Gender->ClothingColors)
-		{
-			if (std::find(Found->second.begin(), Found->second.end(), Key) != Found->second.end())
-			{
-				Offered.push_back(Key);
-			}
-		}
+		const std::vector<uint32> Offered = Tables.GetClothingColors(*Gender, Styles[Clothing.Style]);
 		const auto Current = std::find(Offered.begin(), Offered.end(), Clothing.PaletteTemplateId);
 		const int32 Color = RandomOtherIndex(Offered.size(),
 			Current == Offered.end() ? -1 : static_cast<int32>(Current - Offered.begin()));
-		if (Color < 0)
-		{
-			return false;
-		}
-		Clothing.PaletteTemplateId = Offered[Color];
+		Clothing.PaletteTemplateId = Color < 0 ? 0u : Offered[Color];
 		Clothing.Shade = FMath::FRand();
-		return true;
 	};
-	return Roll(InOutChoice.Headgear, Gender->Headgear, true) && Roll(InOutChoice.Shirt, Gender->Shirts, false) &&
-		Roll(InOutChoice.Trousers, Gender->Trousers, false) && Roll(InOutChoice.Footwear, Gender->Footwear, false);
+	Roll(InOutChoice.Headgear, Gender->Headgear, true);
+	Roll(InOutChoice.Shirt, Gender->Shirts, false);
+	Roll(InOutChoice.Trousers, Gender->Trousers, false);
+	Roll(InOutChoice.Footwear, Gender->Footwear, false);
 }
 
 bool FAcPreWorldNativeCreation::RandomizeProfession(AcCore::FCharacterCreation& InOutChoice) const
@@ -178,7 +164,8 @@ bool FAcPreWorldNativeCreation::RandomizePrimaryStartingArea(AcCore::FCharacterC
 	}
 	if (Offered.empty())
 	{
-		return false;
+		// Retail keeps the town it had (CharGenState_RandomizeStartArea 0x5C69C0).
+		return true;
 	}
 	InOutChoice.StartingArea = Offered[FMath::RandHelper(static_cast<int32>(Offered.size()))];
 	return true;
@@ -198,7 +185,8 @@ bool FAcPreWorldNativeCreation::Randomize(EAcPreWorldCreationRandomScope Scope)
 		if (bRolled)
 		{
 			RandomizeFace(Next);
-			bRolled = RandomizeClothing(Next) && RandomizeProfession(Next) && RandomizePrimaryStartingArea(Next);
+			RandomizeClothing(Next);
+			bRolled = RandomizeProfession(Next) && RandomizePrimaryStartingArea(Next);
 		}
 		break;
 	case EAcPreWorldCreationRandomScope::Heritage:
@@ -216,11 +204,12 @@ bool FAcPreWorldNativeCreation::Randomize(EAcPreWorldCreationRandomScope Scope)
 		RandomizeFace(Next);
 		break;
 	case EAcPreWorldCreationRandomScope::Clothing:
-		bRolled = RandomizeClothing(Next);
+		RandomizeClothing(Next);
 		break;
 	case EAcPreWorldCreationRandomScope::Town:
-		Next.StartingArea = static_cast<uint32>(FMath::RandHelper(Rules.bAllowHeritageFourAndSanamar ? 4 : 3));
-		bRolled = Next.StartingArea < Tables.CharacterGeneration.StartingAreas.size();
+		// Retail rolls the first three towns, or four with the expansion, whatever else the DAT lists.
+		Next.StartingArea = static_cast<uint32>(FMath::RandHelper(FMath::Min(Rules.bAllowHeritageFourAndSanamar ? 4 : 3,
+			static_cast<int32>(Tables.CharacterGeneration.StartingAreas.size()))));
 		break;
 	default:
 		bRolled = false;

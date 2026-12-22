@@ -43,17 +43,20 @@ internal static class RuntimeTerrainArray
                 throw new InvalidDataException($"invalid terrain slice dimensions {width}x{height}");
 
             var path = Path.Combine(outDir, "runtime-terrain-array.acta");
-            using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
-            using var writer = new BinaryWriter(stream);
-            writer.Write("ACTA"u8);
-            writer.Write((ushort)1);
-            writer.Write((ushort)24);
-            writer.Write((uint)width);
-            writer.Write((uint)height);
-            writer.Write((uint)SliceCount);
-            writer.Write((uint)1); // BGRA8
-            for (var slice = 0; slice < SliceCount; ++slice)
-                writer.Write(ReadBgra(sources.GetValueOrDefault(slice, fallbackPath), width, height));
+            FileReplace.WriteAtomic(path, temporary =>
+            {
+                using var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                using var writer = new BinaryWriter(stream);
+                writer.Write("ACTA"u8);
+                writer.Write((ushort)1);
+                writer.Write((ushort)24);
+                writer.Write((uint)width);
+                writer.Write((uint)height);
+                writer.Write((uint)SliceCount);
+                writer.Write((uint)1); // BGRA8
+                for (var slice = 0; slice < SliceCount; ++slice)
+                    writer.Write(ReadBgra(sources.GetValueOrDefault(slice, fallbackPath), width, height));
+            });
             Console.WriteLine($"export-runtime-terrain-array: {sources.Count} retail types, " +
                               $"{SliceCount} {width}x{height} BGRA8 slices -> {path}");
             return 0;
@@ -75,9 +78,7 @@ internal static class RuntimeTerrainArray
             }
             var payload = BuildRestored(sources, RestoredTarget);
             var path = Path.Combine(outDir, RestoredFileName);
-            var temporary = path + ".tmp";
-            File.WriteAllBytes(temporary, payload);
-            File.Move(temporary, path, overwrite: true);
+            FileReplace.WriteAtomic(path, temporary => File.WriteAllBytes(temporary, payload));
             Console.WriteLine($"export-runtime-terrain-array-restored: {sources.Count} retail types, " +
                               $"{SliceCount} {RestoredTarget}x{RestoredTarget} BC1 slices " +
                               $"({payload.Length} bytes) -> {path}");
@@ -152,7 +153,7 @@ internal static class RuntimeTerrainArray
         }
         finally
         {
-            if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true);
+            FileReplace.TryDelete(scratch);
         }
     }
 

@@ -14,10 +14,8 @@ namespace AcCore
 	static constexpr uint32_t CoinValueQuality = 20;
 	static constexpr uint32_t ContainerType = 0x200;
 	static constexpr uint32_t CoinType = 0x40000;
-	static constexpr uint32_t ValueLimitExemptType = 0x10000;
 	static constexpr uint32_t PlayerFlag = 0x08;
 	static constexpr uint32_t RetainedItem = 1u << 24;
-	static constexpr uint32_t MagicalEffect = 1u;
 
 	static const FPublicWeenieDesc* FindDescription(const FShadowState& World, uint32_t Id)
 	{
@@ -86,10 +84,7 @@ namespace AcCore
 	EVendorSellAcceptance CheckVendorSellAcceptance(const FVendorInfo& Vendor,
 		const FPublicWeenieDesc& Item, uint32_t UnitValue)
 	{
-		if (!Vendor.MagicItemPolicy && (Item.Effects & MagicalEffect))
-		{
-			return EVendorSellAcceptance::Magical;
-		}
+		// VendorProfile::InqAcceptability: the profile's magic field is never read, so the server decides (#9045).
 		if (Item.DescriptionFlags & RetainedItem)
 		{
 			return EVendorSellAcceptance::Retained;
@@ -107,7 +102,7 @@ namespace AcCore
 			return EVendorSellAcceptance::BelowMinimum;
 		}
 		if (Vendor.MaximumValue >= 0 && UnitValue > static_cast<uint32_t>(Vendor.MaximumValue) &&
-			!(Item.ItemType & ValueLimitExemptType))
+			!(Item.ItemType & CoinType))
 		{
 			return EVendorSellAcceptance::AboveMaximum;
 		}
@@ -152,34 +147,33 @@ namespace AcCore
 			!Trade.PartnerItems.count(ItemId) && !HasContents(World, ItemId);
 	}
 
-	static bool HasVendorRoom(const FShadowState& World, uint64_t Items, uint64_t Packs)
+	static bool IsPack(const FPublicWeenieDesc& Item)
+	{
+		return (Item.ItemType & ContainerType) || Item.ItemCapacity || Item.ContainerCapacity;
+	}
+
+	// gmVendorUI::BuySingleItem's one check: the backpack is not full of what is bought, an item or a pack.
+	static bool HasFreeSlot(const FShadowState& World, bool bPack)
 	{
 		const FPublicWeenieDesc* Player = FindDescription(World, World.GetPlayerId());
 		if (!Player)
 		{
 			return false;
 		}
+		int64_t Used = 0;
 		for (const auto& [Id, Item] : World.GetItems())
 		{
 			if (Item.ParentId == World.GetPlayerId() && !Item.bWielded)
 			{
 				const FPublicWeenieDesc* Description = FindDescription(World, Id);
-				if (Item.IsPackSlot.value_or(Description && (Description->ItemType & ContainerType)))
-				{
-					++Packs;
-				}
-				else
-				{
-					++Items;
-				}
+				Used += Item.IsPackSlot.value_or(Description && (Description->ItemType & ContainerType)) == bPack;
 			}
 		}
-		return (Player->ItemCapacity == -1 || Items <= static_cast<uint64_t>(std::max<int>(0, Player->ItemCapacity))) &&
-			(Player->ContainerCapacity == -1 || Packs <= static_cast<uint64_t>(std::max<int>(0, Player->ContainerCapacity)));
+		return Used != (bPack ? Player->ContainerCapacity : Player->ItemCapacity);
 	}
 
 	EVendorRefusal CheckVendorOrder(const FShadowState& World, const FVendorOrder& Order,
-		uint32_t ExpectedTotal, bool bPlayerSells, bool bAllowEmptyOrder)
+		uint32_t ExpectedTotal, bool bPlayerSells, bool bAllowEmptyOrder, bool bSingleItemButton)
 	{
 		const auto& Vendor = World.GetVendor();
 		if (!Vendor || Vendor->VendorId != Order.VendorId || !FindDescription(World, Order.VendorId))
@@ -199,8 +193,7 @@ namespace AcCore
 		}
 		std::set<uint32_t> Seen;
 		uint64_t Total = 0;
-		uint64_t ItemsNeeded = 0;
-		uint64_t PacksNeeded = 0;
+		bool bNeedsRoom = false;
 		for (const FItemProfile& Request : Order.Items)
 		{
 			if (Request.Amount <= 0 || Request.Amount > MaxVendorOrderAmount || !Seen.insert(Request.ItemId).second)
@@ -239,16 +232,7 @@ namespace AcCore
 				}
 				Item = &*Stock->Description;
 				StackCount = std::max(1u, static_cast<uint32_t>(Item->StackSize));
-				const uint32_t Capacity = std::max(1u, static_cast<uint32_t>(Item->MaxStackSize));
-				const uint64_t Slots = (Quantity + Capacity - 1) / Capacity;
-				if ((Item->ItemType & ContainerType) || Item->ItemCapacity || Item->ContainerCapacity)
-				{
-					PacksNeeded += Slots;
-				}
-				else
-				{
-					ItemsNeeded += Slots;
-				}
+				bNeedsRoom = bNeedsRoom || (bSingleItemButton && !HasFreeSlot(World, IsPack(*Item)));
 			}
 			const uint32_t Price = QuoteVendorItem(*Vendor, *Item, StackCount, Quantity, bPlayerSells);
 			if (!Price)
@@ -265,7 +249,7 @@ namespace AcCore
 		{
 			return EVendorRefusal::InsufficientCurrency;
 		}
-		if (!bPlayerSells && !HasVendorRoom(World, ItemsNeeded, PacksNeeded))
+		if (bNeedsRoom)
 		{
 			return EVendorRefusal::InsufficientSpace;
 		}

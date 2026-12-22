@@ -1,9 +1,11 @@
 #include "AcAuthoredCompositeComponent.h"
 
+#include "AcAssetLibrary.h"
 #include "AcAuthoredPropComponent.h"
 #include "AcAuthoredPropPolicy.h"
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
+#include "AcCompositePartArt.h"
 #include "AcCragstoneStructures.h"
 #include "AcDungeonAmbientChannels.h"
 #include "AcHoltburgPresentationComponent.h"
@@ -39,6 +41,12 @@ static UAcRuntimeContentCacheDomain* FindSetupContent(const UWorld* World)
 	return Bridge ? Bridge->GetDomain<UAcRuntimeContentCacheDomain>() : nullptr;
 }
 
+static UAcAssetLibrary* FindAssets(const UWorld* World)
+{
+	const UAcBridgeSubsystem* Bridge = World ? World->GetSubsystem<UAcBridgeSubsystem>() : nullptr;
+	return Bridge ? Bridge->GetDomain<UAcAssetLibrary>() : nullptr;
+}
+
 static UAcWorldStreamer* FindWeather(const UWorld* World)
 {
 	const UAcBridgeSubsystem* Bridge = World ? World->GetSubsystem<UAcBridgeSubsystem>() : nullptr;
@@ -57,7 +65,7 @@ static bool HasPartFollowers(const USceneComponent& Rig, FName Bone = NAME_None)
 
 static bool HasKit(uint32 Gfx)
 {
-	return Gfx != 0 && AcAuthoredProp::Role(Gfx) != AcAuthoredProp::ERole::None;
+	return Gfx != 0 && (AcAuthoredProp::Role(Gfx) != AcAuthoredProp::ERole::None || AcCompositePartArt::IsPart(Gfx));
 }
 
 UAcAuthoredCompositeComponent::UAcAuthoredCompositeComponent()
@@ -280,6 +288,15 @@ bool UAcAuthoredCompositeComponent::BuildParts()
 			bFailed = true;
 			return false;
 		}
+		if (AcCompositePartArt::IsPart(Gfx))
+		{
+			// The catalog's model for the part, or its retail mesh while it has none.
+			bool bArtPending = false;
+			UAcAssetLibrary* Assets = FindAssets(GetWorld());
+			Meshes[Index] = Assets ? Assets->ResolveStreamedMesh(Gfx, &bArtPending) : nullptr;
+			bPending |= bArtPending;
+			if (Meshes[Index] || bArtPending) { continue; }
+		}
 		Meshes[Index] = Content->FindBoundStaticMesh(Gfx);
 		if (Meshes[Index]) { continue; }
 		if (!Content->ContainsBoundStaticMesh(Gfx, 0))
@@ -331,6 +348,7 @@ void UAcAuthoredCompositeComponent::BuildFrom(const FAcRuntimeRigidRigData& Part
 		Part->ComponentTags.Add(AcUtil::NoCameraCollisionTag);
 		if (bDungeonCell) { Part->ComponentTags.Add(AcDungeonAmbientChannels::DungeonCellTag); }
 		Part->LightingChannels = Source->LightingChannels;
+		AcDungeonAmbientChannels::SelectPropIfAuthored(*Part, *Meshes[Index]);
 		Part->CastShadow = Source->CastShadow;
 		Part->bCastShadowAsTwoSided = Source->bCastShadowAsTwoSided;
 		Part->SetHiddenInGame(true);

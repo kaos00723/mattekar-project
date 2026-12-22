@@ -3,6 +3,8 @@
 #include "AcDomain.h"
 #include "AcNativeObjectAppearance.h"
 #include "Containers/Array.h"
+#include "Containers/ArrayView.h"
+#include "Engine/EngineTypes.h"
 #include "AcExaminePreviewDomain.generated.h"
 
 class APointLight;
@@ -11,6 +13,9 @@ class UAcBridgeSubsystem;
 class AActor;
 class UAcTargetHudWidget;
 class UMaterialInstanceDynamic;
+class UPointLightComponent;
+class UPrimitiveComponent;
+class USceneCaptureComponent2D;
 class UTextureRenderTarget2D;
 class UWorld;
 struct FAcObjectShotSubject;
@@ -54,6 +59,34 @@ namespace AcExaminePreview
 	 * moves only by these steps, so the preview is captured at most at that rate.
 	 */
 	int32 TakeCaptureSteps(float Dt, float& InOutCarry);
+
+	/** #8728: the view-lighting channel mask shared by the examine capture and its studio lights alone (view channel 1).
+	 *  World lights and the player's view stay on default view channel 0, so neither lights the other. */
+	FViewLightingChannels StudioViewLightingChannels();
+	/** Configures an examine preview scene capture (show flags, no Lumen, isolated view-lighting channel). */
+	void ConfigureCapture(USceneCaptureComponent2D& Capture);
+	/** Configures one examine preview studio point light (isolated view-lighting channel, all primitive channels, no GI). */
+	void ConfigureStudioLight(UPointLightComponent& Light);
+
+	/** #8728: temporarily zeros the world's exposure-scaled per-primitive ambient glow (CPD slot 1:
+	 *  ac.NightCharacterAmbient outdoors at night and ac.InteriorObjectAmbient in building interiors) on Components
+	 *  for the preview capture alone, restoring their values on destruction. Skips AcOwnPrimitiveData-owned meshes. */
+	class FScopedAmbientGlowSuppression final
+	{
+	public:
+		explicit FScopedAmbientGlowSuppression(TConstArrayView<UPrimitiveComponent*> Components);
+		~FScopedAmbientGlowSuppression();
+		FScopedAmbientGlowSuppression(const FScopedAmbientGlowSuppression&) = delete;
+		FScopedAmbientGlowSuppression& operator=(const FScopedAmbientGlowSuppression&) = delete;
+
+	private:
+		struct FEntry
+		{
+			UPrimitiveComponent* Component = nullptr;
+			float Value = 0.0f;
+		};
+		TArray<FEntry, TInlineAllocator<16>> Saved;
+	};
 }
 
 /**
@@ -61,10 +94,11 @@ namespace AcExaminePreview
  * Details (UAcTargetHudWidget's examine preview). While the Details show with Interface's Examine Preview on, this
  * domain captures the object the frame shows:
  * - a shown mirrored actor (a creature, a player, a ground or wielded item) alone, as AcObjectShot frames it, from a
- *   camera circling it slowly under a studio light of its own at a fixed exposure;
+ *   camera circling it slowly under a studio light of its own at a fixed exposure, isolated from world lights via
+ *   view-lighting channels (#8728);
  * - else, on the native backend, a stand-in of the object's model and dress from its CreateObject (UAcLobbyDomain::
- *   CopyNativeObjectAppearance; an item in a pack), with its Remastered model, drawn for the capture alone above the
- *   player and captured the same way, so an item looks as it does on the ground or in hand;
+ *   CopyNativeObjectAppearance; an item in a pack), with its Remastered model, drawn for the capture alone and
+ *   captured under the same isolated studio light, so an item looks as it does on the ground or in hand;
  * - else its icon on the kit item slot.
  * Nothing shows until the model is drawn (the room is held meanwhile). It captures only while the Details show and at
  * CaptureSeconds at most; folded, the preview parks: the capture stays for the next showing, rendering nothing, and

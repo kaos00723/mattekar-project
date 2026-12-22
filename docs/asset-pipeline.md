@@ -232,7 +232,10 @@ slot (and the asset the slot's runtime instance was made from). JSON goes to
 and the flagged groups. Flags:
 
 - `remastered_not_prop`: Mattekar art off the prop receiver (a placed static may instead
-  take architecture).
+  take architecture). The round shop sign (`0x020005C5`) shows here on purpose: `AcWallArtAmbient`
+  gives it the native share. A crest banner hung in the open is on the native receiver too and
+  is not flagged: its material keeps `ac.OutdoorBannerAmbientScale` of that share, and the entry
+  carries a `note`.
 - `retail_on_prop`: retail art (a DAT mesh, or one in the `MI_AcSurfaceRuntime*` /
   `M_RuntimeContent*` masters that carry DAT textures) on the prop receiver.
 - `retail_material`: a slot of a Mattekar mesh wearing a retail master.
@@ -310,6 +313,8 @@ snow roof and its generated caps take the native share on purpose, to match the 
   `[surface-tiers] PENDING` line with the command to run in an editor. Run
   `py "<repo>/ue/Tools/authored_surface_tiers.py"` by hand after that, or to rebuild every set
   (master paths as arguments, or `AC_SURFACE_TIER_MASTERS=<master path>`, limit it).
+  The hook covers opaque and masked masters. An importer that saves a translucent tier-gated master
+  calls `refresh_saved` itself (`import_silk.py`, #9185); the sweep below reports one without a set.
 
 - **World content runs the SurfaceResponse tests before it is pushed (#4591).** The
   `Mattekar.SurfaceResponse.*` editor tests (the `WorldMaterialWeather` sweep among them) are

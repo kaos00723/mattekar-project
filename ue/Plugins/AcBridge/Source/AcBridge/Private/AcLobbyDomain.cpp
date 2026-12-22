@@ -501,7 +501,8 @@ bool UAcLobbyDomain::IsNativeDecalHostInstalled()
 void UAcLobbyDomain::LoadStore()
 {
 	FString Diagnostic;
-	AcLobbyStore::Load(AcLobbyStore::StatePath(StoreDirectory), State, Diagnostic);
+	bStoreUnreadable = AcLobbyStore::Load(AcLobbyStore::StatePath(StoreDirectory), State, Diagnostic)
+		== EAcLobbyLoadResult::Unreadable;
 	if (!Diagnostic.IsEmpty())
 	{
 		UE_LOG(LogAcUi, Warning, TEXT("Lobby: %s"), *Diagnostic);
@@ -522,6 +523,12 @@ void UAcLobbyDomain::LoadStore()
 
 bool UAcLobbyDomain::SaveStore()
 {
+	if (bStoreUnreadable)
+	{
+		// The saved lobby could not be read, so State does not hold it: saving would wipe it (#9059).
+		UE_LOG(LogAcUi, Warning, TEXT("Lobby: not saved, lobby.json could not be read this session"));
+		return false;
+	}
 	FString Diagnostic;
 	const bool bSaved = AcLobbyStore::Save(AcLobbyStore::StatePath(StoreDirectory), State, Diagnostic);
 	if (!bSaved)
@@ -538,6 +545,11 @@ bool UAcLobbyDomain::CommitStore(const FAcLobbyState& Before, FText& OutError)
 		return true;
 	}
 	State = Before;
+	if (bStoreUnreadable)
+	{
+		OutError = NSLOCTEXT("MattekarLobby", "StoreUnreadable", "Mattekar couldn't read your saved servers and accounts, so it won't save over them. Close anything that may hold the Mattekar folder in your local app data (such as a virus scan) and restart Mattekar.");
+		return false;
+	}
 	OutError = NSLOCTEXT("MattekarLobby", "StoreNotSaved", "Mattekar couldn't save your servers and accounts, so nothing changed. Check that the Mattekar folder in your local app data can be written.");
 	return false;
 }

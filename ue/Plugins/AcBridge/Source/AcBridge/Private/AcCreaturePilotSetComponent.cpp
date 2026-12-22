@@ -1,4 +1,5 @@
 #include "AcCreaturePilotSetComponent.h"
+#include "AcEffectsDomain.h"
 #include "AcCharacterPresentationDomain.h"
 #include "AcCreatureAppearance.h"
 #include "AcCreaturePilotComponent.h"
@@ -116,6 +117,7 @@ UAcCreaturePilotComponent* UAcCreaturePilotSetComponent::CreatePilot(USkeletalMe
 	Pilot->SetOwner = this;
 	Pilot->AddTickPrerequisiteComponent(this);
 	Pilot->RegisterComponent();
+	UAcEffectsDomain::InvalidateNativePresentationFor(*Pilot);
 	return Pilot;
 }
 

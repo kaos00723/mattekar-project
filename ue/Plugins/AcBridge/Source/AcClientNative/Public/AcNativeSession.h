@@ -80,7 +80,8 @@ public:
 	// The revision at acceptance, or zero when refused.
 	uint64 EditVendorStage(const FAcNativeVendorStageEdit& Edit);
 	bool CopyExternalContainer(uint32& InOutRevision, AcExternalContainerSnapshot& Out) const;
-	bool CopyTrade(uint32& InOutRevision, AcTradeSession& Out, uint32& OutCompletionCount) const;
+	bool CopyTrade(uint32& InOutRevision, AcTradeSession& Out, TArray<AcInventoryNode>& OutSelfItems,
+		TArray<AcInventoryNode>& OutPartnerItems, uint32& OutCompletionCount) const;
 	bool CopyChess(uint32& InOutRevision, AcMiniGameSession& Out) const;
 	bool CopyBarber(uint32& InOutRevision, FAcNativeBarberState& Out) const;
 	bool RequestBarber(const AcBarberRequest& Request, uint32& OutSequence);

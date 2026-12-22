@@ -23,6 +23,9 @@ class UAcDefaultAnimatedSceneryComponent final : public USkeletalMeshComponent
 public:
 	UAcDefaultAnimatedSceneryComponent();
 
+	/** Only a resolved mesh with its own motion can take over from the retail rig. */
+	static bool AllowsDefaultAnimation(UStaticMesh* ResolvedMesh);
+
 	/**
 	 * Resolves ModelId's default animation on the runtime rig route. False when the setup has
 	 * none, the route declines it (the caller keeps the static mesh) or it is still building

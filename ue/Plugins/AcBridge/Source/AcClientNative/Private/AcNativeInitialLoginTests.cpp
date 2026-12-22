@@ -37,9 +37,15 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeInitialLoginTestAccessTag>
 		return Consume(Worker, {0xF745, Id, 0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ItemType, 0});
 	}
 
-	static std::optional<std::vector<uint8_t>> Take(FAcNativeSessionWorker& Worker)
+	static std::optional<std::vector<uint8_t>> Take(FAcNativeSessionWorker& Worker, double Now = 5.0)
 	{
-		return Worker.TakeInitialLoginComplete();
+		return Worker.TakeInitialLoginComplete(Now);
+	}
+
+	static bool CreateOwned(FAcNativeSessionWorker& Worker, uint32 Id)
+	{
+		// The weenie header's container field (0x4000) names the player.
+		return Consume(Worker, {0xF745, Id, 0x11, 0, 0, 0, 0, 0, 0, 0, 0x4000, 0, 0, 1, 0, Player});
 	}
 
 	static void Close(FAcNativeSessionWorker& Worker) { Worker.bCloseRequested.store(true); }
@@ -101,6 +107,18 @@ bool FAcNativeInitialLoginReadinessTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("empty character can complete"), Access::Take(*Empty).has_value());
 	Access::EnterWorld(*Empty);
 	TestFalse(TEXT("later teleport phase cannot take initial acknowledgment"), Access::Take(*Empty).has_value());
+
+	// A gameplay option of an unknown type hides the owned lists behind it: entry waits for the items to stop arriving.
+	TUniquePtr<FAcNativeSessionWorker> Unread = Access::MakeWorker();
+	TestTrue(TEXT("a description with an unread option decodes"), Access::Consume(*Unread,
+		{0xF7B0, Access::Player, 1, 0x13, 0, 1, 0, Access::Player, 0x200, 0, 0,
+			1, 0x00010100, 0x00040000, 0x00002000, 1, Access::Item, 0, 0}));
+	TestTrue(TEXT("its player create decodes"), Access::Create(*Unread, Access::Player, 0x10));
+	TestFalse(TEXT("unread lists are not empty ones"), Access::Take(*Unread, 5.0).has_value());
+	TestTrue(TEXT("an owned item's create decodes"), Access::CreateOwned(*Unread, Access::Item));
+	TestFalse(TEXT("an arriving item holds entry"), Access::Take(*Unread, 5.9).has_value());
+	TestFalse(TEXT("for a moment after it"), Access::Take(*Unread, 6.8).has_value());
+	TestTrue(TEXT("then entry completes"), Access::Take(*Unread, 6.9).has_value());
 
 	TUniquePtr<FAcNativeSessionWorker> Closing = Access::MakeWorker();
 	Access::Create(*Closing, Access::Player, 0x10);

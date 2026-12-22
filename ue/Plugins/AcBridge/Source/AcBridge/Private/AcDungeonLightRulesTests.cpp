@@ -404,15 +404,44 @@ bool FAcSmallChamberLightTest::RunTest(const FString&)
 	{
 		AcDungeonLightRules::Generate(Set, Part, Find, [](const FAcEnvCell&) { return false; }, Rooms);
 	}
-	if (!TestEqual(TEXT("one pocket across three openings"), Rooms.Num(), 1)) { return false; }
-	const AcDungeonLightRules::FRuleRoom& Rule = Rooms[0];
-	TestTrue(TEXT("other banks and roofs count, outside passage excluded"), Rule.LightReach.Num() == 10 &&
-		Rule.LightReach.Contains(0x100) && Rule.LightReach.Contains(0x107) && !Rule.LightReach.Contains(0x10C));
-	TestFalse(TEXT("retained markers also count"), Rule.bVisibleLightsOnly);
-	TestEqual(TEXT("unlit chamber adds one light"), AcPrefabLightSlots::Resolve(Rule.Room, {}, {}).LightCount, 1);
+	if (!TestEqual(TEXT("Two banks and a cap across three openings"), Rooms.Num(), 3)) { return false; }
 	const TArray<FVector> Lamps{FVector(950., 950., 220.)};
 	const TArray<bool> Held{true};
-	TestEqual(TEXT("distant lamp displaces a settled pocket"), AcPrefabLightSlots::Resolve(Rule.Room, Lamps, {}, false, Held).LightCount, 1);
+	for (const AcDungeonLightRules::FRuleRoom& Rule : Rooms)
+	{
+		TestTrue(TEXT("All other chamber cells count, outside passage excluded"), Rule.LightReach.Num() == 10 &&
+			Rule.LightReach.Contains(0x100) && Rule.LightReach.Contains(0x107) && !Rule.LightReach.Contains(0x10C));
+		TestFalse(TEXT("Retained markers also count"), Rule.bVisibleLightsOnly);
+		const FAcLightSlot& Slot = Rule.Room.Slots[0];
+		TestEqual(TEXT("Each clear host lights"), AcPrefabLightSlots::Resolve(Rule.Room, {}, {}).LightCount, 1);
+		const FAcLightSlotResolution Occupied = AcPrefabLightSlots::Resolve(Rule.Room, Lamps, {}, false, Held);
+		TestTrue(TEXT("A distant lamp displaces every settled pocket"), Occupied.States[0] == EAcLightSlotState::Suppressed);
+		const TArray<FBox> Props{Slot.Clearance.TransformBy(Slot.Mount)};
+		TestEqual(TEXT("An obstructed host stays dark"), AcPrefabLightSlots::Resolve(Rule.Room, {}, Props).LightCount, 0);
+	}
+	const FAcLightSlot& Entry = Rooms[0].Room.Slots[0];
+	const FAcLightSlot& Opposite = Rooms[1].Room.Slots[0];
+	const FAcLightSlot& Crown = Rooms[2].Room.Slots[0];
+	TestTrue(TEXT("First opening keeps the projecting pocket"), !Entry.bRecessedQuartz && !Entry.bCeilingQuartz);
+	TestTrue(TEXT("Opposite bank points inward"), Opposite.bRecessedQuartz && !Opposite.bCeilingQuartz &&
+		Opposite.Mount.GetUnitAxis(EAxis::Y).X > .99 && Opposite.Mount.GetLocation().X < -490.);
+	TestTrue(TEXT("The cap lights downward from the sculpted roof"), Crown.bRecessedQuartz && Crown.bCeilingQuartz &&
+		Crown.Mount.GetUnitAxis(EAxis::Y).Z < -.99 && Crown.Mount.GetLocation().Z > 100.);
+	// With two adjacent openings the opposite seat moves to a closed bank.
+	FAcEnvCell ThreeDoorCorner = Parts[3];
+	Parts[3].ShapeKey = 0x02970000;
+	Parts[3].Surfaces.Swap(0, 1);
+	Parts[3].Portals.RemoveAll([](const FAcEnvCellPortal& Portal)
+	{
+		return Portal.OtherCell == 0x10B || Portal.OtherCell == 0x10C;
+	});
+	Parts[7].ShapeKey = 0x02990000;
+	Rooms.Reset();
+	AcDungeonLightRules::Generate(Set, Parts[3], Find, [](const FAcEnvCell&) { return false; }, Rooms);
+	TestTrue(TEXT("Closed corner still has a side wall"), Rooms.Num() == 1 && Rooms[0].Room.Slots[0].bRecessedQuartz &&
+		Rooms[0].LightReach.Num() == 9);
+	Parts[3] = MoveTemp(ThreeDoorCorner);
+	Parts[7].ShapeKey = 0x02860000;
 	const auto HasPocket = [&]()
 	{
 		Rooms.Reset();

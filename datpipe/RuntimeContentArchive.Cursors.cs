@@ -138,10 +138,7 @@ internal static partial class RuntimeContentArchive
         }
         finally
         {
-            if (Directory.Exists(workRoot))
-            {
-                Directory.Delete(workRoot, recursive: true);
-            }
+            FileReplace.TryDelete(workRoot);
         }
     }
 

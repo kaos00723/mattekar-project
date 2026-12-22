@@ -9,6 +9,9 @@ TArray<FSoftObjectPath> AcWorldEntryAssets::Gather()
 		TEXT("/Game/Mattekar/Rendition/Sky/M_AcVolumetricCloud.M_AcVolumetricCloud"),
 		TEXT("/Game/Mattekar/Rendition/Sky/M_AcCloudShadows.M_AcCloudShadows"),
 		TEXT("/Game/Mattekar/Rendition/Sky/M_AcLightningBolt.M_AcLightningBolt"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcRainCurtain.M_AcRainCurtain"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcRainbow.M_AcRainbow"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcGroundWindWisp.M_AcGroundWindWisp"),
 		TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"),
 		TEXT("/Game/Mattekar/Weather/M_AcWeatherOccludedSprite.M_AcWeatherOccludedSprite"),
 		TEXT("/Game/Mattekar/Weather/M_AcWeatherRainSprite.M_AcWeatherRainSprite"),
@@ -79,6 +82,7 @@ TArray<FSoftObjectPath> AcWorldEntryAssets::Gather()
 		TEXT("/Game/Mattekar/RuntimeContent/Water/MI_AcWaterSurface_Far.MI_AcWaterSurface_Far"),
 		TEXT("/Game/Mattekar/RuntimeContent/Water/M_AcBreakerSpray.M_AcBreakerSpray"),
 		TEXT("/Game/Mattekar/Rendition/Sky/M_AcFarTerrain.M_AcFarTerrain"),
+		TEXT("/Game/Mattekar/Rendition/Sky/M_AcFarForestCards.M_AcFarForestCards"),
 		// UAcBiomeDressingDomain: the foliage, fern and bark tier sets most outdoor blocks use.
 		TEXT("/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_BiomeFoliage_SurfaceOff.MI_BiomeFoliage_SurfaceOff"),
 		TEXT("/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_BiomeFoliage_SurfaceLow.MI_BiomeFoliage_SurfaceLow"),

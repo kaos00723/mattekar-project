@@ -383,6 +383,7 @@ bool UAcSettingsWidget::FocusDeepLinkedSetting(FName SettingId)
 	{
 		Target = CompassContourRow && CompassContourRow->IsVisible() ? CompassContourCheckBox.Get() : nullptr;
 	}
+	else if (SettingId == TEXT("LetScreenTurnOff")) { Target = LetScreenTurnOffCheckBox; }
 	else if (SettingId == TEXT("WindowDocking")) { Target = WindowDockingCheckBox; }
 	else if (SettingId == TEXT("OpenInventoryWhenLooting")) { Target = OpenInventoryWhenLootingCheckBox; }
 	else if (SettingId == TEXT("LowHealthWarningThreshold")) { Target = LowHealthWarningThresholdSlider; }

@@ -12,6 +12,7 @@
 class FAcLobbyLink;
 class FAcLobbyServerStatus;
 enum class EAcLobbyServerStatus : uint8;
+enum class EAcNotificationSeverity : uint8;
 class UWorld;
 class UAcBridgeSubsystem;
 class UAcLobbyScreen;
@@ -56,6 +57,7 @@ struct FAcNativeVendorStageView;
 struct FAcNativeVendorStageEdit;
 struct FAcNativeTradeCommand;
 struct AcCombatBar;
+struct AcInventoryNode;
 struct AcInventorySnapshot;
 struct AcExternalContainerSnapshot;
 namespace AcCore { struct FInventoryIntent; struct FCharacterCreation; struct FObjectPosition; struct FTransitionPosition; }
@@ -167,7 +169,8 @@ public:
 	bool CopyNativeVendorStage(uint32 Epoch, FAcNativeVendorStageView& InOut) const;
 	uint64 EditNativeVendorStage(uint32 Epoch, const FAcNativeVendorStageEdit& Edit);
 	bool CopyNativeExternalContainer(uint32& InOutRevision, AcExternalContainerSnapshot& Out) const;
-	bool CopyNativeTrade(uint32& InOutRevision, AcTradeSession& Out, uint32& OutCompletionCount) const;
+	bool CopyNativeTrade(uint32& InOutRevision, AcTradeSession& Out, TArray<AcInventoryNode>& OutSelfItems,
+		TArray<AcInventoryNode>& OutPartnerItems, uint32& OutCompletionCount) const;
 	/** #7113: AC_TARGET_QUERY_COMPATIBLE or _INCOMPATIBLE for the native source over TargetId, else _UNAVAILABLE. */
 	uint32 QueryNativeUseTarget(uint32 SourceId, uint32 TargetId) const;
 	EAcNativeGameplayResult AnswerNativeConfirmation(const FAcNativeConfirmationAnswer& Answer, uint32 Epoch);
@@ -264,6 +267,8 @@ public:
 	bool IsLoadDecalChosen() const { return State.bLoadDecal; }
 	/** Save the Load Decal choice; false (nothing changed, the status line says why) when it could not be saved. */
 	bool SetLoadDecal(bool bLoad);
+	/** #9030: /decal restart. */
+	void RestartDecalHost();
 	/** The player's Load RynthCore choice (lobby.json); a login acts on it only while RynthHost is installed. */
 	bool IsLoadRynthCoreChosen() const { return State.bLoadRynthCore; }
 	/**
@@ -377,6 +382,9 @@ private:
 	/** ADR 0060 switches the native worker reads: pushed each frame, so a settings or Original View change is live. */
 	void ApplyNativeModernBehaviours(const UWorld* World);
 	void ApplyNativeDecalChoice();
+	/** #9030: tells the player of a plugin host that ended on its own, and starts it again a few times. */
+	void TickDecalHostRestart(double Now);
+	void PostDecalHostNotice(const FText& Text, EAcNotificationSeverity Severity) const;
 	/** Starts RynthHost when chosen and sets ac.Native.RynthLink; returns whether the link should connect. */
 	bool ApplyNativeRynthCoreChoice() const;
 	/** Applies a changed choice to the running native session, if any. */
@@ -431,6 +439,8 @@ private:
 	FString PipeName;
 	FString StoreDirectory;
 	FAcLobbyState State;
+	/** lobby.json exists but could not be read: State does not hold it, so SaveStore refuses (#9059). */
+	bool bStoreUnreadable = false;
 	FString LoginAccountName;
 	FString LoginServerHost;
 	int32 LoginServerPort = 0;

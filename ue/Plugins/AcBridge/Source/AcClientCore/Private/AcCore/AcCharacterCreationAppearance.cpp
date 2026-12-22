@@ -10,6 +10,44 @@
 
 namespace AcCore
 {
+	// The body a setup without its own clothing wears, or 0.
+	static uint32_t FindClothingFallbackSetup(uint32_t SetupId)
+	{
+		switch (SetupId)
+		{
+		case 0x02001A0F: case 0x02001A9C: case 0x02001A9E: case 0x02001A9D: case 0x02001A96: return 0x02001A0E;
+		case 0x02001A0D: case 0x02001AA0: case 0x02001A9F: case 0x02001AA1: case 0x02001AA2: return 0x02001A0C;
+		case 0x02001972: case 0x02001A5F: case 0x02001A6F: return 0x0200196F;
+		case 0x02001A5E: case 0x02001A6E: return 0x02001970;
+		case 0x02001971: case 0x02001A5D: case 0x02001A70: return 0x0200196E;
+		case 0x02001A5C: case 0x02001A71: return 0x0200196D;
+		case 0x02001AA3: return 0x02000001;
+		case 0x02001AA4: return 0x0200004E;
+		default: return 0;
+		}
+	}
+
+	static bool HasClothingBody(const std::vector<uint8_t>& Bytes, uint32_t SetupId)
+	{
+		FDatReader Reader(Bytes.data(), Bytes.size());
+		Reader.U32();
+		const size_t Bodies = Reader.Count(Reader.U32() & 0xFFFFu, 8);
+		for (size_t Body = 0; Body < Bodies; ++Body)
+		{
+			if (Reader.U32() == SetupId)
+			{
+				return true;
+			}
+			const size_t Parts = Reader.Count(12);
+			for (size_t Part = 0; Part < Parts; ++Part)
+			{
+				Reader.Skip(8);
+				Reader.Skip(Reader.Count(8) * 8);
+			}
+		}
+		return false;
+	}
+
 	bool ApplyCreationClothing(const FDatContainer& Portal, uint32_t SetupId,
 		const std::vector<FCreationClothingStyle>& Styles, const FCreationClothing& Clothing, FObjDesc& InOutParts)
 	{
@@ -32,6 +70,11 @@ namespace AcCore
 		if (Reader.U32() != TableId)
 		{
 			return false;
+		}
+		const uint32_t Fallback = FindClothingFallbackSetup(SetupId);
+		if (Fallback && !HasClothingBody(Bytes, SetupId))
+		{
+			SetupId = Fallback;
 		}
 		bool bBody = false;
 		const size_t Bodies = Reader.Count(Reader.U32() & 0xFFFFu, 8);
@@ -108,7 +151,8 @@ namespace AcCore
 				}
 			}
 		}
-		return Reader.IsComplete() && (!bBody || bPalette);
+		// Template 0 is a style without colours: its parts apply and nothing is recoloured.
+		return Reader.IsComplete() && (!bBody || bPalette || !Clothing.PaletteTemplateId);
 	}
 
 	bool BuildCharacterCreationPreview(const FDatContainer& Portal, const FCharacterGenerationTables& Tables,
@@ -129,14 +173,15 @@ namespace AcCore
 		Look.EyeColor = static_cast<uint32_t>(Choice.EyeColor);
 		Look.SkinShade = Choice.SkinShade;
 		Look.HairShade = Choice.HairShade;
-		if (!Gender || !Catalog.Load(Portal, Choice.Heritage, Choice.Gender) || !Catalog.Build(Look, Appearance, Preview) ||
-			!ApplyCreationClothing(Portal, Gender->SetupId, Gender->Shirts, Choice.Shirt, Preview.Parts) ||
-			!ApplyCreationClothing(Portal, Gender->SetupId, Gender->Trousers, Choice.Trousers, Preview.Parts) ||
-			!ApplyCreationClothing(Portal, Gender->SetupId, Gender->Footwear, Choice.Footwear, Preview.Parts) ||
-			!ApplyCreationClothing(Portal, Gender->SetupId, Gender->Headgear, Choice.Headgear, Preview.Parts))
+		if (!Gender || !Catalog.Load(Portal, Choice.Heritage, Choice.Gender) || !Catalog.Build(Look, Appearance, Preview))
 		{
 			return false;
 		}
+		// Retail's view ignores a garment that does not apply and still shows the character (gmCG3DView_Update).
+		ApplyCreationClothing(Portal, Appearance.SetupId, Gender->Shirts, Choice.Shirt, Preview.Parts);
+		ApplyCreationClothing(Portal, Appearance.SetupId, Gender->Trousers, Choice.Trousers, Preview.Parts);
+		ApplyCreationClothing(Portal, Appearance.SetupId, Gender->Footwear, Choice.Footwear, Preview.Parts);
+		ApplyCreationClothing(Portal, Appearance.SetupId, Gender->Headgear, Choice.Headgear, Preview.Parts);
 		Catalog.ComposePalette(Portal, Preview);
 		OutSetupId = Appearance.SetupId;
 		OutPreview = std::move(Preview);

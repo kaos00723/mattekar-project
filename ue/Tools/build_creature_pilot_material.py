@@ -1243,6 +1243,289 @@ return Rgb * (Core * 2.8 + Halo) * Shimmer * Alpha * Strength;
     print('CREATURE_MAGIC_MOTE_READY ' + material.get_path_name())
 
 
+def build_prism_ray():
+    """M_CreaturePrismRay: whisper-thin optical light-ray diffraction ribbons bridging floating crystal joints
+    and radiating softly from the Diamond Golem's pelvis core (fx-7 bindings.style='crystal'). Pure white
+    diffraction core with Cauchy RGB rainbow spectral fringes, smooth end fade, and exposure compensation."""
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    edit = unreal.MaterialEditingLibrary
+    material = unreal.load_asset(ROOT + '/M_CreaturePrismRay')
+    if material is None:
+        material = tools.create_asset('M_CreaturePrismRay', ROOT, unreal.Material, unreal.MaterialFactoryNew())
+    ray_code = r'''
+float u = UV.x;
+float dy = (UV.y - 0.5) * 2.0;
+float intensity = VCol.r;
+float seed = VCol.g;
+float rayClass = VCol.b;
+
+// Joint light-shafts dissolve invisibly into both crystal tips; pelvis radial rays needle cleanly outward.
+float alongLink = pow(saturate(sin(u * 3.14159265)), 1.55);
+float alongRadial = saturate(u / 0.12) * pow(saturate(1.0 - u), 1.85);
+float along = lerp(alongRadial, alongLink, step(0.5, rayClass));
+
+// Ultra-soft edge falloff so rays read as pure refracted light in air, never solid wires.
+float edge = pow(saturate(1.0 - abs(dy)), 2.2);
+
+// Delicate white diffraction spine flanked by silky Cauchy RGB rainbow wings.
+float spread = lerp(0.18, 0.36, u);
+float flip = (frac(seed * 7.31) > 0.5) ? 1.0 : -1.0;
+float core = exp(-dy * dy * 28.0);
+float rBand = exp(-pow(dy - spread * flip, 2.0) * 10.5);
+float gBand = exp(-dy * dy * 8.5);
+float bBand = exp(-pow(dy + spread * flip, 2.0) * 10.5);
+
+float shimmer = 0.78 + 0.22 * sin(u * 7.5 - Clock * 2.2 + seed * 6.283185);
+float breath = 0.86 + 0.14 * sin(Clock * 1.7 + seed * 11.3);
+
+float3 whiteCore = float3(0.98, 0.99, 1.00) * core * 0.44;
+float3 prismFringe = float3(1.12 * rBand, 0.86 * gBand, 1.24 * bBand) * 0.52;
+float3 tint = lerp(float3(1.0, 1.0, 1.0), saturate(Color.rgb * 1.15), 0.18);
+return (whiteCore + prismFringe) * tint * along * edge * shimmer * breath * intensity * Strength * 0.62;
+'''
+    with batch(material) as graph:
+        clear_expressions(material)
+        quiet(material, 'blend_mode', unreal.BlendMode.BLEND_ADDITIVE)
+        quiet(material, 'shading_model', unreal.MaterialShadingModel.MSM_UNLIT)
+        quiet(material, 'two_sided', True)
+        colour = node(material, unreal.MaterialExpressionVectorParameter, -680, -140)
+        colour.set_editor_property('parameter_name', 'RayColour')
+        colour.set_editor_property('default_value', unreal.LinearColor(0.84, 0.95, 1.0, 1.0))
+        strength = scalar(material, 'RayStrength', 1.0, -680, 20)
+        clock = node(material, unreal.MaterialExpressionTime, -680, 120)
+        uv = node(material, unreal.MaterialExpressionTextureCoordinate, -680, 200)
+        vcol = node(material, unreal.MaterialExpressionVertexColor, -680, 280)
+        glow = custom(material, 'Crystal prism diffraction ray', ray_code,
+                      unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+                      {'UV': uv, 'VCol': vcol, 'Clock': clock,
+                       'Color': (colour, ''), 'Strength': strength}, -220, 140)
+        exposure = node(material, unreal.MaterialExpressionEyeAdaptationInverse, 80, 140)
+        wire(glow, '', exposure, 'LightValueInput')
+        if not edit.connect_material_property(exposure, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):
+            raise RuntimeError('Failed prism ray emissive connection')
+    if graph.errors:
+        raise RuntimeError('Prism ray material compile failed: ' + str(graph.errors))
+    import material_weather_intent
+    material_weather_intent.exempt(material, 'character')
+    material_weather_intent.require(material, ROOT + '/M_CreaturePrismRay')
+    unreal.EditorAssetLibrary.save_loaded_asset(material)
+    print('CREATURE_PRISM_RAY_READY ' + material.get_path_name())
+
+
+def build_prism_caustics():
+    """M_CreaturePrismCaustics: deferred emissive decal projecting faceted diamond rainbow caustics onto the
+    ground around a Crystal-style construct (Diamond Golem light-splitting). Uses 3-wavelength RGB Cauchy
+    dispersion over faceted caustic shards so light splits cleanly into crisp spectral wedges and sparkling
+    white diamond hot spots without painting over ground albedo or normals."""
+    tools = unreal.AssetToolsHelpers.get_asset_tools()
+    edit = unreal.MaterialEditingLibrary
+    material = unreal.load_asset(ROOT + '/M_CreaturePrismCaustics')
+    if material is None:
+        material = tools.create_asset('M_CreaturePrismCaustics', ROOT, unreal.Material, unreal.MaterialFactoryNew())
+    caustic_code = r'''
+OpacityOut = 0.0;
+float2 p = (UV - 0.5) * 2.0;
+float r = length(p);
+if (r > 0.98) { return float3(0.0, 0.0, 0.0); }
+
+// Smoothly dissolve near the decal border; keep most of the floor untouched between real refracted slivers.
+float outerFade = pow(saturate(1.0 - smoothstep(0.68, 0.96, r)), 1.35);
+if (outerFade <= 0.001) { return float3(0.0, 0.0, 0.0); }
+
+// Live projected crystal sources in decal space ([-1, 1]):
+// Legs = (LegL.xy, LegR.zw), Arms = (ArmL.xy, ArmR.zw), ArmMeta = (AngL, EnergyL, AngR, EnergyR),
+// Torso = (Torso.xy, TorsoRelYaw, TorsoEnergy).
+float2 legL = Legs.xy;
+float2 legR = Legs.zw;
+float2 armL = Arms.xy;
+float2 armR = Arms.zw;
+float angL = ArmMeta.x;
+float enL = saturate(ArmMeta.y);
+float angR = ArmMeta.z;
+float enR = saturate(ArmMeta.w);
+float2 torsoPos = Torso.xy;
+float torsoYaw = Torso.z;
+float enT = saturate(Torso.w);
+
+// Build 9 live bone-projected prism slivers:
+// 0-1: left & right obelisk feet (hugging and stepping with the actual crystal shins)
+// 2-5: left & right forearm crystal arcs (2 per arm; sweep, stretch, and flare vividly when punching/attacking!)
+// 6-8: torso crown facet fans (rotate live with chest twists and bloom outward on heavy swings)
+float2 cPos[9];
+float cAng[9];
+float cLen[9];
+float cWid[9];
+float cAmp[9];
+float cDisp[9];
+
+float legLAng = atan2(legL.y, legL.x) + sin(Phase * 0.9 + Seed * 9.0) * 0.14;
+float legRAng = atan2(legR.y, legR.x) + cos(Phase * 0.85 + Seed * 13.0) * 0.14;
+cPos[0] = legL + float2(cos(legLAng), sin(legLAng)) * 0.06;
+cAng[0] = legLAng;
+cLen[0] = 0.22;
+cWid[0] = 0.068;
+cAmp[0] = 0.82;
+cDisp[0] = 1.0;
+
+cPos[1] = legR + float2(cos(legRAng), sin(legRAng)) * 0.06;
+cAng[1] = legRAng;
+cLen[1] = 0.22;
+cWid[1] = 0.068;
+cAmp[1] = 0.82;
+cDisp[1] = 1.0;
+
+// Left arm primary + secondary fanned refraction slivers (elongate and blaze along swing vector during attacks).
+float2 dirL = float2(cos(angL), sin(angL));
+float2 perpL = float2(-dirL.y, dirL.x);
+cPos[2] = armL + dirL * (0.04 + 0.10 * enL);
+cAng[2] = angL + sin(Phase * 1.2 + 0.7) * (0.12 + 0.08 * enL);
+cLen[2] = 0.22 + 0.22 * enL;
+cWid[2] = 0.065 + 0.028 * enL;
+cAmp[2] = 0.72 + 1.45 * enL;
+cDisp[2] = 1.05 + 0.55 * enL;
+
+cPos[3] = armL + dirL * (0.14 + 0.16 * enL) + perpL * (0.09 + 0.05 * enL);
+cAng[3] = angL + 0.42;
+cLen[3] = 0.16 + 0.19 * enL;
+cWid[3] = 0.052 + 0.025 * enL;
+cAmp[3] = 0.42 + 1.25 * enL;
+cDisp[3] = 1.20 + 0.60 * enL;
+
+// Right arm primary + secondary fanned refraction slivers.
+float2 dirR = float2(cos(angR), sin(angR));
+float2 perpR = float2(-dirR.y, dirR.x);
+cPos[4] = armR + dirR * (0.04 + 0.10 * enR);
+cAng[4] = angR + cos(Phase * 1.15 + 1.9) * (0.12 + 0.08 * enR);
+cLen[4] = 0.22 + 0.22 * enR;
+cWid[4] = 0.065 + 0.028 * enR;
+cAmp[4] = 0.72 + 1.45 * enR;
+cDisp[4] = 1.05 + 0.55 * enR;
+
+cPos[5] = armR + dirR * (0.14 + 0.16 * enR) - perpR * (0.09 + 0.05 * enR);
+cAng[5] = angR - 0.42;
+cLen[5] = 0.16 + 0.19 * enR;
+cWid[5] = 0.052 + 0.025 * enR;
+cAmp[5] = 0.42 + 1.25 * enR;
+cDisp[5] = 1.20 + 0.60 * enR;
+
+// 3 Torso crown-facet beams sweeping cleanly as the giant chest twists, leans, and attacks.
+float baseTorso = torsoYaw - Yaw * 0.35 + sin(Phase * 0.65 + Seed * 6.283185) * 0.16;
+for (int t = 0; t < 3; ++t)
+{
+    float ft = (float)t;
+    float ta = baseTorso + ft * 2.0944 + 0.38;
+    float reach = 0.30 + 0.14 * enT + 0.05 * sin(Phase * 1.1 + ft * 2.3);
+    cPos[6 + t] = torsoPos + float2(cos(ta), sin(ta)) * reach;
+    cAng[6 + t] = ta + 0.24 * sin(Phase * 0.9 + ft * 1.7);
+    cLen[6 + t] = 0.20 + 0.18 * enT;
+    cWid[6 + t] = 0.058 + 0.024 * enT;
+    cAmp[6 + t] = 0.56 + 1.10 * enT;
+    cDisp[6 + t] = 1.10 + 0.45 * enT;
+}
+
+float3 spec = float3(0.0, 0.0, 0.0);
+for (int i = 0; i < 9; ++i)
+{
+    float fi = (float)i;
+    float ca = cos(cAng[i]);
+    float sa = sin(cAng[i]);
+    float2 d0 = p - cPos[i];
+    float2 loc = float2(d0.x * ca + d0.y * sa, -d0.x * sa + d0.y * ca);
+    float len = cLen[i];
+    float wid = cWid[i];
+    float disp = cDisp[i];
+
+    // 3-wavelength Cauchy RGB dispersion across each projected sliver.
+    for (int ch = 0; ch < 3; ++ch)
+    {
+        float w = (float)ch - 1.0; // -1 = Red, 0 = Green, +1 = Blue
+        float2 lc = loc + float2(w * len * 0.14 * disp, w * wid * 0.42 * disp);
+        float uNorm = abs(lc.x) / len;
+        float vNorm = abs(lc.y) / wid;
+        float diamondDist = uNorm * 0.80 + pow(vNorm, 1.25) * 0.95 + 0.20 * uNorm * vNorm;
+        float shard = pow(saturate(1.0 - diamondDist), 1.85);
+        float spine = exp(-vNorm * vNorm * 6.0) * saturate(1.0 - uNorm * 0.94);
+        float glint = 0.78 + 0.22 * sin(lc.x * 18.0 - Phase * 3.0 + fi * 2.7);
+        float val = (shard * 0.64 + spine * 0.56) * glint * cAmp[i];
+        if (ch == 0) { spec.r = max(spec.r, val); }
+        else if (ch == 1) { spec.g = max(spec.g, val); }
+        else { spec.b = max(spec.b, val); }
+    }
+}
+
+// Rich translucent jewel spectrum that flares vividly on attacks without ever blowing out into a solid disc.
+float whiteCore = min(spec.r, min(spec.g, spec.b));
+float3 chroma = max(spec - whiteCore * 0.70, 0.0);
+float3 prismRgb = chroma * float3(1.58, 1.28, 1.68) + float3(0.98, 0.99, 1.00) * pow(whiteCore, 1.12) * 0.62;
+float3 tint = lerp(float3(1.0, 1.0, 1.0), saturate(Color.rgb * 1.1), 0.14);
+
+float shimmer = 0.88 + 0.12 * sin(Phase * 2.6 + Seed * 17.0);
+float3 finalRgb = prismRgb * tint * outerFade * shimmer * Strength * 0.44;
+float peak = max(finalRgb.r, max(finalRgb.g, finalRgb.b));
+OpacityOut = saturate(peak * 0.76);
+return finalRgb;
+'''
+    with batch(material) as graph:
+        clear_expressions(material)
+        quiet(material, 'material_domain', unreal.MaterialDomain.MD_DEFERRED_DECAL)
+        quiet(material, 'blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT)
+        uv = node(material, unreal.MaterialExpressionTextureCoordinate, -680, -240)
+        colour = node(material, unreal.MaterialExpressionVectorParameter, -680, -140)
+        colour.set_editor_property('parameter_name', 'PrismColour')
+        colour.set_editor_property('default_value', unreal.LinearColor(0.84, 0.95, 1.0, 1.0))
+        strength = scalar(material, 'PrismStrength', 1.0, -680, 0)
+        phase = scalar(material, 'PrismPhase', 0.0, -680, 70)
+        seed = scalar(material, 'PrismSeed', 0.0, -680, 140)
+        yaw = scalar(material, 'PrismYaw', 0.0, -680, 210)
+        legs = node(material, unreal.MaterialExpressionVectorParameter, -680, 290)
+        legs.set_editor_property('parameter_name', 'PrismLegs')
+        legs.set_editor_property('default_value', unreal.LinearColor(0.18, 0.14, -0.18, -0.14))
+        arms = node(material, unreal.MaterialExpressionVectorParameter, -680, 420)
+        arms.set_editor_property('parameter_name', 'PrismArms')
+        arms.set_editor_property('default_value', unreal.LinearColor(0.38, 0.24, -0.38, 0.24))
+        arm_meta = node(material, unreal.MaterialExpressionVectorParameter, -680, 550)
+        arm_meta.set_editor_property('parameter_name', 'PrismArmMeta')
+        arm_meta.set_editor_property('default_value', unreal.LinearColor(0.6, 0.0, -0.6, 0.0))
+        torso = node(material, unreal.MaterialExpressionVectorParameter, -680, 680)
+        torso.set_editor_property('parameter_name', 'PrismTorso')
+        torso.set_editor_property('default_value', unreal.LinearColor(0.0, 0.0, 0.0, 0.0))
+        caustics = node(material, unreal.MaterialExpressionCustom, -220, 140)
+        quiet(caustics, 'description', 'Diamond prism ground caustics')
+        quiet(caustics, 'code', caustic_code)
+        quiet(caustics, 'output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+        extra = unreal.CustomOutput()
+        extra.set_editor_property('output_name', 'OpacityOut')
+        extra.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+        caustics.set_editor_property('additional_outputs', [extra])
+        in_map = [('UV', uv, ''), ('Color', colour, ''), ('Strength', strength, ''),
+                  ('Phase', phase, ''), ('Seed', seed, ''), ('Yaw', yaw, ''),
+                  ('Legs', legs, 'RGBA'), ('Arms', arms, 'RGBA'),
+                  ('ArmMeta', arm_meta, 'RGBA'), ('Torso', torso, 'RGBA')]
+        pins = []
+        for name, _, _ in in_map:
+            pin = unreal.CustomInput()
+            quiet(pin, 'input_name', name)
+            pins.append(pin)
+        caustics.set_editor_property('inputs', pins)
+        for name, src, out_pin in in_map:
+            wire(src, out_pin, caustics, name)
+        exposure = node(material, unreal.MaterialExpressionEyeAdaptationInverse, 80, 100)
+        wire(caustics, '', exposure, 'LightValueInput')
+        if not edit.connect_material_property(caustics, '', unreal.MaterialProperty.MP_BASE_COLOR):
+            raise RuntimeError('Failed prism caustics base color connection')
+        if not edit.connect_material_property(exposure, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):
+            raise RuntimeError('Failed prism caustics emissive connection')
+        if not edit.connect_material_property(caustics, 'OpacityOut', unreal.MaterialProperty.MP_OPACITY):
+            raise RuntimeError('Failed prism caustics opacity connection')
+    if graph.errors:
+        raise RuntimeError('Prism caustics material compile failed: ' + str(graph.errors))
+    import material_weather_intent
+    material_weather_intent.exempt(material, 'character')
+    material_weather_intent.require(material, ROOT + '/M_CreaturePrismCaustics')
+    unreal.EditorAssetLibrary.save_loaded_asset(material)
+    print('CREATURE_PRISM_CAUSTICS_READY ' + material.get_path_name())
+
+
 def build_stone_dust():
     """M_CreatureStoneDust: feathery dry granite-flour wisps shedding off floating construct undersides
     (fx-7 bindings, AcCreaturePilotBindings). Samples Unreal's 3D Perlin-Worley volumetric cloud textures
@@ -1624,18 +1907,434 @@ def build_dissolve():
 # showing through and sorting wrongly. Custom depth is shared by every see-through body: where the nearest custom depth
 # lies in front of this body's bounding sphere it is another creature's, and this body draws there (two whose bounds
 # overlap can still clip each other at the overlap). The bias scales with distance for depth precision.
-FRONT_SURFACE = """float Bias = max(2.0, 0.004 * Pixel);
+# Shared 2-bounce analytical brilliant-cut diamond optical ray-tracer (inline per Custom node):
+# Intersects 4 non-orthogonal oblique crystal plane families across the Snell-refracted interior point
+# (PrePos + T * ParallaxDepth) to carve each flat outer shard into crisp, straight-edged polygonal sub-facets
+# (triangles, kites, trapezoids). ZERO facets are statically painted dark, bright, or colored: every cell
+# simply assigns a Tolkowsky-angled internal pavilion mirror pair (Back1, Back2) transformed rigidly into world
+# space with the shard's own skinned tangent frame (TAxis, BAxis, N). The double-TIR bounced ray R2 then samples
+# a live world-space sky/sun/horizon/ground/viewer-obstruction environment independently for R, G, and B
+# (IOR 2.24 / 2.42 / 2.62). Every dark facet, white flash, and spectral prism glint therefore reacts live to
+# camera orbit, limb rotation, and lighting direction just like a real cut diamond.
+_DIAMOND_CELL_FN = """struct DiamondOptics {
+    // Evaluates the live world-space optical environment seen along a doubly-reflected internal ray R2.
+    // Returns scalar radiance: low (~0.10-0.22) when R2 points at dark ground or viewer head-obstruction,
+    // crisp silver (~0.45-0.75) for open sky, and bright white/sparkle (1.0-3.5+) for sun & bright sky lobes.
+    float SampleEnv(float3 Dir, float3 Sun, float3 V) {
+        float SkyMask = smoothstep(-0.07, 0.07, Dir.z);
+        // Ground reflection below horizon (cool translucent crystal shadow, never dead black paint).
+        float Ground = 0.14 + 0.10 * saturate(Dir.z + 1.0);
+        // Open sky dome: luminous bright horizon stepping into deeper zenith blue.
+        float SkyGrad = 0.44 + 0.28 * pow(saturate(1.0 - max(Dir.z, 0.0)), 1.6);
+
+        // Structured upper-sky light patches anchored to Sun azimuth so bright/mid facets dance as view moves.
+        float3 SunH = Sun + V;
+        SunH = SunH * rsqrt(max(dot(SunH, SunH), 1e-6));
+        float3 SkyPatchA = normalize(float3(-Sun.y,  Sun.x, 0.68));
+        float3 SkyPatchB = normalize(float3( Sun.y, -Sun.x, 0.50));
+        float3 SkyBack   = normalize(float3(-Sun.x, -Sun.y, 0.42));
+
+        float dSun  = saturate(dot(Dir, Sun));
+        float dHalf = saturate(dot(Dir, SunH));
+        float dA    = saturate(dot(Dir, SkyPatchA));
+        float dB    = saturate(dot(Dir, SkyPatchB));
+        float dBack = saturate(dot(Dir, SkyBack));
+
+        float SunLobe =
+            ((dSun  > 1e-4) ? pow(dSun,  14.0) * 1.15 : 0.0) +
+            ((dSun  > 1e-4) ? pow(dSun,  42.0) * 2.45 : 0.0) +
+            ((dHalf > 1e-4) ? pow(dHalf, 14.0) * 0.88 : 0.0);
+        float SkyLobes =
+            ((dA    > 1e-4) ? pow(dA,    10.0) * 0.64 : 0.0) +
+            ((dB    > 1e-4) ? pow(dB,    12.0) * 0.48 : 0.0) +
+            ((dBack > 1e-4) ? pow(dBack, 10.0) * 0.42 : 0.0);
+
+        float Env = lerp(Ground, SkyGrad + SkyLobes, SkyMask) + SunLobe;
+        // Real gemological head-obstruction contrast: rays bouncing straight back toward the viewer silhouette
+        // drop crisply into dark contrast, then snap bright white the instant the camera or limb turns!
+        float Obstruction = smoothstep(0.75, 0.92, saturate(dot(Dir, V)));
+        Env *= (1.0 - Obstruction * 0.76);
+        return Env;
+    }
+
+    // Traces one Snell-refracted wavelength through the live shard-anchored pavilion mosaic.
+    // Returns (OpticalRadiance, DarkContrastMask, SkyReturn, SeamAA).
+    float4 TraceWave(float3 PrePos, float3 T, float3 N, float3 TAxis, float3 BAxis, float3 Sun, float3 V) {
+        // 4 oblique non-orthogonal diamond slicing planes with real 3D refractive parallax (24 cm depth).
+        float3 Q = PrePos + T * 24.0;
+        float u0 = dot(Q, float3( 0.57735,  0.57735,  0.57735)) * (1.0 / 23.0);
+        float u1 = dot(Q, float3(-0.57735,  0.57735,  0.57735)) * (1.0 / 20.0);
+        float u2 = dot(Q, float3( 0.52573, -0.85065,  0.00000)) * (1.0 / 18.5);
+        float u3 = dot(Q, float3( 0.00000,  0.52573, -0.85065)) * (1.0 / 25.5);
+
+        float4 Cell = floor(float4(u0, u1, u2, u3));
+        float4 Frc = frac(float4(u0, u1, u2, u3));
+        float4 EdgeD = min(Frc, 1.0 - Frc);
+        float MinEdge = min(min(EdgeD.x, EdgeD.y), min(EdgeD.z, EdgeD.w));
+        float SeamAA = smoothstep(0.0, 0.022, MinEdge);
+
+        // Cell hashes ONLY select internal crystal facet geometry (pavilion angles) -- NEVER static dark/bright paint!
+        float H1 = frac(sin(dot(Cell, float4(127.1, 311.7, 74.7, 191.3))) * 43758.5453);
+        float H2 = frac(sin(dot(Cell, float4(269.5, 183.3, 246.1, 113.7))) * 43758.5453);
+
+        // 12 Tolkowsky brilliant-cut pavilion normals in shard tangent space (inward normals tilted ~38-50 deg
+        // around +N across 8 main + 4 lower-girdle azimuths, rotating rigidly with every skeletal limb!).
+        const float3 LocalPavilion[12] = {
+            float3( 0.656,  0.000, 0.755),
+            float3( 0.464,  0.464, 0.755),
+            float3( 0.000,  0.656, 0.755),
+            float3(-0.464,  0.464, 0.755),
+            float3(-0.656,  0.000, 0.755),
+            float3(-0.464, -0.464, 0.755),
+            float3( 0.000, -0.656, 0.755),
+            float3( 0.464, -0.464, 0.755),
+            float3( 0.707,  0.293, 0.643),
+            float3(-0.293,  0.707, 0.643),
+            float3(-0.707, -0.293, 0.643),
+            float3( 0.293, -0.707, 0.643)
+        };
+        int Idx1 = (int)min(floor(H1 * 12.0), 11.0);
+        // Pair each first pavilion bounce with an opposing-side pavilion plane for realistic double-TIR return!
+        int Idx2 = (Idx1 + 4 + (int)min(floor(H2 * 5.0), 4.0)) % 12;
+
+        float3 P1 = LocalPavilion[Idx1];
+        float3 P2 = LocalPavilion[Idx2];
+        float3 Back1 = normalize(P1.x * TAxis + P1.y * BAxis + P1.z * N);
+        float3 Back2 = normalize(P2.x * TAxis + P2.y * BAxis + P2.z * N);
+
+        // Two internal bounces off real shard-aligned pavilion planes: R2 moves continuously with N, V, and Sun!
+        float3 R1 = reflect(T, Back1);
+        float3 R2 = reflect(R1, Back2);
+
+        float Env2 = SampleEnv(R2, Sun, V);
+        float Env1 = SampleEnv(R1, Sun, V);
+        // Primary double-TIR return plus subtle single-bounce depth cue.
+        float Radiance = Env2 * 0.78 + Env1 * 0.22;
+        float DarkContrast = smoothstep(0.38, 0.14, Radiance);
+        float SkyReturn = saturate(R2.z * 0.5 + 0.5);
+        return float4(Radiance, DarkContrast, SkyReturn, SeamAA);
+    }
+};"""
+
+# Note on FaceSign for inner heart-prism back-face culling below:
+# tools/creature_pilot/export_authored.py reflects X (-x, y, z) from Blender's right-handed CCW meshes AND reverses
+# triangle loop order (reversed(triangle.loops)). Under UE5's left-handed coordinate system with
+# FrontCounterClockwise = true (D3D12State.cpp), every outward-facing creature-pilot triangle therefore has CW screen
+# winding (dot((v1-v0) x (v2-v0), OutwardNormal) > 0, positive signed volume), so Unreal's TwoSidedSign evaluates to
+# -1.0 on outward camera-facing surfaces and +1.0 on inward back faces (the same inverted winding noted in
+# surface_weather_graph.visible_side_normal). Checking FaceSign > 0.0 therefore culls the inward back faces while
+# keeping the camera-facing heart-prism facets at 0.98 opacity.
+FRONT_SURFACE = _DIAMOND_CELL_FN + """
+float Bias = max(2.0, 0.004 * Pixel);
 float OwnNearest = dot(Offset, ResolvedView.ViewForward) - Radius;
 bool Foreign = Custom.r < OwnNearest - Bias;
 float Front = (Foreign || Pixel <= Custom.r + Bias) ? 1.0 : 0.0;
-return saturate(1.0 - Translucency) * Front;"""
+[branch] if (CrystalOptical <= 0.001) {
+    return saturate(1.0 - Translucency) * Front;
+}
+float CoreMask = saturate(Mask.b);
+if (CoreMask > 0.5) {
+    // Closed outward-wound heart-prism shells have FaceSign < 0 on front faces in UE's left-handed frame;
+    // cull the inner back faces completely so the heart-prism never double-blends into flat milky mush.
+    if (FaceSign > 0.0) {
+        return 0.0;
+    }
+    return 0.98;
+}
+if (Front <= 0.5) {
+    // Keep back walls ultra-subtle dark optical depth only -- zero bright wireframe double-lines.
+    return 0.05;
+}
+float3 N = NormalWS * rsqrt(max(dot(NormalWS, NormalWS), 1e-8));
+float3 V = CameraWS * rsqrt(max(dot(CameraWS, CameraWS), 1e-8));
+float NdotV = saturate(dot(N, V));
+float OneMinusNdotV = max(1.0 - NdotV, 1e-4);
+float Fresnel = 0.17 + 0.83 * pow(OneMinusNdotV, 3.2);
+float3 TBase = Parameters.TangentToWorld[0];
+float3 TProj = TBase - N * dot(TBase, N);
+float3 TAxis = (dot(TProj, TProj) > 1e-4) ? normalize(TProj)
+             : normalize(cross(N, (abs(N.z) < 0.92) ? float3(0, 0, 1) : float3(1, 0, 0)));
+float3 BAxis = cross(N, TAxis);
+float3 R = reflect(-V, N);
+float3 T = refract(-V, N, 1.0 / 2.417);
+T = (dot(T, T) < 1e-4) ? R : (T * rsqrt(dot(T, T)));
+float3 SunRaw = View.AtmosphereLightDirection[0].xyz + float3(0.0, 0.0, 0.001);
+float3 Sun = SunRaw * rsqrt(max(dot(SunRaw, SunRaw), 1e-8));
+DiamondOptics Opt;
+float4 W = Opt.TraceWave(PrePos, T, N, TAxis, BAxis, Sun, V);
+float RSun = saturate(dot(R, Sun));
+float SurfaceGlint = (RSun > 1e-4) ? pow(RSun, 28.0) : 0.0;
+// Keep dark optical facets glossy and translucent (~0.46-0.56, NEVER opaque flat cardboard!) while bright
+// internal mirror flashes & grazing Fresnel rims climb cleanly to ~0.88-0.93.
+float BrightMirror = smoothstep(0.55, 1.15, W.x);
+float OpticalDensity = saturate(BrightMirror * 0.72 + W.y * 0.22 + Fresnel * 0.58 + SurfaceGlint * 0.90);
+return saturate(lerp(0.36, 0.91, OpticalDensity));"""
+
+CRYSTAL_ROUGHNESS = """[branch] if (CrystalOptical <= 0.001) {
+    return Rough;
+}
+// Hard mirror-polished diamond surface (SSR is off so it only catches razor-sharp direct solar/sky glints).
+return lerp(Rough, 0.04, saturate(CrystalOptical));"""
+
+CRYSTAL_SPECULAR = """[branch] if (CrystalOptical <= 0.001) {
+    return Spec;
+}
+// High dielectric F0 (diamond IOR 2.42 -> F0 = 17%, far higher than glass).
+return lerp(Spec, 1.0, saturate(CrystalOptical));"""
+
+CRYSTAL_BASE = _DIAMOND_CELL_FN + """
+[branch] if (CrystalOptical <= 0.001) {
+    return Base;
+}
+float3 N = NormalWS * rsqrt(max(dot(NormalWS, NormalWS), 1e-8));
+float3 V = CameraWS * rsqrt(max(dot(CameraWS, CameraWS), 1e-8));
+float NdotV = saturate(dot(N, V));
+float3 NQuant = floor(N * 12.0 + 0.5);
+float FacetHash = frac(sin(dot(NQuant, float3(12.9898, 78.233, 37.719))) * 43758.5453);
+float CoreMask = saturate(Mask.b);
+if (CoreMask > 0.5) {
+    // High-contrast deep royal-sapphire / midnight-indigo cut arcane gem base:
+    // dark sculpted facets give unmistakable 3D form behind the clear outer diamond shell.
+    float3 SunRaw = View.AtmosphereLightDirection[0].xyz + float3(0.0, 0.0, 0.001);
+    float3 Sun = SunRaw * rsqrt(max(dot(SunRaw, SunRaw), 1e-8));
+    float3 R = reflect(-V, N);
+    float FacetLit = saturate(dot(N, Sun) * 0.60 + 0.20) * (0.20 + 0.80 * FacetHash);
+    float Spec = (saturate(dot(R, Sun)) > 1e-4) ? pow(saturate(dot(R, Sun)), 24.0) : 0.0;
+    float3 DeepObsidianBlue = float3(0.006, 0.018, 0.095);
+    float3 VividSapphire = float3(0.03, 0.22, 0.78);
+    float3 Col = lerp(DeepObsidianBlue, VividSapphire, saturate(FacetLit * (0.45 + 0.55 * NdotV)));
+    Col = lerp(Col, float3(0.92, 0.98, 1.0), saturate(Spec * 0.95));
+    return Col;
+}
+float Bias = max(2.0, 0.004 * Pixel);
+float OwnNearest = dot(Offset, ResolvedView.ViewForward) - Radius;
+bool Foreign = Custom.r < OwnNearest - Bias;
+float Front = (Foreign || Pixel <= Custom.r + Bias) ? 1.0 : 0.0;
+if (Front <= 0.5) {
+    return float3(0.018, 0.028, 0.060);
+}
+float OneMinusNdotV = max(1.0 - NdotV, 1e-4);
+float Fresnel = 0.17 + 0.83 * pow(OneMinusNdotV, 3.2);
+float3 TBase = Parameters.TangentToWorld[0];
+float3 TProj = TBase - N * dot(TBase, N);
+float3 TAxis = (dot(TProj, TProj) > 1e-4) ? normalize(TProj)
+             : normalize(cross(N, (abs(N.z) < 0.92) ? float3(0, 0, 1) : float3(1, 0, 0)));
+float3 BAxis = cross(N, TAxis);
+float3 R = reflect(-V, N);
+// Realistic diamond dispersion IOR spread (2.24 / 2.42 / 2.62): pure optical refraction & live spectral edges.
+float3 TR = refract(-V, N, 1.0 / 2.24);
+float3 TG = refract(-V, N, 1.0 / 2.42);
+float3 TB = refract(-V, N, 1.0 / 2.62);
+TR = (dot(TR, TR) < 1e-4) ? R : (TR * rsqrt(dot(TR, TR)));
+TG = (dot(TG, TG) < 1e-4) ? R : (TG * rsqrt(dot(TG, TG)));
+TB = (dot(TB, TB) < 1e-4) ? R : (TB * rsqrt(dot(TB, TB)));
+float3 SunRaw = View.AtmosphereLightDirection[0].xyz + float3(0.0, 0.0, 0.001);
+float3 Sun = SunRaw * rsqrt(max(dot(SunRaw, SunRaw), 1e-8));
+DiamondOptics Opt;
+float4 WR = Opt.TraceWave(PrePos, TR, N, TAxis, BAxis, Sun, V);
+float4 WG = Opt.TraceWave(PrePos, TG, N, TAxis, BAxis, Sun, V);
+float4 WB = Opt.TraceWave(PrePos, TB, N, TAxis, BAxis, Sun, V);
+
+// Live optical radiance mapped smoothly from glossy deep sapphire-slate -> cool ice-silver -> crisp mirror white.
+float3 Rad = float3(WR.x, WG.x, WB.x);
+float MeanRad = (Rad.r + Rad.g + Rad.b) * 0.333;
+float3 DeepCrystal = float3(0.032, 0.052, 0.105);
+float3 IceSilver   = float3(0.56, 0.63, 0.72);
+float3 CrispWhite  = float3(0.94, 0.97, 1.00);
+float3 CrystalCol = lerp(DeepCrystal, IceSilver, smoothstep(0.10, 0.64, MeanRad));
+CrystalCol = lerp(CrystalCol, CrispWhite, smoothstep(0.62, 1.12, MeanRad));
+
+// Live outer-face polished Fresnel reflection of the real sky & sun so EVERY outer plane (even where internal
+// rays dip dark) reads as crisp, 3D mirror-polished diamond catching live light!
+float OuterEnv = Opt.SampleEnv(R, Sun, V);
+float3 OuterRefl = lerp(float3(0.14, 0.20, 0.30), float3(0.95, 0.98, 1.00), saturate(OuterEnv * 0.85));
+CrystalCol = lerp(CrystalCol, OuterRefl, saturate(Fresnel * 0.56));
+return lerp(Base, saturate(CrystalCol), saturate(CrystalOptical));"""
+
+CRYSTAL_EMISSIVE = _DIAMOND_CELL_FN + """
+[branch] if (CrystalOptical <= 0.001) {
+    return Emissive;
+}
+float3 N = NormalWS * rsqrt(max(dot(NormalWS, NormalWS), 1e-8));
+float3 V = CameraWS * rsqrt(max(dot(CameraWS, CameraWS), 1e-8));
+float NdotV = saturate(dot(N, V));
+float OneMinusNdotV = max(1.0 - NdotV, 1e-4);
+float EdgeMask = saturate(Mask.g);
+float3 NQuant = floor(N * 12.0 + 0.5);
+float FacetHash = frac(sin(dot(NQuant, float3(12.9898, 78.233, 37.719))) * 43758.5453);
+float3 SunRaw = View.AtmosphereLightDirection[0].xyz + float3(0.0, 0.0, 0.001);
+float3 Sun = SunRaw * rsqrt(max(dot(SunRaw, SunRaw), 1e-8));
+float DayLift = saturate(Sun.z * 2.8 + 0.14);
+
+float3 TBase = Parameters.TangentToWorld[0];
+float3 TProj = TBase - N * dot(TBase, N);
+float3 TAxis = (dot(TProj, TProj) > 1e-4) ? normalize(TProj)
+             : normalize(cross(N, (abs(N.z) < 0.92) ? float3(0, 0, 1) : float3(1, 0, 0)));
+float3 BAxis = cross(N, TAxis);
+
+float CoreMask = saturate(Mask.b);
+if (CoreMask > 0.5) {
+    // Dramatic 3D-faceted arcane star-diamond heart:
+    // Deep midnight-sapphire & royal-violet shadowed cuts next to electric cyan-blue lit facets,
+    // razor-sharp Cauchy prism sparks, and one blazing white-hot incandescent star-core dead center.
+    float3 R = reflect(-V, N);
+    float3 TR = refract(-V, N, 1.0 / 2.24);
+    float3 TG = refract(-V, N, 1.0 / 2.42);
+    float3 TB = refract(-V, N, 1.0 / 2.62);
+    TR = (dot(TR, TR) < 1e-4) ? R : (TR * rsqrt(dot(TR, TR)));
+    TG = (dot(TG, TG) < 1e-4) ? R : (TG * rsqrt(dot(TG, TG)));
+    TB = (dot(TB, TB) < 1e-4) ? R : (TB * rsqrt(dot(TB, TB)));
+    float3 KeyA = normalize(float3(0.62, -0.45, 0.64));
+    DiamondOptics Opt;
+    float4 HR = Opt.TraceWave(PrePos * 3.0, TR, N, TAxis, BAxis, Sun, V);
+    float4 HG = Opt.TraceWave(PrePos * 3.0, TG, N, TAxis, BAxis, Sun, V);
+    float4 HB = Opt.TraceWave(PrePos * 3.0, TB, N, TAxis, BAxis, Sun, V);
+    float3 GemWave = max(float3(HR.x, HG.x, HB.x) - 0.35, 0.0);
+    float GemMin = min(GemWave.r, min(GemWave.g, GemWave.b));
+    float3 GemFire = max(GemWave - float3(GemMin, GemMin, GemMin), float3(0.0, 0.0, 0.0));
+    float GemDark = saturate((HR.y + HG.y + HB.y) * 0.333);
+
+    float CorePulse = 0.84 + 0.16 * saturate(Emissive.b / max(Exposure, 1e-4));
+    float DeepCenter = pow(max(NdotV, 1e-4), 5.8);
+    float MidGlow = pow(max(NdotV, 1e-4), 2.1);
+    float FacetContrast = lerp(0.08, 1.0, smoothstep(0.22, 0.82, FacetHash));
+    float RSun = saturate(dot(R, Sun));
+    float RKeyA = saturate(dot(R, KeyA));
+    float FacetSpec = ((RSun > 1e-4) ? pow(RSun, 34.0) * 5.2 : 0.0) + ((RKeyA > 1e-4) ? pow(RKeyA, 22.0) * 1.9 : 0.0);
+
+    float3 ShadowJewel = lerp(float3(0.02, 0.09, 0.42), float3(0.14, 0.06, 0.52), FacetHash) * (0.35 + 0.65 * pow(OneMinusNdotV, 1.2)) * (1.0 - GemDark * 0.45);
+    float3 LitJewel = lerp(float3(0.04, 0.42, 1.0), float3(0.28, 0.88, 1.0), FacetContrast) * MidGlow * FacetContrast * 1.35;
+    float3 WhiteStar = float3(0.96, 0.995, 1.0) * (DeepCenter * (3.2 + 2.4 * FacetContrast) + GemMin * 0.95 + FacetSpec);
+    float3 PrismSparks = GemFire * 3.0 + EdgeMask * float3(0.35, 0.88, 1.0) * (MidGlow * 1.15 + FacetSpec * 0.4);
+
+    float CoreScale = lerp(0.75, 1.15, DayLift) * CorePulse;
+    return (ShadowJewel + LitJewel + WhiteStar + PrismSparks) * CoreScale * Exposure * 0.88;
+}
+
+float Bias = max(2.0, 0.004 * Pixel);
+float OwnNearest = dot(Offset, ResolvedView.ViewForward) - Radius;
+bool Foreign = Custom.r < OwnNearest - Bias;
+float Front = (Foreign || Pixel <= Custom.r + Bias) ? 1.0 : 0.0;
+if (Front <= 0.5) {
+    return float3(0.0, 0.0, 0.0);
+}
+
+float Fresnel = 0.17 + 0.83 * pow(OneMinusNdotV, 3.2);
+float3 R = reflect(-V, N);
+// 100% live optical 3-wavelength Cauchy dispersion (IOR 2.24 / 2.42 / 2.62):
+// Red, Green, and Blue emerge at different angles from the double-TIR bounce, so spectral fire flashes
+// and shifts organically whenever a facet sweeps across the sun, horizon, bright sky lobes, or cut seams!
+float3 TR = refract(-V, N, 1.0 / 2.24);
+float3 TG = refract(-V, N, 1.0 / 2.42);
+float3 TB = refract(-V, N, 1.0 / 2.62);
+TR = (dot(TR, TR) < 1e-4) ? R : (TR * rsqrt(dot(TR, TR)));
+TG = (dot(TG, TG) < 1e-4) ? R : (TG * rsqrt(dot(TG, TG)));
+TB = (dot(TB, TB) < 1e-4) ? R : (TB * rsqrt(dot(TB, TB)));
+DiamondOptics Opt;
+float4 WR = Opt.TraceWave(PrePos, TR, N, TAxis, BAxis, Sun, V);
+float4 WG = Opt.TraceWave(PrePos, TG, N, TAxis, BAxis, Sun, V);
+float4 WB = Opt.TraceWave(PrePos, TB, N, TAxis, BAxis, Sun, V);
+
+float3 Wave = float3(WR.x, WG.x, WB.x);
+float MinW = min(Wave.r, min(Wave.g, Wave.b));
+// Clean achromatic diamond internal light: cool silver mid-tones stay restrained while real mirror peaks & sun glints pop.
+float SilverInternal = smoothstep(0.18, 0.72, MinW) * 0.22;
+float MirrorPeak     = smoothstep(0.68, 1.30, MinW) * 0.42 + max(MinW - 1.20, 0.0) * 0.78;
+float3 WhiteBrilliance = float3(0.92, 0.96, 1.00) * SilverInternal + float3(0.98, 0.99, 1.00) * MirrorPeak;
+// Pure optical Cauchy dispersion fire (zero static color paint -- 100% driven by live R/G/B angular & seam divergence!).
+float3 CauchyFire = max(Wave - float3(MinW, MinW, MinW), float3(0.0, 0.0, 0.0)) * 2.55;
+
+// Live outer-face glossy sky/sun reflection so every outer crystal face responds continuously to orientation & lighting!
+float OuterEnv = Opt.SampleEnv(R, Sun, V);
+float3 OuterGloss = float3(0.88, 0.94, 1.00) * saturate(OuterEnv - 0.16) * Fresnel * 0.34;
+
+// Crisp directional surface sun glints + restrained icy bevel catch.
+float RSun = saturate(dot(R, Sun));
+float3 HalfV = Sun + V;
+HalfV = HalfV * rsqrt(max(dot(HalfV, HalfV), 1e-8));
+float RHalf = saturate(dot(R, HalfV));
+float GlintSun = (RSun > 1e-4) ? pow(RSun, 64.0) * 4.2 : 0.0;
+float BevelCatch = ((RHalf > 1e-4) ? pow(RHalf, 16.0) * 1.45 : 0.0) + pow(OneMinusNdotV, 4.0) * 0.30 * saturate(OuterEnv * 0.9);
+float BevelPhase = dot(R, Sun) * 8.0 + dot(PrePos, float3(0.05, 0.04, 0.07));
+float3 BevelPrism = pow(max(saturate(0.5 + 0.5 * float3(cos(BevelPhase), cos(BevelPhase - 2.094), cos(BevelPhase - 4.188))), float3(1e-4, 1e-4, 1e-4)), 2.6);
+float3 BevelGlint = EdgeMask * BevelCatch * lerp(float3(0.95, 0.98, 1.0), BevelPrism * 1.25, 0.28);
+
+float3 SurfaceFlash = float3(0.96, 0.99, 1.0) * GlintSun + BevelGlint + OuterGloss;
+
+// Day / Dusk / Night balance: living sun-and-sky driven diamond contrast by day; icy sapphire glint at night.
+float3 NightTint = lerp(float3(0.65, 0.85, 1.0), float3(1.0, 1.0, 1.0), DayLift);
+float TimeScale = lerp(0.20, 0.72, DayLift);
+float3 CrystalGlow = (WhiteBrilliance + CauchyFire + SurfaceFlash * 0.85) * NightTint * TimeScale * CrystalOptical;
+return CrystalGlow * Exposure;"""
+
+
+CRYSTAL_REFRACTION = """[branch] if (CrystalOptical <= 0.001) {
+    return float2(0.0, 0.0);
+}
+float CoreMask = saturate(Mask.b);
+if (CoreMask > 0.5 || FaceSign > 0.0) {
+    // Only outward camera-facing crystal shell facets refract the world behind them (zero back-face double smear).
+    return float2(0.0, 0.0);
+}
+float3 N = NormalWS * rsqrt(max(dot(NormalWS, NormalWS), 1e-8));
+float3 V = CameraWS * rsqrt(max(dot(CameraWS, CameraWS), 1e-8));
+float3 TBase = Parameters.TangentToWorld[0];
+float3 TProj = TBase - N * dot(TBase, N);
+float3 TAxis = (dot(TProj, TProj) > 1e-4) ? normalize(TProj)
+             : normalize(cross(N, (abs(N.z) < 0.92) ? float3(0, 0, 1) : float3(1, 0, 0)));
+float3 BAxis = cross(N, TAxis);
+float3 R = reflect(-V, N);
+float3 T = refract(-V, N, 1.0 / 2.417);
+T = (dot(T, T) < 1e-4) ? R : (T * rsqrt(dot(T, T)));
+
+// Match the exact 4-plane oblique crystal facet slicer used by TraceWave so every internal polygonal sub-facet
+// shatters and offsets the real scene (trees, sky, horizon, ground) right along its visible cut lines!
+float3 Q = PrePos + T * 24.0;
+float u0 = dot(Q, float3( 0.57735,  0.57735,  0.57735)) * (1.0 / 23.0);
+float u1 = dot(Q, float3(-0.57735,  0.57735,  0.57735)) * (1.0 / 20.0);
+float u2 = dot(Q, float3( 0.52573, -0.85065,  0.00000)) * (1.0 / 18.5);
+float u3 = dot(Q, float3( 0.00000,  0.52573, -0.85065)) * (1.0 / 25.5);
+float4 Cell = floor(float4(u0, u1, u2, u3));
+float H1 = frac(sin(dot(Cell, float4(127.1, 311.7, 74.7, 191.3))) * 43758.5453);
+float H2 = frac(sin(dot(Cell, float4(269.5, 183.3, 246.1, 113.7))) * 43758.5453);
+
+const float3 LocalPavilion[12] = {
+    float3( 0.656,  0.000, 0.755),
+    float3( 0.464,  0.464, 0.755),
+    float3( 0.000,  0.656, 0.755),
+    float3(-0.464,  0.464, 0.755),
+    float3(-0.656,  0.000, 0.755),
+    float3(-0.464, -0.464, 0.755),
+    float3( 0.000, -0.656, 0.755),
+    float3( 0.464, -0.464, 0.755),
+    float3( 0.707,  0.293, 0.643),
+    float3(-0.293,  0.707, 0.643),
+    float3(-0.707, -0.293, 0.643),
+    float3( 0.293, -0.707, 0.643)
+};
+int Idx1 = (int)min(floor(H1 * 12.0), 11.0);
+int Idx2 = (Idx1 + 4 + (int)min(floor(H2 * 5.0), 4.0)) % 12;
+float3 P1 = LocalPavilion[Idx1];
+float3 P2 = LocalPavilion[Idx2];
+float3 Back1 = normalize(P1.x * TAxis + P1.y * BAxis + P1.z * N);
+float3 Back2 = normalize(P2.x * TAxis + P2.y * BAxis + P2.z * N);
+float3 R2 = reflect(reflect(T, Back1), Back2);
+
+// Project both the macro outer crystal normal and the per-polygon internal ray deflection into view space.
+float2 OuterView = float2(dot(N, ResolvedView.ViewRight), dot(N, ResolvedView.ViewUp));
+float2 FacetView = float2(dot(Back1, ResolvedView.ViewRight), dot(Back1, ResolvedView.ViewUp));
+float2 BounceView = float2(dot(R2, ResolvedView.ViewRight), dot(R2, ResolvedView.ViewUp));
+// Scale gently with camera distance so close-ups shatter the horizon cleanly without oversized far-distance grabs.
+float DistScale = clamp(320.0 / max(Pixel, 90.0), 0.32, 1.25);
+return (OuterView * 0.68 + FacetView * 0.92 + BounceView * 0.36) * 1.15 * DistScale * saturate(CrystalOptical);"""
 
 
 def build_translucent():
     """M_CreaturePilotPbrTranslucent: the shipped M_CreaturePilotPbr duplicated and made translucent (lit per pixel,
-    writing velocity), its opacity FRONT_SURFACE. A payload's fx.json translucency (fx-3) draws its body on it, as
-    retail draws a translucent surface (the shadow Virindi, 0x08001347 at 0.4): smooth and front surface only, where the
-    dissolve twin's dither reads grainy. It copies the saved master; rebuild it after the master changes."""
+    writing velocity), its opacity FRONT_SURFACE. A payload's fx.json translucency (fx-3) draws its body on it
+    (the shadow Virindi at 0.4, CrystalOptical=0). Setting crystal_optical above 0 enables diamond Schlick Fresnel
+    opacity with subtle internal back-facet depth, internal heart-prism visibility, live optical double-TIR facet
+    reflections, per-facet screen-space background refraction, and Cauchy spectral dispersion (the Diamond Golem)."""
     edit = unreal.MaterialEditingLibrary
     source = ROOT + '/M_CreaturePilotPbr'
     target = ROOT + '/M_CreaturePilotPbrTranslucent'
@@ -1645,7 +2344,21 @@ def build_translucent():
     if material is None:
         raise RuntimeError('Could not duplicate ' + source)
     with batch(material) as graph:
+        orig_base_node = edit.get_material_property_input_node(material, unreal.MaterialProperty.MP_BASE_COLOR)
+        orig_base_pin = edit.get_material_property_input_node_output_name(material, unreal.MaterialProperty.MP_BASE_COLOR)
+        orig_rough_node = edit.get_material_property_input_node(material, unreal.MaterialProperty.MP_ROUGHNESS)
+        orig_rough_pin = edit.get_material_property_input_node_output_name(material, unreal.MaterialProperty.MP_ROUGHNESS)
+        orig_spec_node = edit.get_material_property_input_node(material, unreal.MaterialProperty.MP_SPECULAR)
+        orig_spec_pin = edit.get_material_property_input_node_output_name(material, unreal.MaterialProperty.MP_SPECULAR)
+        orig_normal_node = edit.get_material_property_input_node(material, unreal.MaterialProperty.MP_NORMAL)
+        orig_normal_pin = edit.get_material_property_input_node_output_name(material, unreal.MaterialProperty.MP_NORMAL)
+        orig_emissive_node = edit.get_material_property_input_node(material, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        orig_emissive_pin = edit.get_material_property_input_node_output_name(material, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        if orig_normal_node is None or orig_rough_node is None or orig_spec_node is None:
+            raise RuntimeError('Expected M_CreaturePilotPbr inputs (normal/roughness/specular) to be connected')
+
         translucency = scalar(material, 'Translucency', 0.4, 200, 1400)
+        crystal_optical = scalar(material, 'CrystalOptical', 0.0, 200, 1340)
         pixel = node(material, unreal.MaterialExpressionPixelDepth, 200, 1500)
         custom_depth = node(material, unreal.MaterialExpressionSceneTexture, 200, 1600)
         custom_depth.set_editor_property('scene_texture_id', unreal.SceneTextureId.PPI_CUSTOM_DEPTH)
@@ -1654,13 +2367,57 @@ def build_translucent():
         wire(node(material, unreal.MaterialExpressionObjectPositionWS, 0, 1760), '', offset, 'A')
         wire(node(material, unreal.MaterialExpressionCameraPositionWS, 0, 1840), '', offset, 'B')
         radius = node(material, unreal.MaterialExpressionObjectRadius, 200, 1900)
+        face_sign = node(material, unreal.MaterialExpressionTwoSidedSign, 0, 2020)
+        camera_ws = node(material, unreal.MaterialExpressionCameraVectorWS, 200, 2060)
+        coords = node(material, unreal.MaterialExpressionTextureCoordinate, 0, 2140)
+        mask = node(material, unreal.MaterialExpressionTextureSampleParameter2D, 200, 2140)
+        mask.set_editor_property('parameter_name', 'RegionMask')
+        mask.set_editor_property('texture', unreal.load_asset('/Engine/EngineResources/Black'))
+        mask.set_editor_property('sampler_type', unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+        wire(coords, '', mask, 'UVs')
+        pre_pos = interpolated(material, unreal.MaterialExpressionPreSkinnedPosition, 200, 2260)
+        exposure = node(material, unreal.MaterialExpressionEyeAdaptationInverse, 200, 2340)
+
+        normal_in = (orig_normal_node, orig_normal_pin)
         opacity = custom(material, 'Front surface opacity', FRONT_SURFACE, unreal.CustomMaterialOutputType.CMOT_FLOAT1,
                          {'Pixel': pixel, 'Custom': (custom_depth, 'Color'), 'Offset': offset, 'Radius': radius,
-                          'Translucency': translucency}, 480, 1450)
-        if not edit.connect_material_property(opacity, '', unreal.MaterialProperty.MP_OPACITY):
-            raise RuntimeError('Failed translucent opacity connection')
+                          'Translucency': translucency, 'CrystalOptical': crystal_optical, 'NormalWS': normal_in,
+                          'FaceSign': face_sign, 'CameraWS': camera_ws, 'Mask': (mask, 'RGBA'),
+                          'PrePos': pre_pos}, 520, 1450)
+        crystal_rough = custom(material, 'Crystal roughness', CRYSTAL_ROUGHNESS, unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+                               {'Rough': (orig_rough_node, orig_rough_pin), 'CrystalOptical': crystal_optical}, 520, 1700)
+        crystal_spec = custom(material, 'Crystal specular', CRYSTAL_SPECULAR, unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+                              {'Spec': (orig_spec_node, orig_spec_pin), 'CrystalOptical': crystal_optical}, 520, 1760)
+        crystal_base = custom(material, 'Crystal optical base', CRYSTAL_BASE, unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+                              {'Base': (orig_base_node, orig_base_pin), 'CrystalOptical': crystal_optical,
+                               'Pixel': pixel, 'Custom': (custom_depth, 'Color'), 'Offset': offset, 'Radius': radius,
+                               'NormalWS': normal_in, 'CameraWS': camera_ws, 'Mask': (mask, 'RGBA'),
+                               'PrePos': pre_pos}, 520, 1840)
+        crystal_emissive = custom(material, 'Crystal optical fire', CRYSTAL_EMISSIVE,
+                                  unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+                                  {'Emissive': (orig_emissive_node, orig_emissive_pin),
+                                   'CrystalOptical': crystal_optical,
+                                   'Pixel': pixel, 'Custom': (custom_depth, 'Color'), 'Offset': offset, 'Radius': radius,
+                                   'NormalWS': normal_in, 'CameraWS': camera_ws, 'Mask': (mask, 'RGBA'),
+                                   'PrePos': pre_pos, 'Exposure': exposure}, 520, 2020)
+        crystal_refract = custom(material, 'Crystal facet refraction', CRYSTAL_REFRACTION,
+                                 unreal.CustomMaterialOutputType.CMOT_FLOAT2,
+                                 {'CrystalOptical': crystal_optical, 'Pixel': pixel, 'NormalWS': normal_in,
+                                  'FaceSign': face_sign, 'CameraWS': camera_ws, 'Mask': (mask, 'RGBA'),
+                                  'PrePos': pre_pos}, 520, 2200)
+
+        for source_expr, prop in ((opacity, unreal.MaterialProperty.MP_OPACITY),
+                                  (crystal_rough, unreal.MaterialProperty.MP_ROUGHNESS),
+                                  (crystal_spec, unreal.MaterialProperty.MP_SPECULAR),
+                                  (crystal_base, unreal.MaterialProperty.MP_BASE_COLOR),
+                                  (crystal_emissive, unreal.MaterialProperty.MP_EMISSIVE_COLOR),
+                                  (crystal_refract, unreal.MaterialProperty.MP_REFRACTION)):
+            if not edit.connect_material_property(source_expr, '', prop):
+                raise RuntimeError('Failed translucent crystal connection: ' + str(prop))
         quiet(material, 'blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT)
         quiet(material, 'translucency_lighting_mode', unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+        quiet(material, 'screen_space_reflections', False)
+        quiet(material, 'refraction_method', unreal.RefractionMode.RM_2D_OFFSET)
         quiet(material, 'output_translucent_velocity', True)
         quiet(material, 'allow_translucent_custom_depth_writes', True)
         quiet(material, 'used_with_skeletal_mesh', True)
@@ -1687,5 +2444,7 @@ if __name__ == '__main__':
     build_magma_spatter()
     build_binding()
     build_magic_mote()
+    build_prism_ray()
+    build_prism_caustics()
     build_stone_dust()
     build_stone_chip()

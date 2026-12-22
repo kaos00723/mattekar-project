@@ -11,6 +11,7 @@
 #include "AcParticles.h"
 #include "AcBridgeSubsystem.h"
 #include "AcAssetLibrary.h"
+#include "AcEffectsDomain.h"
 #include "AcWorldStreamer.h"
 #include "AcRuntimeContentCacheDomain.h"
 #include "AcRuntimeMaterialBinding.h"
@@ -177,6 +178,17 @@ static bool IsSharedWeatherMaterial(const UMaterialInstanceDynamic& Material, co
 		Material.GetScalarParameterValue(TEXT("SurfaceSnowHistoryMode"), Mode);
 }
 
+static void WriteDynamicSurfaceWeatherParameters(UMaterialInstanceDynamic& Material,
+	const AcSurfaceMath::DynamicActorWeatherPresentation& Presentation)
+{
+	Material.SetScalarParameterValue(TEXT("SurfaceResponseStrength"), Presentation.ResponseStrength);
+	Material.SetScalarParameterValue(TEXT("SurfaceSnowHistory"), Presentation.SnowHistory);
+	Material.SetScalarParameterValue(TEXT("SurfaceSnowHistoryMode"),
+		static_cast<float>(Presentation.SnowMode));
+	Material.SetScalarParameterValue(TEXT("CoverageHasHeight"),
+		Presentation.bUseCoverageHeight ? 1.0f : 0.0f);
+}
+
 bool UAcCharacterPresentationDomain::ApplyDynamicSurfaceWeatherState(AActor& Actor, int32 OutdoorSnowMode,
 	bool bActorSheltered, float SnowHistory, bool bLandblockHasCoverageHeight, bool* bOutWroteAny)
 {
@@ -195,17 +207,37 @@ bool UAcCharacterPresentationDomain::ApplyDynamicSurfaceWeatherState(AActor& Act
 			// An owner's own MID carries the response it bound (a banner's scaled authored strength), and a
 			// shared cached one is every actor's: only this actor's own are written (#7384).
 			UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot));
-			if (MID && UAcWorldStreamer::IsActorSurfaceWeatherMaterial(*MID, Actor))
+			if (!MID) { continue; }
+			// A slot wearing a live dissolve/translucency override (e.g. a Diamond Golem's DissolveFront
+			// MID) is actor-private and owned by UAcEffectsDomain, not a shared cached instance (#9062).
+			// Write to both its underlying actor-owned material (so it stays current if the fade ends)
+			// and the live dissolve MID itself so snow/wetness updates smoothly without re-wrapping.
+			UMaterialInterface* Stable = Effects
+				? Effects->ResolveDissolveOriginal(MID)
+				: UAcEffectsDomain::ResolveStableMaterial(&Actor, MID);
+			if (Stable != MID)
 			{
-				MID->SetScalarParameterValue(TEXT("SurfaceResponseStrength"), Presentation.ResponseStrength);
-				MID->SetScalarParameterValue(TEXT("SurfaceSnowHistory"), Presentation.SnowHistory);
-				MID->SetScalarParameterValue(TEXT("SurfaceSnowHistoryMode"),
-					static_cast<float>(Presentation.SnowMode));
-				MID->SetScalarParameterValue(TEXT("CoverageHasHeight"),
-					Presentation.bUseCoverageHeight ? 1.0f : 0.0f);
+				if (!Stable) { continue; }
+				UMaterialInstanceDynamic* StableMID = Cast<UMaterialInstanceDynamic>(Stable);
+				if (StableMID && UAcWorldStreamer::IsActorSurfaceWeatherMaterial(*StableMID, Actor))
+				{
+					WriteDynamicSurfaceWeatherParameters(*StableMID, Presentation);
+					WriteDynamicSurfaceWeatherParameters(*MID, Presentation);
+					bWroteAny = true;
+				}
+				else if (StableMID && IsSharedWeatherMaterial(*StableMID, Actor))
+				{
+					WriteDynamicSurfaceWeatherParameters(*MID, Presentation);
+					bSharedLeft = true;
+				}
+				continue;
+			}
+			if (UAcWorldStreamer::IsActorSurfaceWeatherMaterial(*MID, Actor))
+			{
+				WriteDynamicSurfaceWeatherParameters(*MID, Presentation);
 				bWroteAny = true;
 			}
-			else if (MID && IsSharedWeatherMaterial(*MID, Actor))
+			else if (IsSharedWeatherMaterial(*MID, Actor))
 			{
 				bSharedLeft = true;
 			}

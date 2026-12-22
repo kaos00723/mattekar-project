@@ -2,8 +2,10 @@
 
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
+#include "AcDungeonAmbientChannels.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcObjectMirror.h"
+#include "AcWallReliefDepth.h"
 #include "AcWorldStreamer.h"
 #include "AcWorldTeardownHelpers.h"
 #include "Components/StaticMeshComponent.h"
@@ -15,6 +17,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Misc/Optional.h"
 #include "MattekarRenditionSubsystem.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/UObjectIterator.h"
 
 static TAutoConsoleVariable<bool> CVarWallClearanceEnable(TEXT("ac.WallClearance.Enable"), true,
@@ -28,6 +31,10 @@ static TAutoConsoleVariable<float> CVarWallClearanceMarginCm(TEXT("ac.WallCleara
 static constexpr uint32 WallHookWeenieClassId = 9686;
 /** Thin enough to hang flat on a wall: a scroll, a painting, a plaque, a shield. */
 static constexpr double MaxHangingDepthCm = 25.0;
+/** A cloth on a rod is deeper: its brackets reach back into the wall and its bounds allow for its swing. */
+static constexpr double MaxClothDepthCm = 70.0;
+/** A cloth hangs within this of its wall. */
+static constexpr double WallSearchCm = 60.0;
 /** Authored room geometry: every piece UAcHoltburgPresentationComponent::AddMesh attaches carries it. */
 static const FName AuthoredReliefTag(TEXT("MattekarTownSurround"));
 /** Rays across the hanging's face: a few columns, inset from its sides, and rows close enough that a
@@ -36,13 +43,31 @@ static constexpr int32 RayColumns = 9;
 static constexpr double ColumnInset = 0.1;
 static constexpr double RowSpacingCm = 2.0;
 static constexpr double RowInsetCm = 0.5;
+/** The grid that looks for wall in front of a cloth's face: the corner of one stone can stand through a tear. */
+static constexpr double FaceSpacingCm = 1.0;
+/** A beam past the cap that crosses this little of a cloth, at the horns of its rod, does not keep the rest hidden. */
+static constexpr double IgnoredFaceShare = 0.03;
 /** Additions become traceable when their owner draws them, a tick or two after the rendition changes. */
 static constexpr double ClearanceSettleSeconds = 2.0;
+/** Hangings stop being measured for the frame once this much has gone. A cloth goes on where it stopped on the
+ *  next frame (#9177); the rest wait their turn. */
+static constexpr double MeasureBudgetMs = 1.0;
+/** How often a hanging looks for new walls. */
+static constexpr float LookSeconds = 0.25f;
+/** One that has to wait looks again within this, however long the queue. */
+static constexpr double QueueSeconds = 0.5;
+/** Stone is read every few centimetres, so its highest point can stand a little prouder than any reading. */
+static constexpr double StoneSlackCm = 1.0;
+
+/** What the hangings have cost this frame, and the most they have cost in one since the last report. */
+static uint64 GClearanceFrame = 0;
+static double GClearanceFrameMs = 0.0;
+static double GClearanceWorstFrameMs = 0.0;
 
 UAcWallMountClearanceComponent::UAcWallMountClearanceComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
-	PrimaryComponentTick.TickInterval = 0.25f;
+	PrimaryComponentTick.TickInterval = LookSeconds;
 }
 
 UStaticMeshComponent* UAcWallMountClearanceComponent::GetMesh() const
@@ -69,16 +94,57 @@ static bool AcIsRemasteredWorldArt(const UWorld* World)
 	return false;
 }
 
+bool UAcWallMountClearanceComponent::IsRodHungCloth(const UStaticMesh& Mesh)
+{
+	const FString Path = Mesh.GetPathName();
+	// A banner post carries its own pole and stands away from any wall.
+	return (Path.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/TornHangings/")) && !Path.Contains(TEXT("-post/"))) ||
+		Path.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Coverings/scarlet-panel/")) ||
+		Path.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/AcademyBanner/"));
+}
+
+/** Which way along Axis (world) a cloth faces the room: away from the native wall nearer its pivot. Zero when
+ *  neither side has one, or both are as near. A long or bent room's centre can lie behind its own wall. */
+static double FindRoomSide(UPrimitiveComponent& Shell, const UStaticMeshComponent& Cloth, const FVector& Axis)
+{
+	const FVector Center(Cloth.GetComponentLocation().X, Cloth.GetComponentLocation().Y, Cloth.Bounds.Origin.Z);
+	const FVector Along = FVector::CrossProduct(FVector::ZAxisVector, Axis);
+	const FCollisionQueryParams Trace(SCENE_QUERY_STAT(AcWallClearanceSide), true);
+	double Side = 0.0;
+	for (const double Across : {-0.3, 0.0, 0.3})
+	{
+		for (const double Up : {-0.6, 0.0, 0.6})
+		{
+			const FVector Start = Center + Along * (Across * Cloth.Bounds.BoxExtent.Size2D()) + FVector::ZAxisVector * (Up * Cloth.Bounds.BoxExtent.Z);
+			double Gap[2] = {WallSearchCm, WallSearchCm};
+			for (const int32 Way : {0, 1})
+			{
+				FHitResult Hit;
+				if (Shell.LineTraceComponent(Hit, Start, Start + Axis * (Way ? WallSearchCm : -WallSearchCm), Trace))
+				{
+					Gap[Way] = Hit.Distance;
+				}
+			}
+			Side += Gap[1] - Gap[0];
+		}
+	}
+	return Side;
+}
+
 void UAcWallMountClearanceComponent::AttachCell(const AActor& Shell, TConstArrayView<TWeakObjectPtr<AActor>> Actors)
 {
-	// Only a room Remastered presents has relief to clear.
-	if (!Shell.FindComponentByClass<UAcHoltburgPresentationComponent>() || !Shell.GetRootComponent())
+	if (!Shell.GetRootComponent())
 	{
 		return;
 	}
+	// Only a room Remastered presents has relief to clear. Remastered cloth has more depth than the flat card
+	// it replaces, so the bare native wall can cut it too, and a room's dressing can arrive after its cloth.
+	const bool bDressed = Shell.FindComponentByClass<UAcHoltburgPresentationComponent>() != nullptr;
 	for (const TWeakObjectPtr<AActor>& Weak : Actors)
 	{
-		if (AActor* Actor = Weak.Get())
+		AActor* Actor = Weak.Get();
+		const UStaticMeshComponent* Mesh = Actor ? Cast<UStaticMeshComponent>(Actor->GetRootComponent()) : nullptr;
+		if (Mesh && Mesh->GetStaticMesh() && (bDressed || IsRodHungCloth(*Mesh->GetStaticMesh())))
 		{
 			AttachIfHanging(Shell, *Actor);
 		}
@@ -99,14 +165,21 @@ UAcWallMountClearanceComponent* UAcWallMountClearanceComponent::AttachIfHanging(
 	// Flat and upright: a hanging, not a crate, a table or a rug. On a wall hook, flat is enough.
 	const bool bBroad = bOnWallHook ? FMath::Max(Size[1 - Flat], Size.Z) >= 2.0 * Depth
 		: Size[1 - Flat] >= 2.0 * Depth && Size.Z >= 2.0 * Depth;
-	if (Depth > MaxHangingDepthCm || !bBroad)
+	const bool bCloth = IsRodHungCloth(*Mesh->GetStaticMesh());
+	if (Depth > (bCloth ? MaxClothDepthCm : MaxHangingDepthCm) || !bBroad)
 	{
 		return nullptr;
 	}
 	FVector Outward = FVector::ZeroVector;
 	Outward[Flat] = 1.0;
 	const FVector OutwardWorld = Mesh->GetComponentTransform().TransformVectorNoScale(Outward);
-	if (FVector::DotProduct(OutwardWorld, Shell.GetRootComponent()->Bounds.Origin - Mesh->Bounds.Origin) < 0.0)
+	UPrimitiveComponent* Walls = bCloth ? Cast<UPrimitiveComponent>(Shell.GetRootComponent()) : nullptr;
+	double Side = Walls ? FindRoomSide(*Walls, *Mesh, OutwardWorld) : 0.0;
+	if (FMath::IsNearlyZero(Side, 1.0))
+	{
+		Side = FVector::DotProduct(OutwardWorld, Shell.GetRootComponent()->Bounds.Origin - Mesh->Bounds.Origin);
+	}
+	if (Side < 0.0)
 	{
 		Outward[Flat] = -1.0;
 	}
@@ -119,6 +192,12 @@ UAcWallMountClearanceComponent* UAcWallMountClearanceComponent::AttachIfHanging(
 	}
 	UAcWallMountClearanceComponent* Clearance = NewObject<UAcWallMountClearanceComponent>(&Actor);
 	Clearance->OutwardLocal = Outward;
+	Clearance->bCloth = bCloth;
+	if (bCloth)
+	{
+		// The wind blows a cloth out into its room, never into its wall (hanging_cloth_motion.py).
+		Mesh->SetCustomPrimitiveDataFloat(WallSideData, Outward[Flat]);
+	}
 	Clearance->NativeLocation = Mesh->GetComponentLocation();
 	Actor.AddInstanceComponent(Clearance);
 	Clearance->RegisterComponent();
@@ -178,7 +257,7 @@ void UAcWallMountClearanceComponent::NotifyReliefChanged(const UPrimitiveCompone
 		return;
 	}
 	// Anything that could stand in front of a hanging's back lies within its depth plus the cap.
-	const FBox Reach = Relief.Bounds.GetBox().ExpandBy(MaxHangingDepthCm + CVarWallClearanceMaxCm.GetValueOnGameThread());
+	const FBox Reach = Relief.Bounds.GetBox().ExpandBy(MaxClothDepthCm + CVarWallClearanceMaxCm.GetValueOnGameThread());
 	for (TObjectIterator<UAcWallMountClearanceComponent> It; It; ++It)
 	{
 		const UStaticMeshComponent* Mesh = It->GetMesh();
@@ -189,11 +268,151 @@ void UAcWallMountClearanceComponent::NotifyReliefChanged(const UPrimitiveCompone
 	}
 }
 
-double UAcWallMountClearanceComponent::MeasureReliefCm() const
+UAcWallMountClearanceComponent::FWalls UAcWallMountClearanceComponent::FindWalls() const
 {
+	FWalls Found;
 	const UStaticMeshComponent* Mesh = GetMesh();
 	const UWorld* World = GetWorld();
 	if (!Mesh || !Mesh->GetStaticMesh() || !World)
+	{
+		return Found;
+	}
+	// Look no farther than the hanging's depth plus the largest push allowed.
+	const double Reach = (bCloth ? MaxClothDepthCm : MaxHangingDepthCm) + CVarWallClearanceMaxCm.GetValueOnGameThread() + 1.0;
+	const FVector Extent = Mesh->Bounds.BoxExtent + FVector(Reach);
+	TArray<FOverlapResult> Overlaps;
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(AcWallClearance), false, GetOwner());
+	World->OverlapMultiByChannel(Overlaps, Mesh->Bounds.Origin, FQuat::Identity, ECC_Camera,
+		FCollisionShape::MakeBox(Extent), Query);
+	const FName WallTag = bCloth ? FName(AcDungeonAmbientChannels::DungeonShellTag) : AuthoredReliefTag;
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		UPrimitiveComponent* Component = Overlap.GetComponent();
+		if (Component && Component->ComponentHasTag(WallTag) && Component->IsVisible() && Component->GetOwner() != GetOwner())
+		{
+			Found.AddUnique(Component);
+		}
+	}
+	if (bCloth)
+	{
+		// Much of the stone leaves the camera to the native wall behind it, so no query finds it.
+		const FBox Region(Mesh->Bounds.Origin - Extent, Mesh->Bounds.Origin + Extent);
+		UAcHoltburgPresentationComponent::ForEachDrawnAddition(*World, [this, &Region, &Found](UStaticMeshComponent& Addition)
+		{
+			if (Addition.GetOwner() != GetOwner() && Region.Intersect(Addition.Bounds.GetBox()))
+			{
+				Found.AddUnique(&Addition);
+			}
+		});
+	}
+	return Found;
+}
+
+double UAcWallMountClearanceComponent::MeasureReliefCm(const FWalls& Walls)
+{
+	if (!bCloth)
+	{
+		return MeasureBehindCm(Walls);
+	}
+	BeginHidden(Walls);
+	ReadHidden(UE_BIG_NUMBER);
+	const double Hidden = GetHiddenCm();
+	Front.Reset();
+	return Hidden;
+}
+
+TSharedRef<FAcWallReliefDepth> UAcWallMountClearanceComponent::MakeGrid() const
+{
+	const UStaticMeshComponent& Mesh = *GetMesh();
+	FTransform Native = Mesh.GetComponentTransform();
+	Native.SetLocation(NativeLocation);
+	const FVector Outward = Native.TransformVectorNoScale(OutwardLocal).GetSafeNormal();
+	const FVector Up = Native.TransformVectorNoScale(FVector::ZAxisVector).GetSafeNormal();
+	const FTransform Frame(FRotationMatrix::MakeFromYZ(Outward, Up).ToQuat(), NativeLocation);
+	const FBox Box = Mesh.GetStaticMesh()->GetBoundingBox().TransformBy(Native * Frame.Inverse());
+	// Look out past the face by the largest push.
+	const double Reach = Box.Max.Y + CVarWallClearanceMaxCm.GetValueOnGameThread() + 1.0;
+	return MakeShared<FAcWallReliefDepth>(Frame, FVector2D(Box.Min.X, Box.Min.Z), FVector2D(Box.Max.X, Box.Max.Z), FaceSpacingCm, Box.Min.Y, Reach);
+}
+
+TSharedRef<FAcWallReliefDepth> UAcWallMountClearanceComponent::FindFace() const
+{
+	using FFaceKey = TTuple<TObjectKey<UStaticMesh>, FVector, FVector>;
+	static TMap<FFaceKey, TWeakPtr<FAcWallReliefDepth>> Faces;
+	const UStaticMeshComponent& Mesh = *GetMesh();
+	TWeakPtr<FAcWallReliefDepth>& Known = Faces.FindOrAdd(FFaceKey(Mesh.GetStaticMesh(), OutwardLocal, Mesh.GetComponentScale()));
+	if (const TSharedPtr<FAcWallReliefDepth> Shared = Known.Pin())
+	{
+		return Shared.ToSharedRef();
+	}
+	FTransform Native = Mesh.GetComponentTransform();
+	Native.SetLocation(NativeLocation);
+	const TSharedRef<FAcWallReliefDepth> New = MakeGrid();
+	New->Add(Mesh, Native);
+	Known = New;
+	return New;
+}
+
+void UAcWallMountClearanceComponent::BeginHidden(const FWalls& Walls)
+{
+	Front.Reset();
+	const UStaticMeshComponent* Mesh = GetMesh();
+	if (!Mesh || !Mesh->GetStaticMesh() || Walls.IsEmpty())
+	{
+		return;
+	}
+	Face = FindFace();
+	Front = MakeGrid();
+	for (const TWeakObjectPtr<UPrimitiveComponent>& Weak : Walls)
+	{
+		if (const UStaticMeshComponent* Wall = Cast<UStaticMeshComponent>(Weak.Get()))
+		{
+			Front->Add(*Wall);
+		}
+	}
+}
+
+bool UAcWallMountClearanceComponent::ReadHidden(double UntilSeconds)
+{
+	return !Front || (Face->Read(UntilSeconds) && Front->Read(UntilSeconds));
+}
+
+double UAcWallMountClearanceComponent::GetHiddenCm() const
+{
+	if (!Front || !Face->HasRead())
+	{
+		return 0.0;
+	}
+	const double Farthest = CVarWallClearanceMaxCm.GetValueOnGameThread() - CVarWallClearanceMarginCm.GetValueOnGameThread();
+	double Hidden = 0.0;
+	double Deepest = 0.0;
+	int32 Drawn = 0;
+	int32 PastCap = 0;
+	for (int32 Index = 0; Index < Face->Num(); ++Index)
+	{
+		if (Face->GetDepth(Index) == FAcWallReliefDepth::Nothing)
+		{
+			continue;
+		}
+		++Drawn;
+		const double Behind = Front->GetDepth(Index) - Face->GetDepth(Index);
+		Deepest = FMath::Max(Deepest, Behind);
+		if (Behind > Farthest)
+		{
+			++PastCap;
+		}
+		else
+		{
+			Hidden = FMath::Max(Hidden, Behind);
+		}
+	}
+	return PastCap > IgnoredFaceShare * Drawn ? Deepest : Hidden;
+}
+
+double UAcWallMountClearanceComponent::MeasureBehindCm(const FWalls& Walls) const
+{
+	const UStaticMeshComponent* Mesh = GetMesh();
+	if (!Mesh || !Mesh->GetStaticMesh())
 	{
 		return 0.0;
 	}
@@ -209,20 +428,10 @@ double UAcWallMountClearanceComponent::MeasureReliefCm() const
 	// Look no farther in front of the back than the hanging's depth plus the largest push allowed.
 	const double ReachLocal = (Box.GetSize()[Flat] * ScaleAlong + CVarWallClearanceMaxCm.GetValueOnGameThread() + 1.0) / ScaleAlong;
 
-	// The drawn authored geometry around it: only drawn additions carry a query body (#2804).
-	TArray<FOverlapResult> Overlaps;
-	FCollisionQueryParams Query(SCENE_QUERY_STAT(AcWallClearance), false, GetOwner());
-	World->OverlapMultiByChannel(Overlaps, Mesh->Bounds.Origin, FQuat::Identity, ECC_Camera,
-		FCollisionShape::MakeBox(Mesh->Bounds.BoxExtent + FVector(ReachLocal * ScaleAlong)), Query);
 	TArray<UPrimitiveComponent*, TInlineAllocator<8>> Relief;
-	for (const FOverlapResult& Overlap : Overlaps)
+	for (const TWeakObjectPtr<UPrimitiveComponent>& Weak : Walls)
 	{
-		UPrimitiveComponent* Component = Overlap.GetComponent();
-		if (Component && Component->ComponentHasTag(AuthoredReliefTag) && Component->IsVisible() &&
-			Component->GetOwner() != GetOwner())
-		{
-			Relief.AddUnique(Component);
-		}
+		if (UPrimitiveComponent* Component = Weak.Get()) { Relief.Add(Component); }
 	}
 	if (Relief.IsEmpty())
 	{
@@ -344,24 +553,88 @@ void UAcWallMountClearanceComponent::TickComponent(float DeltaTime, ELevelTick T
 		bRemastered = bNow;
 		SettleUntilSeconds = Now + ClearanceSettleSeconds;
 	}
-	if (Now > SettleUntilSeconds)
+	if (Now > SettleUntilSeconds && !Front)
 	{
 		return;
 	}
-	LastReliefCm = bRemastered ? MeasureReliefCm() : 0.0;
+	if (bRemastered)
+	{
+		// Reading a room's stone costs milliseconds: measure once for each set of walls, and share a
+		// frame's budget out, so a hall of banners streams in without a hitch and torches do not hold it up.
+		if (GClearanceFrame != GFrameCounter)
+		{
+			GClearanceFrame = GFrameCounter;
+			GClearanceFrameMs = 0.0;
+		}
+		if (GClearanceFrameMs >= MeasureBudgetMs)
+		{
+			SettleUntilSeconds = FMath::Max(SettleUntilSeconds, Now + QueueSeconds);
+			return;
+		}
+		const double Start = FPlatformTime::Seconds();
+		const bool bGoingOn = Front.IsValid();
+		bool bNewWalls = bGoingOn;
+		if (!bGoingOn)
+		{
+			FWalls Walls = FindWalls();
+			bNewWalls = !bMeasured || Walls != Measured;
+			Measured = MoveTemp(Walls);
+			if (bNewWalls)
+			{
+				LastMeasureMs = 0.0;
+				if (bCloth)
+				{
+					BeginHidden(Measured);
+				}
+			}
+		}
+		const bool bRead = ReadHidden(Start + (MeasureBudgetMs - GClearanceFrameMs) / 1000.0);
+		if (bNewWalls && bRead)
+		{
+			LastReliefCm = bCloth ? GetHiddenCm() : MeasureBehindCm(Measured);
+			Front.Reset();
+		}
+		const double SpentMs = (FPlatformTime::Seconds() - Start) * 1000.0;
+		LastMeasureMs += bNewWalls ? SpentMs : 0.0;
+		GClearanceFrameMs += SpentMs;
+		GClearanceWorstFrameMs = FMath::Max(GClearanceWorstFrameMs, GClearanceFrameMs);
+		if (!bRead)
+		{
+			SettleUntilSeconds = FMath::Max(SettleUntilSeconds, Now + QueueSeconds);
+		}
+		if (bRead == bGoingOn)
+		{
+			// A reading under way goes on every frame.
+			SetComponentTickIntervalAndCooldown(bRead ? LookSeconds : 0.0f);
+		}
+		if (!bRead || !bNewWalls)
+		{
+			return;
+		}
+	}
+	else
+	{
+		LastReliefCm = 0.0;
+		if (Front)
+		{
+			Front.Reset();
+			SetComponentTickIntervalAndCooldown(LookSeconds);
+		}
+	}
+	bMeasured = bRemastered;
 	const double Wanted = LastReliefCm > 0.0 ? LastReliefCm + CVarWallClearanceMarginCm.GetValueOnGameThread() : 0.0;
 	if (Wanted > CVarWallClearanceMaxCm.GetValueOnGameThread())
 	{
 		if (!bOverCapReported)
 		{
-			UE_LOG(LogAcWorldStream, Warning, TEXT("[wall-clearance] %s at %s: Remastered relief stands %.1f cm in front of its back, "
+			UE_LOG(LogAcWorldStream, Warning, TEXT("[wall-clearance] %s at %s: the wall stands %.1f cm in front of it, "
 				"past ac.WallClearance.MaxCm; left in place (#3962)."), *DescribeSource(), *NativeLocation.ToCompactString(), LastReliefCm);
 			bOverCapReported = true;
 		}
 		Apply(0.0);
 		return;
 	}
-	Apply(Wanted);
+	Apply(bCloth && Wanted > 0.0 ? FMath::Min(Wanted + StoneSlackCm, static_cast<double>(CVarWallClearanceMaxCm.GetValueOnGameThread())) : Wanted);
 }
 
 void UAcWallMountClearanceComponent::OnComponentDestroyed(bool bDestroyingHierarchy)
@@ -376,6 +649,9 @@ void UAcWallMountClearanceComponent::OnComponentDestroyed(bool bDestroyingHierar
 	{
 		Apply(0.0);
 	}
+	// A room can go while its walls are still being read (#9177).
+	Front.Reset();
+	Face.Reset();
 	Super::OnComponentDestroyed(bDestroyingHierarchy);
 }
 
@@ -432,13 +708,14 @@ struct FAcWallMountClearanceReport
 			OverCap += bOverCap ? 1 : 0;
 			if (Clearance.AppliedOffsetCm > 0.0 || bOverCap)
 			{
-				UE_LOG(LogAcWorldStream, Display, TEXT("[wall-clearance] %s at %s: relief %.1f cm, moved %.1f cm%s"),
+				UE_LOG(LogAcWorldStream, Display, TEXT("[wall-clearance] %s at %s: relief %.1f cm, moved %.1f cm, measured in %.1f ms%s"),
 					*Clearance.DescribeSource(), *Clearance.NativeLocation.ToCompactString(),
-					Clearance.LastReliefCm, Clearance.AppliedOffsetCm, bOverCap ? TEXT(" (over the cap: left in place)") : TEXT(""));
+					Clearance.LastReliefCm, Clearance.AppliedOffsetCm, Clearance.LastMeasureMs, bOverCap ? TEXT(" (over the cap: left in place)") : TEXT(""));
 			}
 		}
-		UE_LOG(LogAcWorldStream, Display, TEXT("[wall-clearance] %d hanging(s) watched, %d moved, %d over the cap"),
-			Hangings, Moved, OverCap);
+		UE_LOG(LogAcWorldStream, Display, TEXT("[wall-clearance] %d hanging(s) watched, %d moved, %d over the cap, at most %.1f ms in one frame since the last report"),
+			Hangings, Moved, OverCap, GClearanceWorstFrameMs);
+		GClearanceWorstFrameMs = 0.0;
 	}
 };
 

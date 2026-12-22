@@ -34,7 +34,7 @@ public sealed partial class ChannelInstaller
                     {
                         await FetchVerifiedAsync(source, file, partial, meter, ct);
                     }
-                    File.Move(partial, path, overwrite: true);
+                    ReplaceName(partial, path);
                     return;
                 }
                 catch (Exception exception) when (!ct.IsCancellationRequested

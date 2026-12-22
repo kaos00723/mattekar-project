@@ -9,12 +9,11 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
-import os
-import tempfile
 import time
 from functools import lru_cache
 from pathlib import Path
 
+from tools.rendition import strict_json
 from tools.rendition.activation_v1 import remove_name, replace_name
 
 EXPORT_CACHE_SCHEMA = 1
@@ -173,31 +172,23 @@ def _load_export_cache(path):
 
 
 def _write_export_cache(path, entries):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = (json.dumps({"schema": EXPORT_CACHE_SCHEMA, "entries": entries},
-                          sort_keys=True, indent=1) + "\n").encode("utf-8")
-    handle, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(handle, "wb") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    except BaseException:
-        try:
-            os.unlink(temporary)
-        except FileNotFoundError:
-            pass
-        raise
+    # The shared atomic writer retries the replace while a scanner or indexer holds the file (#9055).
+    strict_json.manifest_io().write_json_atomic(
+        str(path), {"schema": EXPORT_CACHE_SCHEMA, "entries": entries},
+        indent=1, sort_keys=True, trailing_newline=True, encoding="utf-8", newline="\n")
 
 
 def _output_stats(outputs):
+    """Each output's size and mtime, or None (a cache miss) when one is missing, empty or cannot be
+    examined by this account."""
     stats = []
     for path in outputs:
-        if not path.is_file():
+        try:
+            if not path.is_file():
+                return None
+            stat = path.stat()
+        except OSError:
             return None
-        stat = path.stat()
         if stat.st_size == 0:
             return None
         # Size + mtime catches ordinary replacement/corruption while keeping hit validation O(file-count)
@@ -299,7 +290,14 @@ def _set_aside_outputs(outputs) -> dict[Path, Path]:
         if prior.is_file():
             remove_name(output, missing_ok=True)
         elif output.is_file():
-            os.replace(output, prior)
+            try:
+                replace_name(output, prior)
+            except OSError as error:
+                # Keeping the old file only lets an identical re-export put it back; without a
+                # prior the name is just cleared and regenerated (#9055).
+                print(f"[cookless] {output} cannot be set aside ({error}); regenerating it", flush=True)
+                remove_name(output, missing_ok=True)
+                continue
         else:
             remove_name(output, missing_ok=True)
             continue

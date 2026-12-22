@@ -138,6 +138,7 @@ namespace AcCore
 			{
 				Remove(Id);
 			}
+			EtherealChecks.erase(Id);
 			return;
 		}
 		const FPhysicsDesc& Physics = Object->Physics;
@@ -165,6 +166,18 @@ namespace AcCore
 		if (bMoved)
 		{
 			Entry->second.Order = NextOrder++;
+		}
+		// #9103: retail's set_ethereal(0) leaves an object ethereal while anything stands in it, and its next
+		// updates try again. Both ways a door closes reach here: the close animation's Ethereal hook (GDLE) and
+		// the server's SetState (ACE). Retail checks only the first; checking both keeps an ACE door that turns
+		// solid before its hook from trapping whoever stands in it.
+		if (!IsSolidResidentObject(Source.State))
+		{
+			EtherealChecks.erase(Id);
+		}
+		else if (!bNew && !IsSolidResidentObject(Entry->second.Source.State))
+		{
+			EtherealChecks.insert(Id);
 		}
 		Entry->second.Source = std::move(Source);
 		if (bPopulated && (bMoved || bSolidChanged))
@@ -262,7 +275,8 @@ namespace AcCore
 	void FResidentObjectCollision::Install(uint64_t Key, const FSource& Source, bool bStatic, bool bMoved)
 	{
 		using namespace TransitionGeometry;
-		const bool bSolid = IsSolidResidentObject(Source.State);
+		const bool bSolid = IsSolidResidentObject(Source.State) &&
+			(bStatic || !EtherealChecks.count(static_cast<uint32_t>(Key)));
 		if (!bMoved)
 		{
 			const auto Found = Shadows.find(Key);
@@ -468,8 +482,98 @@ namespace AcCore
 		Flush();
 	}
 
+	bool FResidentObjectCollision::IsOccupied(uint64_t Key, const std::optional<FResidentOccupant>& Occupant)
+	{
+		// Retail ethereal_check_for_collisions: walk the object's shadow cells and ask each other object there, not
+		// static and not parented (a parented object has no live entry), whether its own spheres where it stands
+		// overlap this one as solid (CObjCell::check_collisions, CPhysicsObj::check_collision).
+		const auto Shadow = Shadows.find(Key);
+		if (Shadow == Shadows.end())
+		{
+			return false;
+		}
+		const FTransitionCollisionObject& Target = Shadow->second.Collision;
+		if (Occupant && Occupant->ObjectId && Occupant->ObjectId != Key &&!Live.count(Occupant->ObjectId) &&
+			World->OverlapsObject(Target, Occupant->Position, Occupant->Sphere, Occupant->SecondarySphere))
+		{
+			return true;
+		}
+		std::set<uint32_t> Asked;
+		for (const uint32_t Cell : Shadow->second.Cells)
+		{
+			const auto Entries = CellShadows.find(Cell);
+			if (Entries == CellShadows.end())
+			{
+				continue;
+			}
+			for (const uint64_t Other : Entries->second)
+			{
+				if (Other == Key || (Other >> 32) != 0 || !Asked.insert(static_cast<uint32_t>(Other)).second)
+				{
+					continue;
+				}
+				const auto Body = Live.find(static_cast<uint32_t>(Other));
+				if (Body == Live.end() || (Body->second.Source.State & Static))
+				{
+					continue;
+				}
+				const FSource& Mover = Body->second.Source;
+				const FDatSetup* Setup = FindSetup(Mover.ModelId);
+				if (!Setup || Setup->Spheres.empty())
+				{
+					continue;
+				}
+				const auto Oriented = [&Mover](const FDatSphere& Sphere)
+				{
+					return FDatSphere{ObjectFrame::Rotate(Mover.Position, ObjectFrame::ScaleVector(Sphere.Center, Mover.Scale)),
+						Sphere.Radius * Mover.Scale};
+				};
+				const std::optional<FDatSphere> Secondary = Setup->Spheres.size() > 1
+					? std::optional<FDatSphere>(Oriented(Setup->Spheres[1])) : std::nullopt;
+				if (World->OverlapsObject(Target, {Mover.CellId, Mover.Position.Origin}, Oriented(Setup->Spheres[0]),
+					Secondary))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	void FResidentObjectCollision::SettleEtherealChecks()
+	{
+		if (EtherealChecks.empty())
+		{
+			return;
+		}
+		std::optional<FResidentOccupant> Occupant;
+		if (FindOccupant)
+		{
+			Occupant = FindOccupant();
+			if (!Occupant)
+			{
+				// The occupant's body is not known yet (before the local player's first placement): it may stand in
+				// any of these, so none turns solid until it is.
+				return;
+			}
+		}
+		for (auto Check = EtherealChecks.begin(); Check != EtherealChecks.end();)
+		{
+			const auto Shadow = Shadows.find(*Check);
+			if (Shadow == Shadows.end() || IsOccupied(*Check, Occupant))
+			{
+				++Check;
+				continue;
+			}
+			Shadow->second.bSolid = true;
+			DirtyCells.insert(Shadow->second.Cells.begin(), Shadow->second.Cells.end());
+			Check = EtherealChecks.erase(Check);
+		}
+	}
+
 	bool FResidentObjectCollision::Flush(uint32_t WatchCell)
 	{
+		SettleEtherealChecks();
 		const bool bWatchCellChanged = DirtyCells.count(WatchCell) != 0;
 		// Part animation updates the current shapes without changing shadow order or invalidating saved slides.
 		DirtyCells.merge(AnimatedCells);

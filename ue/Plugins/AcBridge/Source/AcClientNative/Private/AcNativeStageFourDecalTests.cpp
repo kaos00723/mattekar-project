@@ -66,6 +66,26 @@ bool FAcNativeDecalSelectionTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #9032: each request took two 25 ms waits with a quiet socket, so a burst of plugin actions held up every plugin.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeDecalBurstTest,
+	"Mattekar.NativeCore.Gameplay.DecalBurst", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeDecalBurstTest::RunTest(const FString& Parameters)
+{
+	using Access = FAcNativeRouteTestAccess;
+	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker();
+	if (!TestTrue(TEXT("the pipe opens"), Access::OpenDecalSelection(*Worker)))
+	{
+		return false;
+	}
+	constexpr int32 Requests = 40;
+	const double Seconds = Access::TimeDecalBurst(*Worker, Requests);
+	AddInfo(FString::Printf(TEXT("%d requests took %.0f ms"), Requests, Seconds * 1000.0));
+	TestTrue(TEXT("every request is answered"), Seconds >= 0.0);
+	TestTrue(TEXT("a burst takes far less than a full wait for each request"), Seconds < Requests * 0.0125);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeDecalAppraiseTest,
 	"Mattekar.NativeCore.Gameplay.DecalAppraise", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

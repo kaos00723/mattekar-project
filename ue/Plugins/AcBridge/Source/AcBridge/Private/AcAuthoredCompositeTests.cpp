@@ -44,6 +44,16 @@ bool FAcAuthoredCompositeTest::RunTest(const FString& Parameters)
 	FAcRuntimeRigidRigData Unroled;
 	Unroled.Parts.Add(MakePart(0x01002881, FVector3f::ZeroVector, FVector3f(1.f)));
 	TestFalse(TEXT("A table of kitless parts stays merged"), UAcAuthoredCompositeComponent::HasRoledPart(Unroled));
+	// #9114: World Art stands inside a composite only for an opted-in part. The cone is, beside a retail crystal;
+	// the table sprig has a remaster of its own but nobody has looked at it on its table.
+	FAcRuntimeRigidRigData Platform;
+	Platform.Parts.Add(MakePart(0x01004D3B, FVector3f::ZeroVector, FVector3f(1.f)));
+	Platform.Parts.Add(MakePart(0x01002881, FVector3f(0, 0, -300), FVector3f(1.f)));
+	TestTrue(TEXT("An opted-in World Art part splits its Setup"), UAcAuthoredCompositeComponent::HasRoledPart(Platform));
+	FAcRuntimeRigidRigData Sprig;
+	Sprig.Parts.Add(MakePart(0x01003694, FVector3f::ZeroVector, FVector3f(1.f)));
+	Sprig.Parts.Add(MakePart(0x01003693, FVector3f(0, 0, 80), FVector3f(1.f)));
+	TestFalse(TEXT("A bound part that is not opted in stays merged"), UAcAuthoredCompositeComponent::HasRoledPart(Sprig));
 
 	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
 	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));

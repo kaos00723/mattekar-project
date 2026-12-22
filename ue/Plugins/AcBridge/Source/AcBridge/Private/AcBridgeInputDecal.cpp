@@ -230,6 +230,14 @@ void UAcBridgeInput::RecomputeDecalButtons()
 	}
 	if (DecalButtonMask != PreviousButtons)
 	{
+		if (IsUnpublishedHeldMotionRepress(DecalButtonMask))
+		{
+			// A plugin re-presses a held motion key as key-up then key-down (Virindi Tank every ~0.5 s while it steers);
+			// retail's message pump handles both in one pass, so the motion never stops. Drop the unpublished release
+			// rather than publish a frame that stops the turn (#9102).
+			DecalMovementTransitions.Pop(EAllowShrinking::No);
+			return;
+		}
 		if (DecalMovementTransitions.Num() == AcDecal::PostedKeyCapacity)
 		{
 			UE_LOG(LogAcBridgeInput, Warning, TEXT("Decal movement input overflow; releasing plugin keys"));
@@ -238,6 +246,25 @@ void UAcBridgeInput::RecomputeDecalButtons()
 		}
 		DecalMovementTransitions.Add(DecalButtonMask);
 	}
+}
+
+bool UAcBridgeInput::IsUnpublishedHeldMotionRepress(uint32 Buttons) const
+{
+	// Only held motion: a jump or an attack acts on its release, so its up/down pair must stay two edges.
+	constexpr uint32 HeldMotionButtons = AC_IN_FORWARD | AC_IN_BACKWARD | AC_IN_TURN_LEFT | AC_IN_TURN_RIGHT |
+		AC_IN_STRAFE_LEFT | AC_IN_STRAFE_RIGHT | AC_IN_RUN;
+	if (DecalMovementTransitions.IsEmpty())
+	{
+		return false;
+	}
+	const uint32 Release = DecalMovementTransitions.Last();
+	const uint32 BeforeRelease = DecalMovementTransitions.Num() > 1
+		? DecalMovementTransitions[DecalMovementTransitions.Num() - 2]
+		: PublishedDecalButtonMask;
+	const uint32 Released = BeforeRelease & ~Release;
+	// The last pending transition only released held motion, and this one restores exactly what it released.
+	return Released != 0 && (Release & ~BeforeRelease) == 0 && (Released & ~HeldMotionButtons) == 0 &&
+		Buttons == BeforeRelease;
 }
 
 uint32 UAcBridgeInput::TakeDecalMovementButtons()

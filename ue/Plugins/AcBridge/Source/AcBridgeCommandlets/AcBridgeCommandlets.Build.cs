@@ -18,6 +18,7 @@ public class AcBridgeCommandlets : ModuleRules
 			"RHI",
 			"UnrealEd",
 			"MaterialEditor",
+			"MaterialShaderQualitySettings", // issue #9019: the shader guard asks which qualities the platform keeps
 			"AssetRegistry",
 			"DataValidation", // issue #2770: the world-material weather rule on save
 			"PythonScriptPlugin", // issue #4591: the save hook runs authored_surface_tiers.py

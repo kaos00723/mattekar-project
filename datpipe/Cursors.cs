@@ -117,8 +117,7 @@ internal static class Cursors
         }
         finally
         {
-            if (Directory.Exists(decodeRoot))
-                Directory.Delete(decodeRoot, recursive: true);
+            FileReplace.TryDelete(decodeRoot);
         }
 
         var variants = new List<object>();

@@ -12,7 +12,7 @@ namespace AcCore
 	AC_CORE_API bool LoadPlayerSpellDat(const std::filesystem::path& DatDirectory, FSpellDat& OutDat);
 	AC_CORE_API std::optional<FSpellTargetFacts> FindSpellTarget(const FShadowState& World, uint32_t Selection);
 
-	// Spellbook and quickslot entry points require a learned spell before applying the by-ID rules.
-	AC_CORE_API FSpellCastDecision PlanKnownSpellCast(const FSpellDat& Dat, const FShadowState& World,
+	// The by-ID rules for any spell in the installed tables: as in retail, the server refuses one the player has not learned.
+	AC_CORE_API FSpellCastDecision PlanSpellCast(const FSpellDat& Dat, const FShadowState& World,
 		uint32_t SpellId, uint32_t Selection, std::string_view AccountName);
 }

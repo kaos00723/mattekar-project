@@ -10,7 +10,7 @@ import unreal
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 from preview_holtburg_tavern_patch import material as timber_material
-from preview_iron_chandelier import material as chandelier_material
+from material_graph_edit import placement_draw
 
 spec=importlib.util.spec_from_file_location('store_railing_core',HERE/'preview_tavern_tableware.py')
 core=importlib.util.module_from_spec(spec);spec.loader.exec_module(core)
@@ -25,11 +25,18 @@ SOURCE=None
 
 
 def material(role):
-    if role!='oak':return chandelier_material('iron' if role=='iron' else 'edge')
+    if role!='oak':
+        def rubbed(mat,bindings):
+            pigment=bindings['Vertex'][0]
+            bindings.update(Rub=(pigment,'R'),Low=(pigment,'G'),Rivet=(pigment,'B'),Draw=placement_draw(mat),
+                            NormalWS=unreal.MaterialEditingLibrary.create_material_expression(
+                                mat,unreal.MaterialExpressionVertexNormalWS))
+        return timber_material({},SOURCE/'iron.hlsl',0,model_space=True,bind=rubbed)
     prefix='/Game/Mattekar/Rendition/Holtburg/Tavern/T_Board_wall_'
     maps={'wall':{c:unreal.load_asset(prefix+c) for c in ('base','normal','orm')}}
     if not all(maps['wall'].values()):raise RuntimeError('Missing shared oak maps')
-    return timber_material(maps,SOURCE/'oak.hlsl',0)
+    return timber_material(maps,SOURCE/'oak.hlsl',0,
+                           bind=lambda mat,bindings:bindings.update(Draw=placement_draw(mat)))
 
 
 def restore():

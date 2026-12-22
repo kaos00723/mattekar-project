@@ -16,9 +16,12 @@ namespace AcCore
 	static constexpr uint8_t InboundDirection = 1;
 	static constexpr uint8_t OutboundDirection = 2;
 	// A local notice (shared/include/ac_decal_action_channel.h, FNotice): two words, kind and object. Kind 1
-	// is a vendor close; the others are chat offers, which are never state.
+	// is a vendor close and kinds 6 and 7 an object's simulated ethereal bit; the others are chat offers, which
+	// are never state.
 	static constexpr uint8_t NoticeDirection = 3;
 	static constexpr uint32_t VendorClosedNotice = 1;
+	static constexpr uint32_t ObjectEtherealNotice = 6;
+	static constexpr uint32_t ObjectSolidNotice = 7;
 	// A record's size framed as a ring record: a 24-byte header and the payload padded to 8.
 	static constexpr size_t RecordHeaderBytes = 24;
 
@@ -273,7 +276,11 @@ namespace AcCore
 			}
 			else if constexpr (std::is_same_v<PayloadType, FPrivateQualityUpdate>)
 			{
-				Keyed(EKey::PrivateQuality, static_cast<uint32_t>(Payload.Type), Payload.Key);
+				if (Payload.ObjectId)
+				{
+					Entry.ObjectId = *Payload.ObjectId;
+				}
+				Keyed(EKey::PrivateQuality, static_cast<uint32_t>(Payload.Type), Payload.Key, Payload.ObjectId.value_or(0));
 				Stamped(Payload.Timestamp);
 			}
 			else if constexpr (std::is_same_v<PayloadType, FInventoryEvent>)
@@ -447,6 +454,18 @@ namespace AcCore
 			return;
 		}
 		std::memcpy(Words, Bytes.data(), sizeof(Words));
+		if ((Words[0] == ObjectEtherealNotice || Words[0] == ObjectSolidNotice) && Words[1])
+		{
+			// The sidecar holds the latest for the object it has; the object's removal or a new instance drops it.
+			if (Instances.count(Words[1]))
+			{
+				Entry.ObjectId = Words[1];
+				Entry.bKeyed = true;
+				Entry.Key = FKey{EKey::Ethereal, Words[1], 0, 0};
+				Add(std::move(Entry));
+			}
+			return;
+		}
 		if (Words[0] != VendorClosedNotice || !Words[1] || Words[1] != VendorId)
 		{
 			return;
@@ -636,15 +655,16 @@ namespace AcCore
 
 	void FDecalReplayLog::RefreshObject(uint32_t ObjectId)
 	{
-		// A refresh replaces the object's description, position and stack; its placement, appraisal and
-		// quality changes survive.
+		// A refresh replaces the object's description, position and stack; its placement, appraisal, quality
+		// changes and simulated ethereal bit survive.
 		std::vector<FIterator> Superseded;
 		const auto Range = ByObject.equal_range(ObjectId);
 		for (auto It = Range.first; It != Range.second; ++It)
 		{
 			const FEntry& Entry = *It->second;
 			const EKey Kind = std::get<0>(Entry.Key);
-			if (!Entry.bKeyed || (Kind != EKey::Placement && Kind != EKey::Appraisal && Kind != EKey::QualityDelta))
+			if (!Entry.bKeyed || (Kind != EKey::Placement && Kind != EKey::Appraisal && Kind != EKey::QualityDelta &&
+				Kind != EKey::Ethereal))
 			{
 				Superseded.push_back(It->second);
 			}

@@ -69,13 +69,14 @@ DIRECTION = {
         "with fine dry edges and pigment worn through along raised threads. No writing. The narrow dark side "
         "bindings and lacquered rods are separate from this painting. Leave the corners clear."),
     'round': (
-        "A desert market shopkeeper's hand-painted trade emblem. A square texture cropped in game to a perfect "
-        "circle inscribed in the square. Ignore the cyan corners and dark outer border. Extend the same warm "
-        "ochre-orange painted wood to all four edges with no rim or margin, no circle outline. Fine worn grain "
-        "and tiny drying cracks as in the reference. Repaint the symbol in bold dark umber brush strokes with "
-        "the same colours and negative spaces. Strong graphic silhouette readable at street distance, simple "
-        "folk art with subtle dry-brush skips, scuffed paint and nuanced pigment. No lettering or extra ornaments. "
-        "Fit every stroke inside a centred circle 92 percent of image width."),
+        "One round hand-painted wooden shop sign from a desert bazaar, square-on in flat light. The painted disc is "
+        "centred with its radius 45 percent of the image width. A chipped near-black rim runs round it, and outside "
+        "that is plain dark brown. Trace the reference: every element keeps its place, size and thickness, and its "
+        "pixel steps become one smooth brushed edge. The ground is half of the picture. Fine dark cracks split old "
+        "burnt-orange ochre into large plates, about a third of them bleached to dusty mustard or chalky tan, with "
+        "rusty stain and lost flakes along the cracks. Follow the reference's own crack layout, across the symbol "
+        "too. The symbol is matte old umber, worn thin and patchy but bold enough to read from across the street. "
+        "Never a clean even ground, never glowing orange. No lettering or extra ornaments."),
     'scroll': (
         "The sign: the name panel of a hanging parchment scroll in a fantasy town portal hall -- the destination's "
         "name centred on warm aged parchment in an ornate calligraphic script with swashy capitals and tendril "

@@ -500,9 +500,8 @@ internal static class CharacterPresentationInventory
         object value,
         string label = "character presentation report")
     {
-        string temporary = path + ".tmp";
-        File.WriteAllBytes(temporary, CanonicalJsonBytes(value, label));
-        File.Move(temporary, path, overwrite: true);
+        byte[] bytes = CanonicalJsonBytes(value, label);
+        FileReplace.WriteAtomic(path, temporary => File.WriteAllBytes(temporary, bytes));
     }
 
     internal static byte[] CanonicalJsonBytes(

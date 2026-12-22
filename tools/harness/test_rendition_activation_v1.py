@@ -586,6 +586,43 @@ class LocalActivationTests(unittest.TestCase):
                         with activation.exclusive_install_lock(local):
                             self.fail("a second activator acquired install.lock")
 
+    @unittest.skipUnless(os.name == "nt", "Windows ACLs")
+    def test_an_install_lock_this_account_cannot_open_says_so(self):
+        # #9056: an administrator-owned install.lock is not "in use"; waiting would never help.
+        with tempfile.TemporaryDirectory() as temporary:
+            local = Path(temporary) / "Local"
+            local.mkdir()
+            lock = local / activation.LOCK_NAME
+            lock.write_bytes(b"")
+            account = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
+            subprocess.run(["icacls", str(lock), "/deny", f"{account}:(WD,AD,WEA,WA)"],
+                           check=True, capture_output=True)
+            try:
+                with self.assertRaisesRegex(activation.ActivationError, "not accessible to this account"):
+                    with activation.exclusive_install_lock(local):
+                        self.fail("acquired a lock this account cannot write")
+            finally:
+                subprocess.run(["icacls", str(lock), "/reset"], capture_output=True)
+
+    @unittest.skipUnless(os.name == "nt", "Windows sharing")
+    def test_a_replace_waits_out_a_briefly_held_destination(self):
+        # #9056: a scanner holding the just-published file fails a single-shot rename.
+        import threading
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "active.json"
+            destination.write_bytes(b"old")
+            source = Path(temporary) / "fresh.tmp"
+            source.write_bytes(b"new")
+            holder = open(destination, "rb")  # shares read and write, not delete: blocks a rename
+            release = threading.Timer(0.15, holder.close)
+            release.start()
+            try:
+                activation._replace_write_through(source, destination)
+            finally:
+                release.join()
+                holder.close()
+            self.assertEqual(destination.read_bytes(), b"new")
+
     def test_dangling_active_pointer_requires_repair(self):
         with tempfile.TemporaryDirectory() as temporary:
             local = Path(temporary) / "Local"

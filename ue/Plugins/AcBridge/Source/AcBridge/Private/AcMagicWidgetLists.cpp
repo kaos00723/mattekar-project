@@ -767,8 +767,13 @@ void UAcMagicWidget::HandlePinClicked()
 
 bool UAcMagicWidget::PassesSpellFilters(const FAcMagicSpellValue& Spell) const
 {
+	// A level or school with no check box (level IX, a custom server's own) cannot be hidden, so it always shows (#9042).
+	const bool bSchoolShown = Spell.School < 1 || Spell.School > AcMagicWidgetParts::SchoolCount ||
+		EnabledSchools.Contains(Spell.School);
+	const bool bLevelShown = Spell.Level < 1 || Spell.Level > AcMagicWidgetParts::LevelCount ||
+		EnabledLevels.Contains(Spell.Level);
 	// The search matches the spell's line too: "frost bolt" finds Icy Torment, Frost Bolt VII.
-	return EnabledSchools.Contains(Spell.School) && EnabledLevels.Contains(Spell.Level) &&
+	return bSchoolShown && bLevelShown &&
 		(SearchText.IsEmpty() || Spell.Name.Contains(SearchText, ESearchCase::IgnoreCase) ||
 			Spell.LineName.Contains(SearchText, ESearchCase::IgnoreCase));
 }

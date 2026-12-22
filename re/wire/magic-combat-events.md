@@ -70,8 +70,8 @@ terminal NUL, preserves other bytes and requires all padding bytes.
 |---|---|---|---|
 | 0x01A7 | AttackDone | u32 error/status word | `0x55C4FA` -> `0x56D250` |
 | 0x01B8 | CommenceAttack | empty | `0x55C51E` -> `0x56BA60` |
-| 0x01B1 | AttackerNotification | packed defender name, u32 damage type, f64 health fraction, i32 damage amount, i32 critical word, u32 attack conditions | `0x55C535` -> `0x56C160` |
-| 0x01B2 | DefenderNotification | packed attacker name, u32 damage type, f64 health fraction, i32 damage amount, i32 hit part, i32 critical word, u32 attack conditions | `0x55C5E2` -> `0x56D670` |
+| 0x01B1 | AttackerNotification | packed defender name, u32 damage type, f64 damage fraction, i32 damage amount, i32 critical word, u32 attack conditions | `0x55C535` -> `0x56C160` |
+| 0x01B2 | DefenderNotification | packed attacker name, u32 damage type, f64 damage fraction, i32 damage amount, i32 hit part, i32 critical word, u32 attack conditions | `0x55C5E2` -> `0x56D670` |
 | 0x01B3 | EvasionAttackerNotification | packed defender name | `0x55C6EB` -> `0x56D4F0` |
 | 0x01B4 | EvasionDefenderNotification | packed attacker name | `0x55C6A4` -> `0x56D370` |
 | 0x019E | PlayerDeath | packed message | `0x55C78F` -> `0x56D070` |

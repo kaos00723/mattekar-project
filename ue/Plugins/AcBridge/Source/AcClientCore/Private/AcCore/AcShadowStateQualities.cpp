@@ -1,6 +1,7 @@
 #include "AcCore/AcShadowState.h"
 #include "AcShadowStateConstants.h"
 
+#include <algorithm>
 #include <limits>
 #include <utility>
 
@@ -196,7 +197,8 @@ namespace AcCore
 
 	void FShadowState::ApplyQuality(const FPrivateQualityUpdate& Update, FInboundMessageType Source)
 	{
-		if (!Qualities)
+		// Retail keeps these stats only for an object whose qualities it has: the player.
+		if (!Qualities || Update.ObjectId.value_or(PlayerId) != PlayerId)
 		{
 			return;
 		}
@@ -204,11 +206,11 @@ namespace AcCore
 		Type RecordType = Update.Type;
 		switch (RecordType)
 		{
-		case Type::SkillRanks:
+		case Type::SkillLevel:
 		case Type::SkillClass:
 			RecordType = Type::Skill;
 			break;
-		case Type::AttributeRanks:
+		case Type::AttributeLevel:
 			RecordType = Type::Attribute;
 			break;
 		case Type::VitalLevel:
@@ -258,26 +260,38 @@ namespace AcCore
 		case Type::Skill:
 			Qualities->Skills.Entries.insert_or_assign(Key, std::get<FPlayerDescriptionSkill>(Update.Value));
 			break;
-		case Type::SkillRanks:
-			Qualities->Skills.Entries[Key].WireRanks = static_cast<uint16_t>(std::get<uint32_t>(Update.Value));
+		case Type::SkillLevel:
+		{
+			// CACQualities::SetSkillLevel sets the initial level and leaves the invested ranks. A record
+			// whose version word is zero holds its start as experience, so that moves to the experience first.
+			FPlayerDescriptionSkill& Skill = Qualities->Skills.Entries[Key];
+			if (!Skill.WireVersion)
+			{
+				Skill.WireExperienceSpent += std::min(Skill.WireInitialLevel,
+					std::numeric_limits<uint32_t>::max() - Skill.WireExperienceSpent);
+				Skill.WireVersion = 1;
+			}
+			Skill.WireInitialLevel = std::get<uint32_t>(Update.Value);
 			break;
+		}
 		case Type::SkillClass:
 			Qualities->Skills.Entries[Key].AdvancementClass = std::get<uint32_t>(Update.Value);
 			break;
 		case Type::Attribute:
-		case Type::AttributeRanks:
+		case Type::AttributeLevel:
 			if (Key >= 1 && Key <= Attributes.Attributes.size())
 			{
 				FPlayerDescriptionAttribute& Attribute = Attributes.Attributes[Key - 1];
 				if (Update.Type == Type::Attribute)
 				{
 					Attribute = std::get<FPlayerDescriptionAttribute>(Update.Value);
-					Attributes.WireMask |= 1u << (Key - 1);
 				}
 				else
 				{
-					Attribute.Ranks = std::get<uint32_t>(Update.Value);
+					// AttributeCache::SetAttribute sets the initial level, adding a missing attribute.
+					Attribute.InitialLevel = std::get<uint32_t>(Update.Value);
 				}
+				Attributes.WireMask |= 1u << (Key - 1);
 			}
 			break;
 		case Type::Vital:

@@ -20,6 +20,7 @@
 #include "Engine/GameInstance.h"
 #include "MattekarSettingsSubsystem.h"
 #include "AcBridgeLog.h"
+#include "AcCore/AcInventoryEvents.h"
 #include "AcInventoryDragOperation.h"
 #include "AcExternalInventoryDragOperation.h"
 #include "AcInventoryWidget.h"
@@ -200,7 +201,7 @@ bool UAcInventoryDomain::SubmitVendorSide(bool bSell)
 		StepLines.Add(Entry);
 		if (Entry.Iid <= 0 || Entry.Iid > UINT32_MAX ||
 			Entry.Wcid <= 0 || Entry.Wcid > UINT32_MAX ||
-			Entry.Quantity <= 0 || Entry.Quantity > AcVendorMaxLineQuantity ||
+			Entry.Quantity <= 0 || Entry.Quantity > (bSell && bNative ? AcCore::MaxVendorOrderAmount : AcVendorMaxLineQuantity) ||
 			Entry.UnitPrice <= 0 || Entry.UnitPrice > UINT32_MAX)
 		{
 			return NotSent(TEXT("a line's id, class, quantity or unit price is out of range"), Entry.Iid);
@@ -601,14 +602,6 @@ bool UAcInventoryDomain::UseItem(int64 Iid)
 		FAcUiInventoryItem Item;
 		if (Model != nullptr && Model->FindItem(Iid, Item) && AcTargetedUse::NeedsTarget(Item))
 		{
-			// F3b: a bag short of its units can only be refused (the server's "The material is not complete!"),
-			// so say so now instead of asking for a target first, as retail does.
-			if (AcTargetedUse::IsIncompleteSalvage(Item))
-			{
-				Notify(AcInventoryHelpers::IncompleteSalvageText(Item));
-				// Handled: the line says why (a caller's generic "can't be used" would hide it).
-				return true;
-			}
 			return TargetedUse->Begin(Iid);
 		}
 	}

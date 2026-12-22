@@ -144,6 +144,38 @@ static void TestGameplayArchive()
 	assert(EncodeGameplayOptionsArchive(Archive).empty());
 }
 
+// One string variable of each allocation type. The formatted ones (3, 5 and 7) end with a grouping and a base.
+static void TestGameplayArchiveVariables()
+{
+	const auto Message = Bytes(
+		2u, uint8_t{2}, uint8_t{1}, 0x321u, 0xd4u, uint8_t{0}, 0x1234u, 0x23000001u, uint8_t{0}, uint8_t{2}, uint8_t{7},
+		1u, uint16_t{1}, uint16_t{1}, 11u, uint8_t{0}, 0x5678u, 0x23000002u, uint8_t{0}, uint8_t{0}, uint8_t{0},
+		2u, uint16_t{2}, uint16_t{2}, 12u, 1.5, uint16_t{3},
+		3u, uint16_t{3}, uint16_t{3}, 13u, -2.5, uint16_t{4}, uint8_t{1}, uint16_t{10},
+		4u, uint16_t{4}, uint16_t{4}, 14u, int64_t{-4},
+		5u, uint16_t{5}, uint16_t{5}, 15u, int64_t{-5}, uint8_t{1}, uint16_t{10},
+		6u, uint16_t{6}, uint16_t{6}, 16u, uint64_t{6},
+		7u, uint16_t{7}, uint16_t{7}, 17u, uint64_t{0xf000000000000007u}, uint8_t{1}, uint16_t{16});
+	FPlayerDescriptionGameplayOptions Archive{};
+	size_t Consumed = 0;
+	for (size_t Size = 0; Size < Message.size(); ++Size)
+	{
+		assert(!DecodeGameplayOptionsArchive(Message.data(), Size, Archive, Consumed));
+	}
+	assert(DecodeGameplayOptionsArchive(Message.data(), Message.size(), Archive, Consumed) && Consumed == Message.size());
+	const auto& Variables = std::get<FPlayerDescriptionStringInfo>(Archive.Properties.Entries.front().Value).Variables;
+	assert(Variables.size() == 7);
+	assert(std::get<FPlayerDescriptionStringInfo>(Variables[0].Value).StringId == 0x5678u);
+	assert(std::get<double>(Variables[1].Value) == 1.5 && Variables[1].Precision == 3);
+	assert(std::get<double>(Variables[2].Value) == -2.5 && Variables[2].WireGrouping == 1 && Variables[2].Base == 10);
+	assert(std::get<int64_t>(Variables[3].Value) == -4);
+	assert(std::get<int64_t>(Variables[4].Value) == -5 && Variables[4].WireGrouping == 1 && Variables[4].Base == 10);
+	assert(std::get<uint64_t>(Variables[5].Value) == 6);
+	assert(std::get<uint64_t>(Variables[6].Value) == 0xf000000000000007u);
+	assert(Variables[6].WireGrouping == 1 && Variables[6].Base == 16);
+	assert(EncodeGameplayOptionsArchive(Archive) == Message);
+}
+
 static void TestOptionRules()
 {
 	FPlayerDescriptionOptions Initial{};
@@ -440,6 +472,7 @@ int main()
 {
 	TestActionWire();
 	TestGameplayArchive();
+	TestGameplayArchiveVariables();
 	TestOptionRules();
 	TestFellowshipAutoAccept();
 	TestOptionPreview();

@@ -44,6 +44,15 @@ for validation, appearance composition and server messages. Page and unsent name
 including an explicitly empty name, belong to the native pre-world domain so a
 presentation switch cannot discard them. Beginning a fresh draft resets both.
 
+Retail's creator checks only for an empty name when it finishes (`DoFinish`, `0x4E9E00`).
+`ACCharGenResult::VerifyCharacterGenerationResult` (`0x5C89D0`), with its heritage, gender and
+list bounds, has no caller in the client beyond a wrapper (`0x5C90C0`) that only a virtual table
+names, so those checks are the server's. A list the DAT leaves empty is held as -1
+(`CharGenState::ConstrainAllByGender`, `0x5C6B60`). A clothing table is loaded only when its style
+is worn, and a style without one shows uncoloured (`CharGenState::StoreColorInformation`,
+`0x5C54B0`). A setup its clothing table doesn't list wears another body's entry
+(`ClothingTable::BuildObjDesc`, `0x5A89B0`).
+
 G switches views outside name entry. Inside name entry it types G, while F7
 switches views without losing the draft. Only the active presentation takes
 input. Returning to Remastered gives keyboard focus to the current creator page's

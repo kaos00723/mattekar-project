@@ -2,6 +2,7 @@
 
 #include "AcCore/AcCharacterCreation.h"
 #include "AcCore/AcCreateObject.h"
+#include "AcCore/AcDerivedQualities.h"
 #include "AcCore/AcPhysicsDat.h"
 
 #include <cstddef>
@@ -47,6 +48,7 @@ namespace AcCore
 		uint32_t Category = 0;
 		uint32_t CreationUse = 0;
 		uint32_t MinimumLevel = 0;
+		FQualityFormula Formula{};
 	};
 
 	struct FCreationTemplate
@@ -139,11 +141,14 @@ namespace AcCore
 	{
 		FCharacterGenerationDat CharacterGeneration{};
 		std::map<uint32_t, FCreationSkillDefinition> Skills;
+		// A clothing table the DAT lacks or that does not decode has no entry: its styles offer no colour.
 		std::map<uint32_t, std::vector<uint32_t>> ClothingPaletteTemplates;
 
 		AC_CORE_API const FCreationHeritage* FindHeritage(uint32_t HeritageId) const;
 		AC_CORE_API const FCreationGender* FindGender(uint32_t HeritageId, uint32_t GenderId) const;
 		AC_CORE_API FCreationSkillCosts GetSkillCosts(uint32_t HeritageId, uint32_t SkillId) const;
+		// The palette templates a style can wear, in the gender's colour order; empty when it offers none.
+		AC_CORE_API std::vector<uint32_t> GetClothingColors(const FCreationGender& Gender, const FCreationClothingStyle& Style) const;
 	};
 
 	// Decode complete records. Any failure clears the output.

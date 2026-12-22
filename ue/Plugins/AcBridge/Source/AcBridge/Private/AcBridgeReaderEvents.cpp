@@ -66,7 +66,7 @@ uint32 FAcBridgeReader::ReadUiEvents(uint32& InOutLastSeq, TArray<FAcUiEvent>& O
 			C.OtherIid = Ev.u.combat.other_iid;
 			C.DamageType = Ev.u.combat.damage_type;
 			C.Amount = Ev.u.combat.amount;
-			C.HealthFraction = Ev.u.combat.health_fraction;
+			C.DamageFraction = Ev.u.combat.health_fraction;
 			C.HitPart = Ev.u.combat.hit_part;
 			C.AttackConditions = Ev.u.combat.attack_conditions & AC_UI_COMBAT_CONDITION_MASK;
 			C.Name = AcCopyInlineName(Ev.u.combat.name, AC_UI_NAME_MAX);

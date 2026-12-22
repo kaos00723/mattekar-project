@@ -190,12 +190,12 @@ static const TCHAR* GetWeaponHitBodyPart(int32 BodyPart)
 
 static FString FormatWeaponHit(const AcCore::FCombatHit& Hit, const FString& Name, bool bOutgoing)
 {
-	if (!FMath::IsFinite(Hit.HealthFraction) || Hit.HealthFraction < 0.0)
+	if (!FMath::IsFinite(Hit.DamageFraction) || Hit.DamageFraction < 0.0)
 	{
 		return {};
 	}
 
-	const int32 Severity = GetWeaponHitSeverity(Hit.HealthFraction);
+	const int32 Severity = GetWeaponHitSeverity(Hit.DamageFraction);
 	const TCHAR* Verb = bOutgoing ? TEXT("hit") : TEXT("hits");
 	FString DamageLabel;
 	for (const FWeaponDamageWords& Words : WeaponDamageWords)
@@ -253,8 +253,8 @@ bool AcProjectNativeCombatFeedback(const AcCore::FInboundMessage& Message, uint3
 		Out.Name = AcDecodeNativeCombatNarrowText(Hit->OtherName);
 		Out.Amount = Hit->DamageAmount;
 		Out.DamageType = Hit->DamageType;
-		Out.HealthFraction = FMath::IsFinite(Hit->HealthFraction)
-			? static_cast<float>(FMath::Clamp(Hit->HealthFraction, 0.0, 1.0)) : 0.0f;
+		Out.DamageFraction = FMath::IsFinite(Hit->DamageFraction)
+			? static_cast<float>(FMath::Clamp(Hit->DamageFraction, 0.0, 1.0)) : 0.0f;
 		Out.HitPart = Hit->HitPart.value_or(-1);
 		Out.AttackConditions = Hit->WireAttackConditions & AC_UI_COMBAT_CONDITION_MASK;
 		Out.Text = FormatWeaponHit(*Hit, Out.Name, bOutgoing);

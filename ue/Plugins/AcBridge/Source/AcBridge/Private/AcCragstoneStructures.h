@@ -15,7 +15,8 @@ bool IsExterior(uint32 Identity);
 bool HasWeather(uint32 Identity);
 TArray<FSoftObjectPath> AssetPaths(EFamily Family);
 // Complete bundles only; native collision, setup poses and cell ownership remain authoritative.
-TArray<UStaticMeshComponent*> Attach(UMeshComponent& Source, uint32 Identity, const TArray<uint32>* CellSurfaces = nullptr);
+// FullCellId is the room being dressed, or 0: one hilltop hall has a mural on its end wall and no relief there.
+TArray<UStaticMeshComponent*> Attach(UMeshComponent& Source, uint32 Identity, const TArray<uint32>* CellSurfaces = nullptr, uint32 FullCellId = 0);
 /** The wall torches Attach mounts on a source, in its frame. The interior light system counts their
  *  flames as lights the room already has (#3640); interior_light_recipe.json kit_torches mirrors them. */
 TArray<FTransform> TorchMounts(uint32 Identity);

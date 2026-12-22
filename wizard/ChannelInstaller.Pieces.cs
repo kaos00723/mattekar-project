@@ -65,7 +65,7 @@ public sealed partial class ChannelInstaller
             {
                 throw new InvalidDataException($"{file.Path}: its pieces do not join to its hash");
             }
-            File.Move(partial, path, overwrite: true);
+            ReplaceName(partial, path);
             return new PieceTally(fetched, fetchedBytes, reused);
         }
         finally

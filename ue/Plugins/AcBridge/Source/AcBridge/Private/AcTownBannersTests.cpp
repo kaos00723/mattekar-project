@@ -1,6 +1,7 @@
 #include "AcTownBanners.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AcFittedSigns.h"
 #include "AcHoltburgPresentationComponent.h"
 #include "AcTownBannerFrameLoadComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -73,8 +74,10 @@ bool FAcTownBannersTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("Another setup is untouched"), Source->GetOwner()->FindComponentByClass<UAcHoltburgPresentationComponent>());
 	AcTownBanners::Attach(*Source, AcTownBanners::HoltburgSetupId);
 	TestNull(TEXT("Holtburg's setup is untouched"), Source->GetOwner()->FindComponentByClass<UAcHoltburgPresentationComponent>());
-	AcTownBanners::Attach(*Source, 0x020006D7);
-	AcTownBanners::Attach(*Source, 0x020006D7);
+	// Arwic's Setup has no fitted model, so a resident painting binds on the banner's own slot at once.
+	AcTownBanners::Attach(*Source, 0x020006EA);
+	AcTownBanners::Attach(*Source, 0x020006EA);
+	TestNull(TEXT("A ready painting waits for nothing"), Source->GetOwner()->FindComponentByClass<UAcTownBannerLoadComponent>());
 	UAcHoltburgPresentationComponent* Owner = Source->GetOwner()->FindComponentByClass<UAcHoltburgPresentationComponent>();
 	if (TestNotNull(TEXT("Banner owner"), Owner))
 	{
@@ -87,6 +90,49 @@ bool FAcTownBannersTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("The unrelated slot keeps its retail art"), Source->GetMaterial(0) == Native);
 		Owner->Present(false);
 		TestTrue(TEXT("Classic restores the retail banner"), Source->GetMaterial(1) == Native);
+	}
+
+	// Baishi's Setup takes the fitted Sho marker, which always binds from the load component.
+	UTexture* Baishi = Cast<UTexture>(AcTownBanners::PaintingPath(0x08000D3F).TryLoad());
+	TestNotNull(TEXT("Baishi painting"), Baishi);
+	UMaterialInstanceDynamic* NativeMarker = nullptr;
+	UStaticMeshComponent* Fitted = MakeBanner(TEXT("surface_0x08000D3F"), NativeMarker);
+	AActor* FittedActor = Fitted->GetOwner();
+	AcTownBanners::Attach(*Fitted, 0x020006D7);
+	AcTownBanners::Attach(*Fitted, 0x020006D7);
+	TInlineComponentArray<UAcTownBannerLoadComponent*> MarkerLoads(FittedActor);
+	TestNull(TEXT("The marker is not bound before its load"), FittedActor->FindComponentByClass<UAcHoltburgPresentationComponent>());
+	if (TestEqual(TEXT("One marker load after repeat attachment"), MarkerLoads.Num(), 1))
+	{
+		FlushAsyncLoading();
+		MarkerLoads[0]->TickComponent(0.0f, LEVELTICK_All, nullptr);
+		TestNull(TEXT("The marker load leaves once bound"), FittedActor->FindComponentByClass<UAcTownBannerLoadComponent>());
+		UAcHoltburgPresentationComponent* Marker = FittedActor->FindComponentByClass<UAcHoltburgPresentationComponent>();
+		if (TestNotNull(TEXT("Fitted marker owner"), Marker))
+		{
+			AcTownBanners::Attach(*Fitted, 0x020006D7);
+			TestNull(TEXT("A bound marker loads nothing more"), FittedActor->FindComponentByClass<UAcTownBannerLoadComponent>());
+			TestEqual(TEXT("Both retail slots are covered once"), Marker->Slots.Num(), 2);
+			if (TestEqual(TEXT("One marker mesh"), Marker->Additions.Num(), 1))
+			{
+				UStaticMeshComponent* Stone = Marker->Additions[0];
+				TestTrue(TEXT("The addition is the fitted marker"), FSoftObjectPath(Stone->GetStaticMesh()) == AcFittedSigns::Marker);
+				UTexture* Shown = nullptr;
+				if (const UMaterialInterface* Plaque = Stone->GetMaterial(Stone->GetMaterialIndex(TEXT("Plaque"))))
+				{
+					Plaque->GetTextureParameterValue(FMaterialParameterInfo(TEXT("Painting")), Shown);
+				}
+				TestTrue(TEXT("The plaque shows the town's painting"), Shown && Shown == Baishi);
+				Marker->Present(true);
+				TestTrue(TEXT("Remastered draws the marker"), Stone->IsVisible());
+				TestTrue(TEXT("Remastered hides the retail stone"), Fitted->GetMaterial(0) == AcFittedSigns::Mask.ResolveObject() &&
+					Fitted->GetMaterial(1) == AcFittedSigns::Mask.ResolveObject());
+				Marker->Present(false);
+				TestFalse(TEXT("Classic hides the marker"), Stone->IsVisible());
+				TestTrue(TEXT("Classic restores the retail stone"), Fitted->GetMaterial(0) == NativeMarker &&
+					Fitted->GetMaterial(1) == NativeMarker);
+			}
+		}
 	}
 
 	// A banner whose slot has no stable material yet (a fade the effects domain lost) waits, then binds.

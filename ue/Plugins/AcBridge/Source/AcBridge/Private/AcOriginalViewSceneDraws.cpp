@@ -306,13 +306,20 @@ void AppendOriginalViewGeometry(const UStaticMesh& Mesh, const FTransform& Trans
 			// card shows only its front face (re/wire/original-view-rendering.md).
 			Draw.bCullClockwise = true;
 		}
-		if (bUsesPlacedClipmap)
+		// Retail clamps a clip-map slot unless a polygon that names it asks for wrap. Across the retail portal DAT
+		// that bit is set exactly where the slot's UVs leave the unit square, so the UVs below decide.
+		// Room shells and entities bring their own address.
+		const bool bOutdoorStatic = bSceneryArchive || (!Room && !Entity && !Sky);
+		const bool bClipmapSlot = bUsesPlacedClipmap || (bOutdoorStatic && Binding.SurfaceType == ClipmapSurface);
+		const bool bAddressFollowsUvs = bClipmapSlot || Particle;
+		if (bClipmapSlot)
 		{
 			Draw.bClampTexture = true;
-			if (OutFrame.bActorFogValid)
-			{
-				Draw.Fog = EFogSource::Actor;
-			}
+		}
+		// Actor fog belongs to the viewer's rooms. An outdoor static seen through a doorway keeps the landscape's.
+		if (bUsesPlacedClipmap && Room && OutFrame.bActorFogValid)
+		{
+			Draw.Fog = EFogSource::Actor;
 		}
 		if (Sky)
 		{
@@ -381,10 +388,10 @@ void AppendOriginalViewGeometry(const UStaticMesh& Mesh, const FTransform& Trans
 			Vertex.Normal = FVector3f(Transform.TransformVectorNoScale(
 				FVector(Attributes.VertexTangentZ(Index))).GetSafeNormal());
 			Vertex.TextureCoordinate = Attributes.GetVertexUV(Index, 0);
-			// Placed clip-map sections and particle cards with tiled UVs use the wrapping sampler. A hit
+			// Clip-map sections and particle cards with tiled UVs use the wrapping sampler. A hit
 			// splatter's triangle (GfxObj 0x010014E3) spans U 0.69..2.31 and samples only edge texels when
 			// clamped (#7430).
-			if ((bUsesPlacedClipmap || Particle) && Draw.bClampTexture &&
+			if (bAddressFollowsUvs && Draw.bClampTexture &&
 				(!FMath::IsWithinInclusive(Vertex.TextureCoordinate.X, 0.0f, 1.0f) ||
 				 !FMath::IsWithinInclusive(Vertex.TextureCoordinate.Y, 0.0f, 1.0f)))
 			{

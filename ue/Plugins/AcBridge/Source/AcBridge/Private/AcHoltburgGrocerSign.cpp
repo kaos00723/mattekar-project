@@ -89,6 +89,10 @@ void UAcHoltburgPresentationComponent::AttachShopSign(UMeshComponent& SourceMesh
 	if (Model)
 	{
 		Paths.Add(*Model);
+		if (const FSoftObjectPath Relief = AcFittedSigns::ShopRelief(FaceTexture); Relief.IsValid())
+		{
+			Paths.Add(Relief);
+		}
 	}
 	else
 	{
@@ -118,7 +122,7 @@ void UAcHoltburgPresentationComponent::FinishGrocerSign()
 	{
 		UTexture* Emblem = AcTownDecorationAssets::Resolve<UTexture>(ShopSignPainting(ShopSignTexture));
 		if (Emblem && AcFittedSigns::Mount(*Source, GrocerSignSocket,
-			*Model, *Emblem))
+			*Model, *Emblem, 0, Cast<UTexture>(AcFittedSigns::ShopRelief(ShopSignTexture).ResolveObject())))
 		{
 			bAdditionsVisible = false;
 			LastPrimitiveData.Reset();

@@ -111,6 +111,18 @@ namespace
 	};
 }
 
+bool UAcWinterRoofSnow::HoldsSlab(const UMaterialInterface& Finish)
+{
+	const UMaterial* Base = Finish.GetMaterial_Concurrent();
+	if (!Base) { return false; }
+	const EBlendMode Blend = Finish.GetBlendMode();
+	const FMaterialShadingModelField Shading = Finish.GetShadingModels();
+	const bool bLeafCard = Shading.HasShadingModel(MSM_TwoSidedFoliage) && (Finish.IsTwoSided() || Blend != BLEND_Opaque);
+	return (Blend == BLEND_Opaque || (Blend == BLEND_Masked && !Finish.IsTwoSided())) && !bLeafCard &&
+		!Shading.HasShadingModel(MSM_Subsurface) && !Base->GetName().Contains(TEXT("Hidden")) &&
+		!Base->GetName().Contains(TEXT("Surround"));
+}
+
 // Only the game thread touches the component and render buffers. Bulk-copy the indexed data
 // once per component. Transform, expand instances and rasterise on the worker.
 static bool CaptureRoofPart(const UStaticMeshComponent& Component, const FTransform& Placement,
@@ -135,14 +147,7 @@ static bool CaptureRoofPart(const UStaticMeshComponent& Component, const FTransf
 		if (!bProxy)
 		{
 			const UMaterialInterface* Finish = Component.GetMaterial(Section.MaterialIndex);
-			const UMaterial* Base = Finish ? Finish->GetMaterial_Concurrent() : nullptr;
-			if (!Base) { continue; }
-			const EBlendMode Blend = Finish->GetBlendMode();
-			const FMaterialShadingModelField Shading = Finish->GetShadingModels();
-			// Hidden shell slots, leaf cards, transparent effects and the ground surround hold no slab.
-			if ((Blend != BLEND_Opaque && Blend != BLEND_Masked) || (Blend == BLEND_Masked && Finish->IsTwoSided()) ||
-				Shading.HasShadingModel(MSM_TwoSidedFoliage) || Shading.HasShadingModel(MSM_Subsurface) ||
-				Base->GetName().Contains(TEXT("Hidden")) || Base->GetName().Contains(TEXT("Surround"))) { continue; }
+			if (!Finish || !UAcWinterRoofSnow::HoldsSlab(*Finish)) { continue; }
 		}
 		Part.Sections.Emplace(Section.FirstIndex, Section.FirstIndex + 3 * Section.NumTriangles);
 		Triangles += Section.NumTriangles;
@@ -526,6 +531,17 @@ static void ConfigureRoofSnowProfile(const USceneComponent& Root, AcWinterRoofSn
 			{{461, 1135, 790}}, {{697, 900, 790}}, {{-615, 985, 790}}, {{-1215, 185, 790}},
 			{{1215, -240, 790}}, {{-305, -1215, 790}}, {{198, -1215, 790}}};
 		Settings.DripSites = Tower;
+	}
+	if (Root.ComponentHasTag(TEXT("StretchedHideBound")))
+	{
+		// The taut, oiled wings shed snow above about 35 degrees. The
+		// flatter centre catches a low drift, inset from the lashings.
+		Settings.bStretchedHide = true;
+		Settings.BareSlope = 0.82f;
+		Settings.FullSlope = 0.987f;
+		Settings.ThicknessCm = 10.0f;
+		Settings.MaxBuildupCm = 3.0f;
+		Settings.MeshStep = FMath::Min(Settings.MeshStep, 2);
 	}
 	if (Root.ComponentHasTag(TEXT("BronzeMonumentAttached")))
 	{

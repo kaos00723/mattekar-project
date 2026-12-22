@@ -10,6 +10,7 @@
 #include "AcLobbyDomain.h"
 #include "AcObjectMirror.h"
 #include "AcObjectShot.h"
+#include "AcOwnPrimitiveData.h"
 #include "AcStaticParticles.h"
 #include "AcStaticWeaponElementComponent.h"
 #include "AcTargetHud.h"
@@ -56,9 +57,13 @@ static constexpr int32 GAcExaminePreviewTargetEdge = 384;
 static constexpr double GAcExaminePreviewFieldOfView = 30.0;
 static constexpr double GAcExaminePreviewPitch = 10.0;
 static constexpr double GAcExaminePreviewFlatPitch = 40.0;
-/** A pack item's stand-in stands this far above the player's feet: in the light the player stands in, clear of their
- *  body's shadow. */
+/** A pack item's stand-in stands this far above the player's feet: near enough to keep Niagara weapon effects within
+ *  normal tick/cull range, while view-lighting channel isolation keeps every world light off it (#8728). */
 static constexpr double GAcExaminePreviewStandInHeight = 220.0;
+/** Custom primitive data slot 1 carries the world's exposure-scaled ambient glow (AcWorldStreamerEnvCells:
+ *  ac.NightCharacterAmbient outdoors at night and ac.InteriorObjectAmbient in building interiors). */
+static constexpr int32 GAcExaminePreviewAmbientGlowCpdIndex = 1;
+
 /** How long an object with only its icon to show waits before showing it (its actor may be a frame or two away). */
 static constexpr float GAcExaminePreviewIconGraceSeconds = 0.5f;
 
@@ -86,6 +91,101 @@ int32 AcExaminePreview::TakeCaptureSteps(float Dt, float& InOutCarry)
 	InOutCarry -= static_cast<float>(Steps) * CaptureSeconds;
 	// A long hitch turns the figure by one step, not by the whole stall.
 	return FMath::Min(Steps, 1);
+}
+
+FViewLightingChannels AcExaminePreview::StudioViewLightingChannels()
+{
+	FViewLightingChannels Channels;
+	Channels.bViewChannel0 = false;
+	Channels.bViewChannel1 = true;
+	return Channels;
+}
+
+void AcExaminePreview::ConfigureCapture(USceneCaptureComponent2D& Capture)
+{
+	Capture.bCaptureEveryFrame = false;
+	Capture.bCaptureOnMovement = false;
+	Capture.FOVAngle = GAcExaminePreviewFieldOfView;
+	Capture.PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
+	// Scene colour with its coverage, exposed and tone-mapped by the figure material. Not the final picture: its post
+	// pass fed an effect's sprites many times too bright (a flame's smoke and cool edges a white-blue), and its
+	// coverage is lost.
+	Capture.CaptureSource = ESceneCaptureSource::SCS_SceneColorHDR;
+	// #8728: isolate the preview capture from external world lights (portals, torches, lamp posts, nearby spell/weapon
+	// lights, and directional lights even in Shipping builds) via view-lighting channel 1. World lights stay on view
+	// channel 0 and only the preview's own studio lights share view channel 1, so zero component lighting-channel swaps
+	// or proxy rebuilds are needed on the live subject. External FX simple lights are excluded by PRM_UseShowOnlyList;
+	// a subject's own Niagara simple lights are not filtered by ViewLightingChannels (tracked in #9100).
+	Capture.ViewLightingChannels = StudioViewLightingChannels();
+	// The preview's studio light lights it, never the world's sun, sky or reflections: under those a lone object lacks
+	// the bounce light the world gives it, and a face in the world came out near black. What would draw the world's air
+	// in front of a lone object or smear a turning one stays off. Settings, not ShowFlags: a re-register resets
+	// ShowFlags and re-applies only these (#7463).
+	static const TCHAR* const DisabledShowFlags[] = {TEXT("Atmosphere"), TEXT("Bloom"), TEXT("DirectionalLights"),
+		TEXT("EyeAdaptation"), TEXT("Fog"), TEXT("MotionBlur"), TEXT("ReflectionEnvironment"), TEXT("SkyLighting"),
+		TEXT("VolumetricFog"), TEXT("TemporalAA")};
+	TArray<FEngineShowFlagsSetting> ShowFlagSettings;
+	for (const TCHAR* const FlagName : DisabledShowFlags)
+	{
+		FEngineShowFlagsSetting& Setting = ShowFlagSettings.AddDefaulted_GetRef();
+		Setting.ShowFlagName = FlagName;
+		Setting.Enabled = false;
+	}
+	Capture.SetShowFlagSettings(ShowFlagSettings);
+	// No Lumen for one small object: its scene would be the whole world's, a frame's worth of render thread.
+	FPostProcessSettings& Post = Capture.PostProcessSettings;
+	Post.bOverride_DynamicGlobalIlluminationMethod = true;
+	Post.DynamicGlobalIlluminationMethod = EDynamicGlobalIlluminationMethod::None;
+	Post.bOverride_ReflectionMethod = true;
+	Post.ReflectionMethod = EReflectionMethod::None;
+}
+
+void AcExaminePreview::ConfigureStudioLight(UPointLightComponent& Light)
+{
+	Light.SetMobility(EComponentMobility::Movable);
+	// Light every primitive in the capture regardless of its AcDungeonAmbientChannels mask (native 0, Remastered
+	// architecture 0+1, authored prop 0+2, occupant 0+1+2, or preview-only channel 2).
+	Light.SetLightingChannels(true, true, true);
+	// #8728: only the examine preview's view-lighting channel sees these lights, never the main player view.
+	Light.ViewLightingChannels = StudioViewLightingChannels();
+	// Lumen direct lighting ignores ViewLightingChannelMask: keep these lights out of GI and reflections too.
+	Light.bAffectGlobalIllumination = false;
+	Light.bAffectReflection = false;
+	Light.SetIndirectLightingIntensity(0.0f);
+	Light.SetVisibility(false);
+	// SpawnActor already created the initial FLightSceneProxy with default ViewLightingChannels (channel 0);
+	// rebuild the proxy so it carries channel 1 and the GI/reflection exclusions.
+	Light.MarkRenderStateDirty();
+}
+
+AcExaminePreview::FScopedAmbientGlowSuppression::FScopedAmbientGlowSuppression(
+	TConstArrayView<UPrimitiveComponent*> Components)
+{
+	for (UPrimitiveComponent* Component : Components)
+	{
+		if (!Component || AcOwnPrimitiveData::IsOwned(*Component))
+		{
+			continue;
+		}
+		const TArray<float>& Data = Component->GetCustomPrimitiveData().Data;
+		if (Data.IsValidIndex(GAcExaminePreviewAmbientGlowCpdIndex) &&
+			Data[GAcExaminePreviewAmbientGlowCpdIndex] != 0.0f)
+		{
+			Saved.Add({Component, Data[GAcExaminePreviewAmbientGlowCpdIndex]});
+			Component->SetCustomPrimitiveDataFloat(GAcExaminePreviewAmbientGlowCpdIndex, 0.0f);
+		}
+	}
+}
+
+AcExaminePreview::FScopedAmbientGlowSuppression::~FScopedAmbientGlowSuppression()
+{
+	for (const FEntry& Entry : Saved)
+	{
+		if (IsValid(Entry.Component))
+		{
+			Entry.Component->SetCustomPrimitiveDataFloat(GAcExaminePreviewAmbientGlowCpdIndex, Entry.Value);
+		}
+	}
 }
 
 void UAcExaminePreviewDomain::Initialize(UAcBridgeSubsystem& Owner)
@@ -291,36 +391,8 @@ static ASceneCapture2D* AcSpawnExamineCapture(UWorld& World, UTextureRenderTarge
 		return nullptr;
 	}
 	USceneCaptureComponent2D* Capture = CaptureActor->GetCaptureComponent2D();
-	Capture->bCaptureEveryFrame = false;
-	Capture->bCaptureOnMovement = false;
 	Capture->TextureTarget = &Target;
-	Capture->FOVAngle = GAcExaminePreviewFieldOfView;
-	Capture->PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
-	// Scene colour with its coverage, exposed and tone-mapped by the figure material. Not the final picture: its post
-	// pass fed an effect's sprites many times too bright (a flame's smoke and cool edges a white-blue), and its
-	// coverage is lost.
-	Capture->CaptureSource = ESceneCaptureSource::SCS_SceneColorHDR;
-	// The preview's studio light lights it, never the world's sun, sky or reflections: under those a lone object lacks
-	// the bounce light the world gives it, and a face in the world came out near black. What would draw the world's air
-	// in front of a lone object or smear a turning one stays off. Settings, not ShowFlags: a re-register resets
-	// ShowFlags and re-applies only these (#7463).
-	static const TCHAR* const DisabledShowFlags[] = {TEXT("Atmosphere"), TEXT("Bloom"), TEXT("DirectionalLights"),
-		TEXT("EyeAdaptation"), TEXT("Fog"), TEXT("MotionBlur"), TEXT("ReflectionEnvironment"), TEXT("SkyLighting"),
-		TEXT("VolumetricFog"), TEXT("TemporalAA")};
-	TArray<FEngineShowFlagsSetting> ShowFlagSettings;
-	for (const TCHAR* const FlagName : DisabledShowFlags)
-	{
-		FEngineShowFlagsSetting& Setting = ShowFlagSettings.AddDefaulted_GetRef();
-		Setting.ShowFlagName = FlagName;
-		Setting.Enabled = false;
-	}
-	Capture->SetShowFlagSettings(ShowFlagSettings);
-	// No Lumen for one small object: its scene would be the whole world's, a frame's worth of render thread.
-	FPostProcessSettings& Post = Capture->PostProcessSettings;
-	Post.bOverride_DynamicGlobalIlluminationMethod = true;
-	Post.DynamicGlobalIlluminationMethod = EDynamicGlobalIlluminationMethod::None;
-	Post.bOverride_ReflectionMethod = true;
-	Post.ReflectionMethod = EReflectionMethod::None;
+	AcExaminePreview::ConfigureCapture(*Capture);
 	return CaptureActor;
 }
 
@@ -332,7 +404,7 @@ static const FVector GAcExaminePreviewKeyOffset(170.0, -120.0, 100.0);
 static const FVector GAcExaminePreviewFillOffset(220.0, 90.0, 20.0);
 static const FVector GAcExaminePreviewRimOffset(-130.0, 70.0, 140.0);
 
-/** The studio light, hidden until a capture shows it, lighting what the world lights (channel 0). */
+/** The studio light, hidden until a capture shows it, isolated to the examine preview's view-lighting channel (#8728). */
 static void AcSpawnExamineLights(UWorld& World, TObjectPtr<APointLight>& InOutKey, TObjectPtr<APointLight>& InOutFill,
 	TObjectPtr<APointLight>& InOutRim)
 {
@@ -341,9 +413,7 @@ static void AcSpawnExamineLights(UWorld& World, TObjectPtr<APointLight>& InOutKe
 	{
 		if (Light && Light->PointLightComponent)
 		{
-			Light->PointLightComponent->SetMobility(EComponentMobility::Movable);
-			Light->PointLightComponent->SetLightingChannels(true, false, false);
-			Light->PointLightComponent->SetVisibility(false);
+			AcExaminePreview::ConfigureStudioLight(*Light->PointLightComponent);
 		}
 	}
 }
@@ -436,7 +506,11 @@ bool UAcExaminePreviewDomain::UpdateLive(UWorld& World, const FAcObjectShotSubje
 	}
 	LiveFigure->SetScalarParameterValue(TEXT("Exposure"),
 		GAcExaminePreviewFigureExposure * FMath::Exp2(CVarExaminePreviewExposureEV.GetValueOnGameThread()));
-	Capture->CaptureScene();
+	{
+		// Suppress the world's exposure-scaled night/interior ambient glow (CPD slot 1) only during this capture.
+		const AcExaminePreview::FScopedAmbientGlowSuppression SuppressAmbientGlow(Subject.Components);
+		Capture->CaptureScene();
+	}
 	for (const FPlacedLight& Placed : PlacedLights)
 	{
 		Placed.Light->PointLightComponent->SetVisibility(false);
@@ -506,7 +580,8 @@ AActor* UAcExaminePreviewDomain::UpdateStandIn(UWorld& World, uint32 PlayerId)
 	{
 		DestroyStandIn();
 	}
-	// In the light and weather the player stands in, as the same item on the ground beside them would be.
+	// Keep the stand-in near the player so Niagara weapon effects stay within normal tick/cull distance; view-lighting
+	// channel isolation keeps every world light off it (#8728).
 	const FVector Spot = Player->GetActorLocation() + FVector(0.0, 0.0, GAcExaminePreviewStandInHeight);
 	if (!StandIn)
 	{

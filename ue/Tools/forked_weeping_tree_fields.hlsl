@@ -18,16 +18,15 @@ struct ForkNoise {
 };
 ForkNoise n;
 if(UV.x<1.5) {
- // Preserve the original green finish and let the tips of the marsh sprays
- // pick up more yellow light than the deep leaves around the boughs.
- float sun=smoothstep(.068,.197,Color.g);
- float3 marsh=Color.g*lerp(float3(.73,1.03,.076),float3(2.98,4.03,.188),sun);
+ // Vertex green records growth along the spray, independent of time of day.
+ float tip=smoothstep(.068,.197,Color.g);
+ float3 marsh=Color.g*lerp(float3(.73,1.03,.076),float3(1.02,1.34,.146),tip);
  marsh*=1.03+.18*sin(51*Color.r+12*Color.g);
  float3 base=lerp(Color.rgb,marsh,Olive);
  // Cluster cards start greener, stand more upright and receive more
  // direct light than the individual blades. Match their aggregate value.
  if(Blade.w<.5) {
-  float3 tuft=base*lerp(.91,.61-.176*sun,Olive);
+  float3 tuft=base*lerp(.91,.61-.176*tip,Olive);
   return float4(tuft,0);
  }
  float x=abs(Blade.x);
@@ -39,8 +38,8 @@ if(UV.x<1.5) {
  float veins=(1-smoothstep(.007,.064,abs(frac(wave)-.5)))*(1-lateral*lateral);
  float edge=smoothstep(.88,.99,lateral);
  float tissue=.82+.27*grain+.102*cos(6.283*wave);
- float3 gold=lerp(float3(.43,.65,.082),float3(.88,.93,.21),Olive);
- float3 leaf=lerp(base*tissue,gold*(.25+.51*sun),.66*rib+.26*veins+.24*edge);
+ float3 gold=lerp(float3(.43,.65,.082),float3(.48,.56,.113),Olive);
+ float3 leaf=lerp(base*tissue,gold*(.25+.51*tip),.66*rib+.26*veins+.24*edge);
  float rise=.10*rib+.038*veins+.022*cos(6.283*wave)+.017*grain;
  return float4(leaf,rise);
 }

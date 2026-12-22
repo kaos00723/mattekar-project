@@ -7,6 +7,8 @@
 #include "AcNativeTitles.h"
 #include "Containers/Set.h"
 
+#include <vector>
+
 void FAcBridgeReader::ClearCoreTitles()
 {
 	TitlesBridgeEpoch = 0;
@@ -35,8 +37,7 @@ bool FAcBridgeReader::HasCoreTitles() const
 		(Shared && Shared->title_extension.snapshot.seq == RetailTitlesSequence));
 }
 
-template <typename ContainerType>
-static bool AreTitleIdsCoherent(const ContainerType& Titles, uint32 DisplayTitleId)
+static bool AreTitleIdsCoherent(const std::vector<uint32>& Titles, uint32 DisplayTitleId)
 {
 	TSet<uint32> Seen;
 	for (const uint32 TitleId : Titles)
@@ -59,11 +60,6 @@ void FAcBridgeReader::RefreshNativeTitles()
 		return;
 	}
 	NativeTitleRevision = Revision;
-	if (!AreTitleIdsCoherent(Snapshot.TitleIds, Snapshot.DisplayTitleId))
-	{
-		ClearCoreTitles();
-		return;
-	}
 	CoreTitles = {};
 	CoreTitles.bValid = CoreTitles.bComplete = true;
 	CoreTitles.Flags = AC_TITLE_SNAPSHOT_VALID | AC_TITLE_SNAPSHOT_COMPLETE;

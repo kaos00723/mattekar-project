@@ -308,12 +308,27 @@ namespace AcCore
 		return BestScore >= 0.75 ? static_cast<int32_t>(BestTemplate) : 0;
 	}
 
-	static bool IsCreationClothingChoice(const FCharacterGenerationTables& Tables,
+	// Retail's creator holds -1 for a list the DAT leaves empty.
+	static bool IsCreationListChoice(int32_t Index, size_t Count)
+	{
+		return Count ? IsCreationIndex(Index, Count) : Index == -1;
+	}
+
+	static bool IsCreationClothingChoice(const FCharacterGenerationTables& Tables, const FCreationGender& Gender,
 		const std::vector<FCreationClothingStyle>& Styles, const FCreationClothing& Choice)
 	{
+		if (Styles.empty())
+		{
+			return Choice.Style == -1;
+		}
 		if (!IsCreationIndex(Choice.Style, Styles.size()))
 		{
 			return false;
+		}
+		if (!Choice.PaletteTemplateId && Tables.GetClothingColors(Gender, Styles[Choice.Style]).empty())
+		{
+			// Retail's palette template for a style without colours.
+			return true;
 		}
 		const auto Found = Tables.ClothingPaletteTemplates.find(Styles[Choice.Style].ClothingTableId);
 		return Found != Tables.ClothingPaletteTemplates.end() &&
@@ -324,30 +339,31 @@ namespace AcCore
 		const FCharacterCreation& Choice, const FCharacterCreationRules& Rules)
 	{
 		const FCreationHeritage* Heritage = Tables.FindHeritage(Choice.Heritage);
-		// Retail looks up the heritage by ID after checking it against the hash entry count.
-		if (!Heritage || Choice.Heritage == 0 || Choice.Heritage > Tables.CharacterGeneration.Heritages.size() ||
+		// The DAT's own heritage and gender keys are valid. Retail's id and count checks are the server's;
+		// the client never runs them (re/wire/original-view-character-creation.md).
+		if (!Heritage || Choice.Heritage == 0 ||
 			(Choice.Heritage == 4 && !Rules.bAllowHeritageFourAndSanamar))
 		{
 			return ECharacterCreationError::Heritage;
 		}
 		const FCreationGender* Gender = Tables.FindGender(Choice.Heritage, Choice.Gender);
-		if (!Gender || (Choice.Gender != 1 && Choice.Gender != 2))
+		if (!Gender)
 		{
 			return ECharacterCreationError::Gender;
 		}
-		if (!IsCreationIndex(Choice.Eyes, Gender->Eyes.size()) ||
-			!IsCreationIndex(Choice.Nose, Gender->Noses.size()) ||
-			!IsCreationIndex(Choice.Mouth, Gender->Mouths.size()) ||
-			!IsCreationIndex(Choice.HairColor, Gender->HairPaletteSetIds.size()) ||
-			!IsCreationIndex(Choice.EyeColor, Gender->EyePaletteIds.size()) ||
-			!IsCreationIndex(Choice.HairStyle, Gender->HairStyles.size()))
+		if (!IsCreationListChoice(Choice.Eyes, Gender->Eyes.size()) ||
+			!IsCreationListChoice(Choice.Nose, Gender->Noses.size()) ||
+			!IsCreationListChoice(Choice.Mouth, Gender->Mouths.size()) ||
+			!IsCreationListChoice(Choice.HairColor, Gender->HairPaletteSetIds.size()) ||
+			!IsCreationListChoice(Choice.EyeColor, Gender->EyePaletteIds.size()) ||
+			!IsCreationListChoice(Choice.HairStyle, Gender->HairStyles.size()))
 		{
 			return ECharacterCreationError::Appearance;
 		}
-		if ((Choice.Headgear.Style != -1 && !IsCreationClothingChoice(Tables, Gender->Headgear, Choice.Headgear)) ||
-			!IsCreationClothingChoice(Tables, Gender->Shirts, Choice.Shirt) ||
-			!IsCreationClothingChoice(Tables, Gender->Trousers, Choice.Trousers) ||
-			!IsCreationClothingChoice(Tables, Gender->Footwear, Choice.Footwear))
+		if ((Choice.Headgear.Style != -1 && !IsCreationClothingChoice(Tables, *Gender, Gender->Headgear, Choice.Headgear)) ||
+			!IsCreationClothingChoice(Tables, *Gender, Gender->Shirts, Choice.Shirt) ||
+			!IsCreationClothingChoice(Tables, *Gender, Gender->Trousers, Choice.Trousers) ||
+			!IsCreationClothingChoice(Tables, *Gender, Gender->Footwear, Choice.Footwear))
 		{
 			return ECharacterCreationError::Clothing;
 		}
@@ -359,9 +375,10 @@ namespace AcCore
 				return ECharacterCreationError::Shade;
 			}
 		}
+		// A template may start outside the 10..100 the attribute controls keep to; retail applies it as it is.
 		for (int32_t Attribute : Choice.Attributes)
 		{
-			if (Attribute < MinimumCreationAttribute || Attribute > MaximumCreationAttribute)
+			if (Attribute < 0)
 			{
 				return ECharacterCreationError::AttributeRange;
 			}
@@ -370,20 +387,15 @@ namespace AcCore
 		{
 			return ECharacterCreationError::AttributeBudget;
 		}
-		size_t DefinedSkills = 0;
 		for (ECreationSkill Level : Choice.Skills)
 		{
 			if (Level > ECreationSkill::Specialized)
 			{
 				return ECharacterCreationError::SkillClasses;
 			}
-			DefinedSkills += Level != ECreationSkill::Undefined;
 		}
-		if (DefinedSkills != Tables.Skills.size())
-		{
-			return ECharacterCreationError::SkillClasses;
-		}
-		if (GetSpentCreationSkillCredits(Tables, Choice) > Heritage->SkillCredits)
+		// Counted as TrySetCharacterCreationSkill does: a template may name a skill the table prices at -1.
+		if (Heritage->SkillCredits - GetSpentCreationSkillCredits(Tables, Choice) > 0x7FFFFFFFu)
 		{
 			return ECharacterCreationError::SkillBudget;
 		}

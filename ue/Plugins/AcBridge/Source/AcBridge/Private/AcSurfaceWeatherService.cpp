@@ -72,6 +72,11 @@ UMaterialInstanceDynamic* UAcSurfaceWeatherService::ResolveSurfaceWeatherMID(
 	if (Source == nullptr) { return nullptr; }
 	UAcWorldStreamer& Streamer = GetStreamer();
 	UAcAssetLibrary* Assets = Streamer.Assets;
+	// Unwrap any transient dissolve override before SourceByWrapper so a dissolve MID wrapping
+	// one of our weather wrappers resolves all the way back to the original finish instead of
+	// keying a new wrapper over the old wrapper (#9062).
+	Source = Streamer.ResolveStableSurfaceSource(Source);
+	if (Source == nullptr) { return nullptr; }
 	// A component already carrying one of our wrappers must key the next block from its stable source,
 	// not wrap a wrapper every time it crosses a landblock.
 	if (const TWeakObjectPtr<UMaterialInterface>* Original = SourceByWrapper.Find(Source);

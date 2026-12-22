@@ -83,6 +83,8 @@ namespace AcCore
 
 		FSphereTransitionResult RunPlacement();
 
+		bool OverlapsObject(const FTransitionCollisionObject& Object);
+
 	private:
 		void ValidateStep(ETransitionState State, bool bWasInContact);
 

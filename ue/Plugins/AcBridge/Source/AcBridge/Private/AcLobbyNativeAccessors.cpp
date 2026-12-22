@@ -265,10 +265,11 @@ bool UAcLobbyDomain::CopyNativeExternalContainer(uint32& InOutRevision, AcExtern
 		Native->Session->CopyExternalContainer(InOutRevision, Out);
 }
 
-bool UAcLobbyDomain::CopyNativeTrade(uint32& InOutRevision, AcTradeSession& Out, uint32& OutCompletionCount) const
+bool UAcLobbyDomain::CopyNativeTrade(uint32& InOutRevision, AcTradeSession& Out, TArray<AcInventoryNode>& OutSelfItems,
+	TArray<AcInventoryNode>& OutPartnerItems, uint32& OutCompletionCount) const
 {
 	return Native && Native->Session && Phase == EAcLobbyPhase::NativeInWorld &&
-		Native->Session->CopyTrade(InOutRevision, Out, OutCompletionCount);
+		Native->Session->CopyTrade(InOutRevision, Out, OutSelfItems, OutPartnerItems, OutCompletionCount);
 }
 
 bool UAcLobbyDomain::IsNativeOtherPlayer(uint32 ObjectId) const

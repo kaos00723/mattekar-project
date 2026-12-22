@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -13,10 +14,13 @@
 namespace AcCore
 {
 	// The property value types the master property table declares.
+	class FDatContainer;
+
 	enum class EUiPropertyType : uint32_t
 	{
 		Bool = 1,
 		Integer = 2,
+		LongInteger = 3,
 		Float = 4,
 		Vector = 5,
 		Color = 6,
@@ -24,11 +28,18 @@ namespace AcCore
 		StringInfo = 8,
 		Enum = 9,
 		DataFile = 10,
+		InstanceId = 12,
+		TimeStamp = 14,
+		Bitfield32 = 15,
 		Bitfield64 = 16,
 		Array = 17,
 		Struct = 18,
+		PropertyName = 20,
 		TriState = 21,
 	};
+
+	// The value type of each property name, from the portal DAT's MasterProperty (0x39000001).
+	using FUiPropertyTypes = std::map<uint32_t, EUiPropertyType>;
 
 	// A top-level property of a state. Word holds Bool, TriState, Integer, Color, Enum and
 	// DataFile values; Float a Float; StringId and TableId a table StringInfo reference, or
@@ -123,6 +134,8 @@ namespace AcCore
 	// references for callers that need inherited fields.
 	AC_CORE_API bool DecodeUiLayoutDat(const uint8_t* LayoutBytes, size_t LayoutSize,
 		const uint8_t* PropertyBytes, size_t PropertySize, FUiLayoutDat& OutLayout);
+	AC_CORE_API bool DecodeUiPropertyTypes(const uint8_t* Bytes, size_t Size, FUiPropertyTypes& OutTypes);
+	AC_CORE_API bool ReadUiPropertyTypes(FDatContainer& Portal, FUiPropertyTypes& OutTypes);
 	AC_CORE_API bool ReadUiLayoutDat(const std::filesystem::path& Directory, uint32_t Id,
 		FUiLayoutDat& OutLayout);
 }

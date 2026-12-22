@@ -67,6 +67,8 @@ struct ACBRIDGE_API FMattekarLocalSettingsValues
 	EAcDungeonMode DungeonMode = EAcDungeonMode::Moody;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	EAcUnfocusedMode UnfocusedMode = EAcUnfocusedMode::Full;
+	/** #9170: Graphics' Let the Screen Turn Off (off by default). */
+	bool bLetScreenTurnOff = false;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")
 	EAcBiomeDressingQuality BiomeDressingQuality = EAcBiomeDressingQuality::High;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings")

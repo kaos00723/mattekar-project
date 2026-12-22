@@ -206,6 +206,48 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 		}
 	}
 
+	// Distant forest ridge silhouette cards (#8998): emitted on wooded hills, skipped on water/roads/cliffs.
+	{
+		const auto SampleWooded = [](uint32 Word, int32 VertexX, int32 VertexY, float& OutHeightCm, uint16& OutWord)
+		{
+			const int32 Bx = static_cast<int32>((Word >> 8) & 0xFF);
+			const int32 By = static_cast<int32>(Word & 0xFF);
+			const int32 Fx = Bx * 8 + VertexX;
+			const int32 Fy = By * 8 + VertexY;
+			// Gentle rolling hill (slope well below cliff threshold).
+			OutHeightCm = 4500.0f + FMath::Sin(static_cast<float>(Fx) * 0.18f) * 1200.0f
+				+ FMath::Cos(static_cast<float>(Fy) * 0.18f) * 900.0f;
+			// Dense fir on northern half, broadleaf on southern half.
+			OutWord = (By >= 100)
+				? static_cast<uint16>((1u << 2) | (11u << 11))
+				: static_cast<uint16>((1u << 2) | (3u << 11));
+			return true;
+		};
+		const auto NoneZero = [](double, double) { return 0.0f; };
+		FForestCardsMesh Cards;
+		BuildForestCards(12, 12, Drawn, SampleWooded, NoCover, NoneZero, NoneZero, Cards);
+		TestTrue(TEXT("wooded tile emits crossed forest ridge silhouette cards"),
+			Cards.Triangles.Num() > 0 && (Cards.Triangles.Num() % 12) == 0);
+		TestEqual(TEXT("forest card UV arrays match position count"), Cards.CardUV.Num(), Cards.Positions.Num());
+		TestEqual(TEXT("forest card metadata matches position count"), Cards.CardMeta.Num(), Cards.Positions.Num());
+		TestEqual(TEXT("forest card height metadata matches position count"), Cards.CardHeight.Num(), Cards.Positions.Num());
+		TestTrue(TEXT("dense fir scenery slot yields high conifer share"),
+			WoodlandConiferShare(static_cast<uint16>((1u << 2) | (11u << 11)), 30000.0, 50.0f) > 0.85f);
+		TestTrue(TEXT("lowland broadleaf scenery slot yields low conifer share"),
+			WoodlandConiferShare(static_cast<uint16>((1u << 2) | (3u << 11)), 12000.0, 20.0f) < 0.25f);
+
+		// Open sea tile must emit zero forest cards.
+		const auto SampleSea = [](uint32, int32, int32, float& OutHeightCm, uint16& OutWord)
+		{
+			OutHeightCm = 0.0f;
+			OutWord = static_cast<uint16>(20u << 2); // WaterDeepSea
+			return true;
+		};
+		FForestCardsMesh SeaCards;
+		BuildForestCards(12, 12, Drawn, SampleSea, NoCover, NoneZero, NoneZero, SeaCards);
+		TestTrue(TEXT("open sea tile emits zero forest cards"), SeaCards.Triangles.IsEmpty() && SeaCards.Positions.IsEmpty());
+	}
+
 	// A landblock without terrain draws nothing; a tile with none draws nothing at all.
 	Missing.Add((97u << 8) | 96u);
 	BuildTile(12, 12, Drawn, Window, Sample, NoCover, Mesh);

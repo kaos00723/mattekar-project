@@ -37,12 +37,21 @@ system before calling the shared qualities mutator.
 | 0x02CF | `0x6AF9A0` | i64 long integer property |
 | 0x02D1 | `0x6AF880` | i32 boolean property |
 | 0x02DD | `0x6AF9F0` | Skill record |
-| 0x02DF | `0x6AFAE0` | u32 skill ranks |
+| 0x02DF | `0x6AFAE0` | u32 skill initial level |
 | 0x02E1 | `0x6AFAA0` | u32 skill advancement class |
 | 0x02E3 | `0x6AF6D0` | Attribute record |
-| 0x02E5 | `0x6AF840` | u32 attribute ranks |
+| 0x02E5 | `0x6AF840` | u32 attribute initial level |
 | 0x02E7 | `0x6AF770` | SecondaryAttribute record |
 | 0x02E9 | `0x6AF800` | u32 secondary attribute level selected by key |
+
+0x02DF and 0x02E5 set the initial level (`0x593060`, `0x5CD860`), adding a
+missing record, and leave the ranks and experience the player invested.
+
+The skill, attribute and secondary attribute updates each have a public twin,
+the private opcode plus one (0x02DE to 0x02EA; `0x6AFD20` to `0x6B01A0`), with
+a u32 target object id between the timestamp and the key. They share the
+private updates' handlers and stamps. Retail stores the value only when the
+target has qualities, so the core applies them to the local player alone.
 
 Attribute is three u32s: ranks, initial level, points spent. SecondaryAttribute
 adds the current value. Skill is the 28-byte record in
@@ -52,7 +61,7 @@ Secondary ids 1, 3 and 5 select the health, stamina and mana records. In a
 single-field update the odd ids select the initial level, and 2, 4 and 6
 select the corresponding current values (`0x5CDBA0`). Byte timestamps are per
 property and the complete record uses the odd key. The complete skill record,
-rank and advancement-class writes share the skill's stamp. The
+level and advancement-class writes share the skill's stamp. The
 [quality stamper](quality-deltas.md#targets-and-stamps) accepts equal stamps,
 so two field writes carrying the same stamp both apply.
 

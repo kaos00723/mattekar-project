@@ -7,16 +7,24 @@
 #include "AcWeatherDomain.h"
 #include "AcWeatherDomainInternal.h"
 
+#include "AcAssetLibrary.h"
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
 #include "AcFrameContext.h"
 #include "AcGroundWindow.h"
 #include "AcHorizonFill.h"
+#include "AcRainCurtains.h"
+#include "AcRainbow.h"
+#include "AcGroundWindWisps.h"
+#include "Util/AcClimateWeather.h"
+#include "Util/AcFrameMath.h"
+#include "Util/AcWindGust.h"
 #include "AcLightingController.h"
 #include "AcPlayerOptionCatalog.h"
 #include "AcSeasonDomain.h"
 #include "AcSettingsDomain.h"
 #include "AcWaterDomain.h"
+#include "AcWaterTerrainGrid.h"
 #include "AcWorldStreamer.h"
 #include "Util/AcSpringAridity.h"
 #include "Util/AcWeatherMath.h"
@@ -201,6 +209,18 @@ void UAcWeatherDomain::SetupAtmosphere()
 	if (!HorizonFill)
 	{
 		HorizonFill = NewObject<UAcHorizonFill>(this);
+	}
+	if (!RainCurtains)
+	{
+		RainCurtains = NewObject<UAcRainCurtains>(this);
+	}
+	if (!Rainbow)
+	{
+		Rainbow = NewObject<UAcRainbow>(this);
+	}
+	if (!GroundWindWisps)
+	{
+		GroundWindWisps = NewObject<UAcGroundWindWisps>(this);
 	}
 	UE_LOG(LogAcWeather, Log, TEXT("AC weather: atmosphere presentation rig ready"));
 }
@@ -395,6 +415,292 @@ void UAcWeatherDomain::ApplyCloudLightning(const FAcFrameContextV2& Ctx)
 		CloudMID->SetVectorParameterValue(TEXT("LightningFlashAxis"),
 			FLinearColor(LightningFlashAxisKm.X, LightningFlashAxisKm.Y, LightningFlashAxisKm.Z, 0.0f));
 	}
+}
+
+void UAcWeatherDomain::UpdateRainCurtains(const FAcFrameContextV2& Ctx, const FAcWeatherProfile& Profile, bool bVisible)
+{
+	if (!RainCurtains)
+	{
+		return;
+	}
+	UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
+	if (!World || !bVisible || !CloudFieldState.bVisible || CurrentPrecipitation == EPrecipitation::Snow ||
+		CurrentPrecipitation == EPrecipitation::Dust || CurrentPrecipitation == EPrecipitation::Ash)
+	{
+		RainCurtains->Hide();
+		return;
+	}
+	// Drive rain curtains smoothly from active rain intensity (works in both ordinary rain and storms).
+	const float RainLevel = FMath::Max(SurfaceRainIntensity,
+		CurrentPrecipitation == EPrecipitation::Rain ? CurrentPrecipitationIntensity : 0.0f);
+	const float EffectiveRain = FMath::Max(RainLevel, Profile.Kind == EAcWeatherKind::Rain ? Profile.RainIntensity * 0.75f : 0.0f);
+	if (EffectiveRain <= 0.01f)
+	{
+		RainCurtains->Hide();
+		return;
+	}
+	FAcRainCurtainParams Params;
+	Params.bVisible = true;
+	Params.MacroTravelUV = CloudFieldState.MacroTravelUV;
+	Params.MacroScaleCm = CloudFieldState.MacroScaleCm;
+	Params.WindDir = CloudFieldState.WindDir;
+	Params.WindStrength = FMath::Clamp(WeatherWind.Size(), 0.0f, 1.0f);
+	Params.Coverage = CloudFieldState.AppliedCoverage;
+	Params.CloudType = CloudFieldState.CloudType;
+	Params.LayerBottomKm = CloudFieldState.LayerBottomKm;
+	Params.RainIntensity = FMath::Clamp(EffectiveRain, 0.0f, 1.0f);
+	Params.StormBlend = Profile.bStormCapable
+		? FMath::Clamp((EffectiveRain - 0.35f) / 0.55f, 0.25f, 1.0f)
+		: FMath::Clamp((EffectiveRain - 0.65f) / 0.35f, 0.0f, 0.35f);
+	Params.NightBlend = FMath::Clamp(UAcLightingController::GetNightBlend(), 0.0f, 1.0f);
+	Params.DeltaSeconds = World->GetDeltaSeconds();
+	Params.FogTint = CloudFieldState.HorizonMistColor;
+	if (Ctx.Frame)
+	{
+		const AcLighting& Lighting = Ctx.Frame->header.lighting;
+		FVector ToSun(Lighting.sun_direction.x, -Lighting.sun_direction.y, Lighting.sun_direction.z);
+		if (ToSun.SizeSquared() > KINDA_SMALL_NUMBER)
+		{
+			Params.SunDirection = ToSun.GetSafeNormal();
+		}
+	}
+	if (bLightningActive && LightningCloudWideIntensity > 0.005f)
+	{
+		Params.LightningPosKm = LightningCloudAnchorWorld * 0.00001;
+		Params.LightningIntensity = FMath::Clamp(LightningCloudWideIntensity, 0.0f, 2.5f);
+	}
+	RainCurtains->Update(*World, Params);
+}
+
+void UAcWeatherDomain::UpdateRainbow(const FAcFrameContextV2& Ctx, const FAcWeatherProfile& Profile, bool bVisible, float Dt)
+{
+	if (!Rainbow)
+	{
+		return;
+	}
+	UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
+	const bool bDryOrColdClimate = CurrentPrecipitation == EPrecipitation::Snow ||
+		CurrentPrecipitation == EPrecipitation::Dust || CurrentPrecipitation == EPrecipitation::Ash ||
+		bPlayerRegionSnowClimate || CurrentTerrainClimate == EAcTerrainClimate::Snow ||
+		CurrentTerrainClimate == EAcTerrainClimate::Ash;
+
+	const float RainLevel = FMath::Max(SurfaceRainIntensity,
+		CurrentPrecipitation == EPrecipitation::Rain ? CurrentPrecipitationIntensity : 0.0f);
+	const float EffectiveRain = bDryOrColdClimate
+		? 0.0f
+		: FMath::Max(RainLevel, Profile.Kind == EAcWeatherKind::Rain ? Profile.RainIntensity * 0.75f : 0.0f);
+	const float SafeDt = FMath::Clamp(Dt, 0.0f, 0.25f);
+	if (bDryOrColdClimate)
+	{
+		RecentRainTail = 0.0f;
+	}
+	else if (EffectiveRain > 0.08f)
+	{
+		const float TargetTail = FMath::Clamp(EffectiveRain * 1.25f, 0.0f, 1.0f);
+		RecentRainTail = FMath::FInterpTo(RecentRainTail, TargetTail, SafeDt, 0.12f);
+	}
+	else if (RecentRainTail > 0.0f)
+	{
+		// Keep aging even while the rainbow is hidden (e.g. inside a dungeon or with clouds off)
+		// so a stale clearing tail never survives indefinitely across dry spells.
+		RecentRainTail = FMath::Max(0.0f, RecentRainTail - SafeDt / 120.0f);
+	}
+
+	if (!World || !bVisible || !CloudFieldState.bVisible || bDryOrColdClimate)
+	{
+		Rainbow->Hide();
+		return;
+	}
+
+	FAcRainbowParams Params;
+	Params.bVisible = true;
+	Params.MacroTravelUV = CloudFieldState.MacroTravelUV;
+	Params.MacroScaleCm = CloudFieldState.MacroScaleCm;
+	Params.WindDir = CloudFieldState.WindDir;
+	Params.DetailPhase = CloudFieldState.DetailPhase;
+	Params.Coverage = CloudFieldState.AppliedCoverage;
+	Params.CloudType = CloudFieldState.CloudType;
+	Params.LayerBottomKm = CloudFieldState.LayerBottomKm;
+	Params.RainIntensity = FMath::Clamp(EffectiveRain, 0.0f, 1.0f);
+	Params.RecentRainTail = RecentRainTail;
+	Params.NightBlend = FMath::Clamp(UAcLightingController::GetNightBlend(), 0.0f, 1.0f);
+	Params.bStormCapable = Profile.bStormCapable;
+	if (!Ctx.Frame || (Ctx.Frame->header.lighting.flags & AC_LIGHTING_STATE_VALID) == 0)
+	{
+		Rainbow->Hide();
+		return;
+	}
+	const AcLighting& Lighting = Ctx.Frame->header.lighting;
+	FVector ToSun(Lighting.sun_direction.x, -Lighting.sun_direction.y, Lighting.sun_direction.z);
+	if (ToSun.SizeSquared() <= KINDA_SMALL_NUMBER)
+	{
+		Rainbow->Hide();
+		return;
+	}
+	Params.SunDirection = ToSun.GetSafeNormal();
+	const FColor SunPacked(Lighting.sun_color);
+	Params.SunColor = FLinearColor(SunPacked.R / 255.0f, SunPacked.G / 255.0f, SunPacked.B / 255.0f, 1.0f);
+	Rainbow->Update(*World, Params);
+}
+
+void UAcWeatherDomain::UpdateGroundWindWisps(const FAcFrameContextV2& Ctx, bool bVisible, float Dt)
+{
+	if (!GroundWindWisps)
+	{
+		return;
+	}
+	UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
+	UAcWorldStreamer* Streamer = Subsystem ? Subsystem->GetDomain<UAcWorldStreamer>() : nullptr;
+	if (!World || !Streamer || !bVisible || !Ctx.PresentationFrame().bHavePlayerPose)
+	{
+		GroundWindWisps->Hide();
+		return;
+	}
+
+	const float WindStrength = static_cast<float>(WeatherWind.Size());
+	if (WindStrength <= 0.18f)
+	{
+		GroundWindWisps->Hide();
+		return;
+	}
+
+	const UAcSeasonDomain* Season = Subsystem ? Subsystem->GetDomain<UAcSeasonDomain>() : nullptr;
+	const bool bWinterSnowSeason = Season && Season->GetSnowClimateSeason() == EAcSeason::Winter;
+	const IConsoleVariable* ForcePrecipVar = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.weather.ForcePrecipitation"));
+	const IConsoleVariable* ForceSnowClimateVar = IConsoleManager::Get().FindConsoleVariable(TEXT("ac.weather.surface.ForceSnowClimate"));
+	const int32 ForcedPrecip = ForcePrecipVar ? ForcePrecipVar->GetInt() : -1;
+	const bool bForcedSnow = ForcedPrecip == 2 || (ForceSnowClimateVar && ForceSnowClimateVar->GetInt() > 0);
+	const bool bForcedDust = ForcedPrecip == 3;
+
+	const bool bInDesertArea = Ctx.PresentationFrame().bHavePlayerLandblock &&
+		AcClimateWeather::IsDesertWeatherArea(Ctx.PresentationFrame().PlayerLandblock);
+	const bool bSnowRegion = bPlayerRegionSnowClimate || CurrentTerrainClimate == EAcTerrainClimate::Snow ||
+		CurrentPrecipitation == EPrecipitation::Snow || bWinterSnowSeason || bForcedSnow;
+	const bool bDesertRegion = CurrentTerrainClimate == EAcTerrainClimate::Dust ||
+		CurrentPrecipitation == EPrecipitation::Dust || bInDesertArea || bForcedDust;
+	if (!bSnowRegion && !bDesertRegion)
+	{
+		GroundWindWisps->Hide();
+		return;
+	}
+
+	const FVector PlayerLoc = Ctx.PresentationFrame().PlayerUeLocation;
+	const FVector AbsPos = PlayerLoc + FVector(World->OriginLocation);
+	const AcWindGust::FState GustState{ WeatherWind, WindPhaseOffset, CurrentSnowWindBlend };
+	const float AirSpeed = static_cast<float>(
+		AcWindGust::AirVelocity(GustState, FVector2D(AbsPos.X, AbsPos.Y), World->GetTimeSeconds()).Size());
+	constexpr float PeakAirSpeed = AcWindGust::SteadyAirCmPerSecond + AcWindGust::GustAirCmPerSecond;
+	const float GustFactor = FMath::Clamp(AirSpeed / PeakAirSpeed, 0.0f, 1.0f);
+
+	// Wet, rain-soaked ground cannot lift dry sand wisps or dry snow spindrift; suppress both while
+	// rain is falling or the surface is still freshly drenched from a passing storm.
+	const float RainLevel = FMath::Max3(
+		SurfaceRainIntensity,
+		CurrentPrecipitation == EPrecipitation::Rain ? CurrentPrecipitationIntensity : 0.0f,
+		RecentRainTail * 0.75f);
+	const float DryGroundFactor = 1.0f - FMath::SmoothStep(0.02f, 0.25f, RainLevel);
+
+	const float SnowActivity = bSnowRegion
+		? FMath::Max(FMath::SmoothStep(0.18f, 0.85f, FMath::Max(SurfaceSnowIntensity, CurrentSnowStormAtmosphere)),
+			FMath::SmoothStep(0.42f, 0.92f, WindStrength) * 0.75f) * (bForcedSnow ? 1.0f : DryGroundFactor)
+		: 0.0f;
+	const float SandActivity = bDesertRegion
+		? FMath::Max(FMath::SmoothStep(0.12f, 0.80f, CurrentDustHaze),
+			FMath::SmoothStep(0.40f, 0.92f, WindStrength) * 0.85f) * (bForcedDust ? 1.0f : DryGroundFactor)
+		: 0.0f;
+	if (SnowActivity <= 0.02f && SandActivity <= 0.02f)
+	{
+		GroundWindWisps->Hide();
+		return;
+	}
+
+	// Only let dev precipitation forces bypass real terrain sourcing when the player is outside a real
+	// desert/snow area (e.g., testing dust in Holtburg); inside desert or snow biomes, every ribbon
+	// still respects real sand/snow terrain vs water, grass oases, and stone town roads.
+	const bool bAllowAnyLandForForcedSnow = bForcedSnow && !bWinterSnowSeason &&
+		CurrentTerrainClimate != EAcTerrainClimate::Snow;
+	const bool bAllowAnyLandForForcedDust = bForcedDust && !bInDesertArea &&
+		CurrentTerrainClimate != EAcTerrainClimate::Dust;
+	const UAcAssetLibrary* LocalAssets = Assets;
+
+	const auto ClassifyTerrain = [Streamer, LocalAssets, Season, bWinterSnowSeason,
+		SnowActivity, SandActivity, bAllowAnyLandForForcedSnow, bAllowAnyLandForForcedDust](
+		double AbsAcXcm, double AbsAcYcm) -> EAcGroundWispSource
+	{
+		constexpr double BlockCm = AcUtil::AcLandblockMeters * AcUtil::AcToUe;
+		const int32 LbX = FMath::FloorToInt(AbsAcXcm / BlockCm);
+		const int32 LbY = FMath::FloorToInt(AbsAcYcm / BlockCm);
+		if (LbX < 0 || LbY < 0 || LbX >= AcUtil::AcExteriorLandblockCount || LbY >= AcUtil::AcExteriorLandblockCount)
+		{
+			return EAcGroundWispSource::None;
+		}
+		const uint32 Block = (static_cast<uint32>(LbX) << 8) | static_cast<uint32>(LbY);
+		const FVector LocalMeters(
+			(AbsAcXcm - LbX * BlockCm) / AcUtil::AcToUe,
+			(AbsAcYcm - LbY * BlockCm) / AcUtil::AcToUe, 0.0);
+		uint16 Word = 0;
+		if (!Streamer->SampleTerrainWord(Block, LocalMeters, Word))
+		{
+			return EAcGroundWispSource::None;
+		}
+		const uint8 Type = static_cast<uint8>((Word >> 2) & 0x1Fu);
+		if (AcWaterTerrainGrid::IsWaterTerrainType(Type))
+		{
+			return EAcGroundWispSource::None;
+		}
+		const EAcTerrainClimate Authored = LocalAssets ? LocalAssets->FindTerrainClimate(Type) : EAcTerrainClimate::None;
+		const bool bRoad = (Word & 3u) != 0;
+
+		if (SnowActivity > 0.02f)
+		{
+			const bool bSeasonalSnow = bWinterSnowSeason && Authored == EAcTerrainClimate::None &&
+				!Streamer->IsWinterClimateProtected(Block) && Season &&
+				Season->IsSeasonalSnowClimate(Type, Block);
+			const bool bSnowSite = !bRoad && (Authored == EAcTerrainClimate::Snow || bSeasonalSnow);
+			if (bSnowSite || bAllowAnyLandForForcedSnow)
+			{
+				return EAcGroundWispSource::Snow;
+			}
+		}
+		if (SandActivity > 0.02f)
+		{
+			const bool bDesertSite = !bRoad && (Authored == EAcTerrainClimate::Dust ||
+				(AcSpringAridity::IsAridType(Type) && (AcClimateWeather::IsDesertWeatherArea(Block) ||
+					Streamer->SampleSpringAridity(AbsAcXcm / AcUtil::AcToUe, AbsAcYcm / AcUtil::AcToUe) >= 0.5f)));
+			if (bDesertSite || bAllowAnyLandForForcedDust)
+			{
+				return EAcGroundWispSource::Sand;
+			}
+		}
+		return EAcGroundWispSource::None;
+	};
+
+	FAcGroundWindWispParams Params(ClassifyTerrain);
+	Params.bVisible = true;
+	Params.PlayerLocation = PlayerLoc;
+	Params.WorldOrigin = World->OriginLocation;
+	Params.WindDir = WeatherWind.SizeSquared() > 1e-6 ? WeatherWind.GetSafeNormal() : FVector2D(0.819, 0.574);
+	Params.WindStrength = FMath::Clamp(WindStrength, 0.0f, 1.0f);
+	Params.GustFactor = GustFactor;
+	Params.SnowWispIntensity = SnowActivity;
+	Params.SandWispIntensity = SandActivity;
+	Params.Shelter = ShelterAmount;
+	Params.NightBlend = FMath::Clamp(UAcLightingController::GetNightBlend(), 0.0f, 1.0f);
+	Params.DeltaSeconds = Dt;
+	Params.FogTint = CloudFieldState.HorizonMistColor;
+	Params.Streamer = Streamer;
+	if (Ctx.Frame && (Ctx.Frame->header.lighting.flags & AC_LIGHTING_STATE_VALID) != 0)
+	{
+		const AcLighting& Lighting = Ctx.Frame->header.lighting;
+		FVector ToSun(Lighting.sun_direction.x, -Lighting.sun_direction.y, Lighting.sun_direction.z);
+		if (ToSun.SizeSquared() > KINDA_SMALL_NUMBER)
+		{
+			Params.SunDirection = ToSun.GetSafeNormal();
+		}
+		const FColor SunPacked(Lighting.sun_color);
+		Params.SunColor = FLinearColor(SunPacked.R / 255.0f, SunPacked.G / 255.0f, SunPacked.B / 255.0f, 1.0f);
+	}
+	GroundWindWisps->Update(*World, Params);
 }
 
 // Dereth's morning clock distinguishes the two low suns. The normal clear-weather

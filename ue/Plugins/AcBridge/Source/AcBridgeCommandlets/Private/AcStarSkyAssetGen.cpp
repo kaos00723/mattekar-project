@@ -1,171 +1,35 @@
 #include "AcStarSkyAssetGen.h"
+#include "AcStarSkyAssetGenInternal.h"
 #include "AcWorldMaterialWeather.h"
 
-#include "AssetRegistry/AssetRegistryModule.h"
-#include "Misc/Parse.h"
-#include "Materials/Material.h"
-#include "Materials/MaterialExpressionCameraVectorWS.h"
-#include "Materials/MaterialExpressionConstant3Vector.h"
-#include "Materials/MaterialExpressionCustom.h"
-#include "Materials/MaterialExpressionLocalPosition.h"
 #include "Materials/MaterialExpressionCameraPositionWS.h"
+#include "Materials/MaterialExpressionCameraVectorWS.h"
+#include "Materials/MaterialExpressionCloudLayer.h"
 #include "Materials/MaterialExpressionDistance.h"
-#include "Materials/MaterialExpressionEyeAdaptationInverse.h"
-#include "Materials/MaterialExpressionPixelDepth.h"
-#include "Materials/MaterialExpressionWorldPosition.h"
-#include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionLocalPosition.h"
 #include "Materials/MaterialExpressionSceneTexture.h"
 #include "Materials/MaterialExpressionSkyAtmosphereViewLuminance.h"
-#include "Materials/MaterialExpressionTextureCoordinate.h"
 #include "Materials/MaterialExpressionTextureObject.h"
-#include "Materials/MaterialExpressionTextureObjectParameter.h"
 #include "Materials/MaterialExpressionTime.h"
-#include "Materials/MaterialExpressionTransform.h"
-#include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/MaterialExpressionVertexColor.h"
 #include "Materials/MaterialExpressionVertexNormalWS.h"
-#include "Materials/MaterialExpressionViewProperty.h"
-#include "Materials/MaterialExpressionCloudLayer.h"
 #include "Materials/MaterialExpressionVolumetricAdvancedMaterialInput.h"
 #include "Materials/MaterialExpressionVolumetricAdvancedMaterialOutput.h"
+#include "Materials/MaterialExpressionWorldPosition.h"
 #include "Engine/VolumeTexture.h"
-#include "Misc/PackageName.h"
 #include "Misc/Parse.h"
-#include "UObject/Package.h"
-#include "UObject/SavePackage.h"
 
-DEFINE_LOG_CATEGORY_STATIC(LogAcStarSkyGen, Log, All);
+DEFINE_LOG_CATEGORY(LogAcStarSkyGen);
 
-static constexpr const TCHAR* SkyPackageRoot = TEXT("/Game/Mattekar/Rendition/Sky/");
-static constexpr const TCHAR* BlackTexture = TEXT("/Engine/EngineResources/Black.Black");
-
-template <typename ExpressionType>
-static ExpressionType* AddSkyExpression(UMaterial& Material)
-{
-	ExpressionType* Expression = NewObject<ExpressionType>(&Material, NAME_None, RF_Transactional);
-	Material.GetExpressionCollection().AddExpression(Expression);
-	return Expression;
-}
-
-/** One generated sky material under construction: the empty graph plus helpers for its nodes. */
-struct FAcSkyMaterialGraph
-{
-	UMaterial& Material;
-
-	UMaterialExpressionScalarParameter* Scalar(const TCHAR* Name, float Default) const
-	{
-		UMaterialExpressionScalarParameter* Parameter = AddSkyExpression<UMaterialExpressionScalarParameter>(Material);
-		Parameter->ParameterName = Name;
-		Parameter->DefaultValue = Default;
-		return Parameter;
-	}
-	UMaterialExpressionVectorParameter* Vector(const TCHAR* Name, const FLinearColor& Default) const
-	{
-		UMaterialExpressionVectorParameter* Parameter = AddSkyExpression<UMaterialExpressionVectorParameter>(Material);
-		Parameter->ParameterName = Name;
-		Parameter->DefaultValue = Default;
-		return Parameter;
-	}
-	UMaterialExpressionTextureObjectParameter* Texture(const TCHAR* Name) const
-	{
-		UMaterialExpressionTextureObjectParameter* Parameter =
-			AddSkyExpression<UMaterialExpressionTextureObjectParameter>(Material);
-		Parameter->ParameterName = Name;
-		Parameter->Texture = LoadObject<UTexture>(nullptr, BlackTexture);
-		Parameter->SamplerType = SAMPLERTYPE_Color;
-		return Parameter;
-	}
-	UMaterialExpressionTextureCoordinate* TexCoord(int32 Index) const
-	{
-		UMaterialExpressionTextureCoordinate* Coordinate = AddSkyExpression<UMaterialExpressionTextureCoordinate>(Material);
-		Coordinate->CoordinateIndex = Index;
-		return Coordinate;
-	}
-	/** A view-space axis expressed in world space (x = screen right, y = screen up). */
-	UMaterialExpressionTransform* ViewAxis(const FLinearColor& Axis) const
-	{
-		UMaterialExpressionConstant3Vector* Constant = AddSkyExpression<UMaterialExpressionConstant3Vector>(Material);
-		Constant->Constant = Axis;
-		UMaterialExpressionTransform* Transform = AddSkyExpression<UMaterialExpressionTransform>(Material);
-		Transform->TransformSourceType = TRANSFORMSOURCE_View;
-		Transform->TransformType = TRANSFORM_World;
-		Transform->Input.Connect(0, Constant);
-		return Transform;
-	}
-	UMaterialExpressionViewProperty* View(EMaterialExposedViewProperty Property) const
-	{
-		UMaterialExpressionViewProperty* Expression = AddSkyExpression<UMaterialExpressionViewProperty>(Material);
-		Expression->Property = Property;
-		return Expression;
-	}
-	UMaterialExpressionCustom* Custom(const TCHAR* Description, ECustomMaterialOutputType Output, const TCHAR* Code,
-		std::initializer_list<TPair<const TCHAR*, UMaterialExpression*>> Inputs) const
-	{
-		UMaterialExpressionCustom* Node = AddSkyExpression<UMaterialExpressionCustom>(Material);
-		Node->Description = Description;
-		Node->OutputType = Output;
-		Node->Code = Code;
-		Node->Inputs.Reset();
-		for (const TPair<const TCHAR*, UMaterialExpression*>& Input : Inputs)
-		{
-			FCustomInput& Pin = Node->Inputs.AddDefaulted_GetRef();
-			Pin.InputName = FName(Input.Key);
-			Pin.Input.Connect(0, Input.Value);
-		}
-		return Node;
-	}
-};
-
-/** Create or reset an unlit translucent sky parent, let Build wire its graph, and save it. Every sky
- *  parent shares the moon parents' translucency fog path (#1468/#1470): for additive blending the
- *  fog and cloud terms only attenuate, so low layers dim through the atmosphere and clouds cover them;
- *  a fully opaque translucent surface takes the fog like any other surface. TranslucencyPass is
- *  explicit: MTP_AfterDOF (the engine default) keeps a sky layer sharp under the gameplay depth of
- *  field (AcDepthOfField::ApplySkyTranslucency), MTP_BeforeDOF blurs a layer with the far ground. */
-template <typename BuildType>
-static bool BuildSkyMaterial(const TCHAR* AssetName, EBlendMode BlendMode, EMaterialTranslucencyPass TranslucencyPass,
-	BuildType&& Build)
-{
-	const FString PackageName = FString(SkyPackageRoot) + AssetName;
-	UMaterial* Material = LoadObject<UMaterial>(nullptr, *(PackageName + TEXT(".") + AssetName));
-	UPackage* Package = Material ? Material->GetOutermost() : CreatePackage(*PackageName);
-	if (!Package)
-	{
-		return false;
-	}
-	const bool bCreated = Material == nullptr;
-	if (!Material)
-	{
-		Material = NewObject<UMaterial>(Package, AssetName, RF_Public | RF_Standalone | RF_Transactional);
-	}
-	if (!Material)
-	{
-		return false;
-	}
-	Material->GetExpressionCollection().Empty();
-	Material->MaterialDomain = MD_Surface;
-	Material->BlendMode = BlendMode;
-	Material->SetShadingModel(MSM_Unlit);
-	Material->TwoSided = true;
-	Material->bUseTranslucencyVertexFog = true;
-	Material->bApplyCloudFogging = true;
-	Material->bComputeFogPerPixel = true;
-	Material->TranslucencyPass = TranslucencyPass;
-	Build(FAcSkyMaterialGraph{ *Material });
-	Material->PostEditChange();
-	Material->MarkPackageDirty();
-	if (bCreated)
-	{
-		FAssetRegistryModule::AssetCreated(Material);
-	}
-	const FString Filename = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
-	FSavePackageArgs Args;
-	Args.TopLevelFlags = RF_Public | RF_Standalone;
-	Args.SaveFlags = SAVE_NoError;
-	const bool bSaved = UPackage::SavePackage(Package, Material, *Filename, Args);
-	UE_LOG(LogAcStarSkyGen, Display, TEXT("%s %s"), bSaved ? TEXT("Generated") : TEXT("FAILED"), *PackageName);
-	return bSaved;
-}
+using AcStarSkyAssetGenInternal::AddSkyExpression;
+using AcStarSkyAssetGenInternal::BlackTexture;
+using AcStarSkyAssetGenInternal::BuildGroundWindWispMaterial;
+using AcStarSkyAssetGenInternal::BuildLightningBoltMaterial;
+using AcStarSkyAssetGenInternal::BuildRainCurtainMaterial;
+using AcStarSkyAssetGenInternal::BuildRainbowMaterial;
+using AcStarSkyAssetGenInternal::BuildSkyMaterial;
+using AcStarSkyAssetGenInternal::FAcSkyMaterialGraph;
+using AcStarSkyAssetGenInternal::SkyPackageRoot;
 
 /** Create or reset a post-process parent at BlendableLocation, let Build wire its graph, and save it. */
 template <typename BuildType>
@@ -345,6 +209,144 @@ static bool BuildFarTerrainMaterial()
 	Inputs.Roughness.Connect(3, Eval);
 	Inputs.Specular.Connect(4, Eval);
 	Inputs.WorldPositionOffset.Connect(0, Wpo);
+	if (!UAcWorldMaterialWeatherLibrary::SetWeatherExemption(Material, TEXT("distant-terrain")))
+	{
+		return false;
+	}
+	Material->PostEditChange();
+	Material->MarkPackageDirty();
+	if (bCreated)
+	{
+		FAssetRegistryModule::AssetCreated(Material);
+	}
+	const FString Filename = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
+	FSavePackageArgs Args;
+	Args.TopLevelFlags = RF_Public | RF_Standalone;
+	Args.SaveFlags = SAVE_NoError;
+	const bool bSaved = UPackage::SavePackage(Package, Material, *Filename, Args);
+	UE_LOG(LogAcStarSkyGen, Display, TEXT("%s %s"), bSaved ? TEXT("Generated") : TEXT("FAILED"), *PackageName);
+	return bSaved;
+}
+
+// ---- M_AcFarForestCards: procedural distant forest ridge silhouettes (UAcFarTerrainDomain, #8998) ----
+// Masked two-sided multi-tree copse cross-cards on wooded far-terrain tiles, fading smoothly into the
+// ground at the streamed window boundary and sharing M_AcFarTerrain's seasonal and horizon haze math.
+static bool BuildFarForestCardsMaterial()
+{
+	const TCHAR* const AssetName = TEXT("M_AcFarForestCards");
+	const FString PackageName = FString(SkyPackageRoot) + AssetName;
+	UMaterial* Material = LoadObject<UMaterial>(nullptr, *(PackageName + TEXT(".") + AssetName));
+	UPackage* Package = Material ? Material->GetOutermost() : CreatePackage(*PackageName);
+	if (!Package)
+	{
+		return false;
+	}
+	const bool bCreated = Material == nullptr;
+	if (!Material)
+	{
+		Material = NewObject<UMaterial>(Package, AssetName, RF_Public | RF_Standalone | RF_Transactional);
+	}
+	if (!Material)
+	{
+		return false;
+	}
+	Material->GetExpressionCollection().Empty();
+	Material->MaterialDomain = MD_Surface;
+	Material->BlendMode = BLEND_Masked;
+	Material->SetShadingModel(MSM_DefaultLit);
+	Material->TwoSided = true;
+	Material->OpacityMaskClipValue = 0.38f;
+	Material->bTangentSpaceNormal = false;
+	Material->MaxWorldPositionOffsetDisplacement = 3600.0f;
+
+	const FAcSkyMaterialGraph Graph{ *Material };
+	UMaterialExpressionWorldPosition* WorldPos = AddSkyExpression<UMaterialExpressionWorldPosition>(*Material);
+	UMaterialExpressionWorldPosition* WorldPosNoWpo = AddSkyExpression<UMaterialExpressionWorldPosition>(*Material);
+	WorldPosNoWpo->WorldPositionShaderOffset = WPT_ExcludeAllShaderOffsets;
+	UMaterialExpressionCameraPositionWS* CameraPos = AddSkyExpression<UMaterialExpressionCameraPositionWS>(*Material);
+	UMaterialExpressionCameraVectorWS* CameraVec = AddSkyExpression<UMaterialExpressionCameraVectorWS>(*Material);
+	UMaterialExpressionVertexColor* VertexColor = AddSkyExpression<UMaterialExpressionVertexColor>(*Material);
+	UMaterialExpressionVertexNormalWS* VertexNormal = AddSkyExpression<UMaterialExpressionVertexNormalWS>(*Material);
+	UMaterialExpressionTextureCoordinate* CardUV = Graph.TexCoord(0);
+	UMaterialExpressionTextureCoordinate* CardMeta = Graph.TexCoord(1);
+	UMaterialExpressionTextureCoordinate* CardHeight = Graph.TexCoord(2);
+	UMaterialExpressionScalarParameter* FadeStartParam = Graph.Scalar(TEXT("FadeStartCm"), 140000.0f);
+
+	UMaterialExpressionCustom* Direction = Graph.Custom(
+		TEXT("Far forest cards: this compass direction, just above the horizon"), CMOT_Float3, HorizonDirectionCode(),
+		{ { TEXT("ViewDirection"), CameraVec } });
+	UMaterialExpressionSkyAtmosphereViewLuminance* Horizon =
+		AddSkyExpression<UMaterialExpressionSkyAtmosphereViewLuminance>(*Material);
+	if (FExpressionInput* WorldDirection = Horizon->GetInput(0))
+	{
+		WorldDirection->Connect(0, Direction);
+	}
+
+	UMaterialExpressionCustom* Wpo = Graph.Custom(
+		TEXT("Far forest cards: smooth height emergence past the streamed window seam (#8998)"),
+		CMOT_Float3,
+		TEXT("return AcFarEvaluateForestCardWpo(WorldPos, CameraPos, CardUV, CardHeight, FadeStart, HeightScale);"),
+		{ { TEXT("WorldPos"), WorldPosNoWpo },
+		  { TEXT("CameraPos"), CameraPos },
+		  { TEXT("CardUV"), CardUV },
+		  { TEXT("CardHeight"), CardHeight },
+		  { TEXT("FadeStart"), FadeStartParam },
+		  { TEXT("HeightScale"), Graph.Scalar(TEXT("HeightScale"), 1.0f) } });
+	Wpo->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcFarTerrain.ush"));
+
+	UMaterialExpressionCustom* Eval = Graph.Custom(
+		TEXT("Far forest cards: procedural conifer/broadleaf multi-crown silhouette, seasons and horizon haze (#8998)"),
+		CMOT_Float3,
+		TEXT("float3 BaseCol = 0.0f;\n")
+		TEXT("float3 WorldNorm = float3(0.0f, 0.0f, 1.0f);\n")
+		TEXT("float3 Emissive = 0.0f;\n")
+		TEXT("float OpMask = 0.0f;\n")
+		TEXT("AcFarEvaluateForestCardSurface(WorldPos, CameraPos, CameraVec, Color.rgb, Cover, VertexNormal, ")
+		TEXT("CardUV, CardMeta, Snow.rgb, Winter, Autumn, Saturation, Albedo, HazeDesaturation, Haze, ")
+		TEXT("WeatherFogStrength, FadeStart, FadeEnd, Horizon.rgb, ")
+		TEXT("BaseCol, WorldNorm, Emissive, OpMask);\n")
+		TEXT("OutWorldNormal = WorldNorm;\n")
+		TEXT("OutEmissive = Emissive;\n")
+		TEXT("OutOpacityMask = OpMask;\n")
+		TEXT("return BaseCol;"),
+		{ { TEXT("WorldPos"), WorldPos },
+		  { TEXT("CameraPos"), CameraPos },
+		  { TEXT("CameraVec"), CameraVec },
+		  { TEXT("Color"), VertexColor },
+		  { TEXT("Cover"), VertexColor },
+		  { TEXT("VertexNormal"), VertexNormal },
+		  { TEXT("CardUV"), CardUV },
+		  { TEXT("CardMeta"), CardMeta },
+		  { TEXT("Snow"), Graph.Vector(TEXT("SettledSnowColor"), FLinearColor::White) },
+		  { TEXT("Winter"), Graph.Scalar(TEXT("SeasonWinter"), 0.0f) },
+		  { TEXT("Autumn"), Graph.Scalar(TEXT("SeasonAutumn"), 0.0f) },
+		  { TEXT("Saturation"), Graph.Scalar(TEXT("Saturation"), 0.45f) },
+		  { TEXT("Albedo"), Graph.Scalar(TEXT("Albedo"), 0.55f) },
+		  { TEXT("HazeDesaturation"), Graph.Scalar(TEXT("HazeDesaturation"), 0.5f) },
+		  { TEXT("Haze"), Graph.Scalar(TEXT("Haze"), 0.5f) },
+		  { TEXT("WeatherFogStrength"), Graph.Scalar(TEXT("WeatherFogStrength"), 0.0f) },
+		  { TEXT("FadeStart"), FadeStartParam },
+		  { TEXT("FadeEnd"), Graph.Scalar(TEXT("FadeEndCm"), 470000.0f) },
+		  { TEXT("Horizon"), Horizon } });
+	// VertexColor alpha (output 4) carries winter snow cover; Color reads RGB.
+	Eval->Inputs[4].Input.Connect(4, VertexColor);
+	Eval->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSnowShading.ush"));
+	Eval->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcAutumnMeadow.ush"));
+	Eval->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcFarTerrain.ush"));
+	Eval->AdditionalOutputs.Add({ TEXT("OutWorldNormal"), CMOT_Float3 });
+	Eval->AdditionalOutputs.Add({ TEXT("OutEmissive"), CMOT_Float3 });
+	Eval->AdditionalOutputs.Add({ TEXT("OutOpacityMask"), CMOT_Float1 });
+	Eval->RebuildOutputs();
+
+	UMaterialEditorOnlyData& Inputs = *Material->GetEditorOnlyData();
+	Inputs.BaseColor.Connect(0, Eval);
+	Inputs.Normal.Connect(1, Eval);
+	Inputs.EmissiveColor.Connect(2, Eval);
+	Inputs.OpacityMask.Connect(3, Eval);
+	Inputs.Roughness.Connect(0, Graph.Scalar(TEXT("Roughness"), 0.94f));
+	Inputs.Specular.Connect(0, Graph.Scalar(TEXT("Specular"), 0.08f));
+	Inputs.WorldPositionOffset.Connect(0, Wpo);
+
 	if (!UAcWorldMaterialWeatherLibrary::SetWeatherExemption(Material, TEXT("distant-terrain")))
 	{
 		return false;
@@ -1002,89 +1004,6 @@ static bool BuildCloudShadowMaterial()
 	return bSaved;
 }
 
-// ---- M_AcLightningBolt: procedural branching storm lightning ribbon (#8958) ----
-// Additive HDR plasma core + electric blue-violet corona rendered in MTP_AfterDOF so UE bloom
-// produces an authentic halo while depth-testing cleanly behind mountains, trees, and roofs.
-static const TCHAR* LightningBoltCode()
-{
-	return TEXT(R"HLSL(
-float branchWeight = VertexColor.r;
-float restrikeWeight = VertexColor.g;
-float isImpact = VertexColor.b;
-float edgeFade = VertexAlpha;
-
-if (isImpact > 0.5)
-{
-	float2 q = UV * 2.0 - 1.0;
-	float r2 = dot(q, q);
-	float flash = exp(-r2 * 6.5) * 2.2 + exp(-r2 * 1.8) * 0.55;
-	float3 impactCol = lerp(float3(1.10, 1.06, 1.25), float3(0.55, 0.72, 1.45), saturate(r2 * 1.2 + Afterglow * 0.5));
-	return impactCol * (flash * ImpactIntensity * Brightness);
-}
-
-// Stepped-leader reveal sweeps smoothly from cloud origin (UV.y=0) to ground/tip (UV.y=1).
-float leaderMask = smoothstep(BoltProgress + 0.05, BoltProgress - 0.03, UV.y);
-// Main trunk pulses on secondary restrikes; outer forks decay cleanly after the primary stroke.
-float channelEnvelope = lerp(BranchIntensity, CoreIntensity, restrikeWeight) * branchWeight;
-
-float crossDist = abs(UV.x * 2.0 - 1.0);
-float d2 = crossDist * crossDist;
-// Tight blazing plasma core (~14% of ribbon width) + cyan-white inner sheath + violet outer corona.
-float core = exp(-d2 * 62.0);
-float sheath = exp(-d2 * 11.0);
-float corona = exp(-d2 * 2.4) * saturate(1.0 - d2);
-
-// Ionized afterglow shifts the fading channel from white-hot toward electric violet-blue.
-float3 coreTint = lerp(float3(1.18, 1.15, 1.30), float3(0.68, 0.80, 1.38), Afterglow * 0.75);
-float3 sheathTint = lerp(float3(0.72, 0.86, 1.45), float3(0.45, 0.58, 1.30), Afterglow);
-float3 coronaTint = float3(0.36, 0.50, 1.22);
-
-float3 radiance = coreTint * (core * 4.2) + sheathTint * (sheath * 1.15) + coronaTint * (corona * 0.34);
-// Gentle distance aerial softening past 3.5 km keeps far horizon bolts atmospheric without vanishing.
-float distFade = lerp(1.0, 0.72, smoothstep(350000.0, 650000.0, ViewDepth));
-return radiance * (channelEnvelope * leaderMask * edgeFade * distFade * Brightness);
-)HLSL");
-}
-
-static bool BuildLightningBoltMaterial()
-{
-	return BuildSkyMaterial(TEXT("M_AcLightningBolt"), BLEND_Additive, MTP_AfterDOF, [](const FAcSkyMaterialGraph& Graph)
-	{
-		Graph.Material.TwoSided = true;
-		Graph.Material.bUseTranslucencyVertexFog = false;
-		Graph.Material.bApplyCloudFogging = false;
-		Graph.Material.bComputeFogPerPixel = false;
-
-		UMaterialExpressionVertexColor* VertexColor = AddSkyExpression<UMaterialExpressionVertexColor>(Graph.Material);
-		UMaterialExpressionPixelDepth* ViewDepth = AddSkyExpression<UMaterialExpressionPixelDepth>(Graph.Material);
-		UMaterialExpressionCustom* Bolt = Graph.Custom(
-			TEXT("Procedural branching storm lightning plasma core and corona (#8958)"),
-			CMOT_Float3,
-			LightningBoltCode(),
-			{ { TEXT("UV"), Graph.TexCoord(0) },
-			  { TEXT("VertexColor"), VertexColor },
-			  { TEXT("VertexAlpha"), VertexColor },
-			  { TEXT("ViewDepth"), ViewDepth },
-			  { TEXT("BoltProgress"), Graph.Scalar(TEXT("BoltProgress"), 1.0f) },
-			  { TEXT("CoreIntensity"), Graph.Scalar(TEXT("CoreIntensity"), 0.0f) },
-			  { TEXT("BranchIntensity"), Graph.Scalar(TEXT("BranchIntensity"), 0.0f) },
-			  { TEXT("Afterglow"), Graph.Scalar(TEXT("Afterglow"), 0.0f) },
-			  { TEXT("ImpactIntensity"), Graph.Scalar(TEXT("ImpactIntensity"), 0.0f) },
-			  { TEXT("Brightness"), Graph.Scalar(TEXT("Brightness"), 12.0f) } });
-		// Output 4 of UMaterialExpressionVertexColor is Alpha (output 0 is RGB).
-		Bolt->Inputs[2].Input.Connect(4, VertexColor);
-
-		// Partial eye-adaptation compensation keeps bolts searing bright during daylight storms
-		// while preventing night strikes from clipping the whole frame to solid white.
-		UMaterialExpressionScalarParameter* ExposureInvariance = Graph.Scalar(TEXT("ExposureInvariance"), 0.65f);
-		UMaterialExpressionEyeAdaptationInverse* Adapted =
-			AddSkyExpression<UMaterialExpressionEyeAdaptationInverse>(Graph.Material);
-		Adapted->LightValueInput.Connect(0, Bolt);
-		Adapted->AlphaInput.Connect(0, ExposureInvariance);
-		Graph.Material.GetEditorOnlyData()->EmissiveColor.Connect(0, Adapted);
-	});
-}
-
 int32 UAcStarSkyAssetGenCommandlet::Main(const FString& Params)
 {
 	if (FParse::Param(*Params, TEXT("AuroraOnly")))
@@ -1093,7 +1012,23 @@ int32 UAcStarSkyAssetGenCommandlet::Main(const FString& Params)
 	}
 	if (FParse::Param(*Params, TEXT("FarTerrainOnly")))
 	{
-		return BuildFarTerrainMaterial() ? 0 : 1;
+		return (BuildFarTerrainMaterial() && BuildFarForestCardsMaterial()) ? 0 : 1;
+	}
+	if (FParse::Param(*Params, TEXT("FarForestCardsOnly")))
+	{
+		return BuildFarForestCardsMaterial() ? 0 : 1;
+	}
+	if (FParse::Param(*Params, TEXT("RainCurtainOnly")))
+	{
+		return BuildRainCurtainMaterial() ? 0 : 1;
+	}
+	if (FParse::Param(*Params, TEXT("RainbowOnly")))
+	{
+		return BuildRainbowMaterial() ? 0 : 1;
+	}
+	if (FParse::Param(*Params, TEXT("GroundWindWispOnly")))
+	{
+		return BuildGroundWindWispMaterial() ? 0 : 1;
 	}
 	if (FParse::Param(*Params, TEXT("WinterGradeOnly")))
 	{
@@ -1113,9 +1048,13 @@ int32 UAcStarSkyAssetGenCommandlet::Main(const FString& Params)
 	}
 	bool bOk = true;
 	bOk &= BuildFarTerrainMaterial();
+	bOk &= BuildFarForestCardsMaterial();
 	bOk &= BuildVolumetricCloudMaterial();
 	bOk &= BuildCloudShadowMaterial();
 	bOk &= BuildLightningBoltMaterial();
+	bOk &= BuildRainCurtainMaterial();
+	bOk &= BuildRainbowMaterial();
+	bOk &= BuildGroundWindWispMaterial();
 	bOk &= BuildWinterAurora();
 	bOk &= BuildSkyMaterial(TEXT("M_AcHorizonFill"), BLEND_Translucent, MTP_BeforeDOF, [](const FAcSkyMaterialGraph& Graph)
 	{

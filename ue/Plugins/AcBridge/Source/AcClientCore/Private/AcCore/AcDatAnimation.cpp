@@ -1,6 +1,7 @@
 #include "AcCore/AcDatAnimation.h"
 
 #include "AcCore/AcByteReader.h"
+#include "AcDatReader.h"
 #include "AcDatScaleScript.h"
 #include <algorithm>
 #include <cmath>
@@ -93,6 +94,12 @@ namespace AcCore
 			return ReadAnimationHookPayload(Reader, 40, OutHook);
 		}
 		return false;
+	}
+
+	bool SkipDatAnimationHook(FDatReader& Reader)
+	{
+		FDatAnimationHook Hook{};
+		return ReadAnimationHook(Reader.GetByteReader(), Hook);
 	}
 
 	bool DecodeDatPhysicsStateScript(const uint8_t* Bytes, size_t Size, FDatPhysicsStateScript& OutScript)

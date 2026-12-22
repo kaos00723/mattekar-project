@@ -51,7 +51,6 @@ struct FAcCharacterPendingOperation
 	uint32 TargetId = 0;
 	uint32 BeforeValue = 0;
 	uint32 AdvancementClass = 0;
-	uint32 MaximumRaise = 0;
 	uint64 ExactCost = 0;
 	uint64 BeforeInvestedXp = 0;
 	// A quarantined operation's bounded pause: past this (FPlatformTime seconds) raising resumes (#8679).

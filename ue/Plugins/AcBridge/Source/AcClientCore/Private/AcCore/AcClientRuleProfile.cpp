@@ -1,9 +1,13 @@
 #include "AcCore/AcClientRuleProfile.h"
 
+#include "AcCore/AcByteReader.h"
+#include "AcCore/AcDatContainer.h"
+#include "AcCore/AcDatOverlay.h"
 #include "AcCore/AcPlayerDescription.h"
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace AcCore
 {
@@ -33,10 +37,53 @@ namespace AcCore
 		{"darkdestiny.xyz", 9000, DarkDestinyRules},
 	};
 
-	const FClientRuleProfile& FindClientRuleProfile(std::string_view Host, uint16_t Port, uint32_t PortalIteration)
+	struct FDatSetupMarker
+	{
+		uint32_t SetupId = 0;
+		uint32_t FirstPart = 0;
+	};
+
+	// Landscape scenery Dark Destiny added: a fir, a flowering shrub and a wetland model. Retail's Setups end at
+	// 0x02001C56. A Setup and the part it draws agree by chance on no other server, so one match is enough, and a
+	// release that reworks the others still matches.
+	static constexpr FDatSetupMarker DarkDestinySetups[] = {
+		{0x020022D3u, 0x01005CECu},
+		{0x02002240u, 0x01005AE3u},
+		{0x02003065u, 0x010081AFu},
+	};
+
+	bool IsDarkDestinyPortalDat(const std::filesystem::path& PortalDatPath, bool bWithOverlay)
+	{
+		static constexpr size_t MaximumSetupBytes = 64 * 1024;
+		std::vector<uint8_t> Record;
+		for (const FDatSetupMarker& Marker : DarkDestinySetups)
+		{
+			const EDatOverlayRecord Patched = bWithOverlay
+				? ReadDatOverlayRecord(EDatOverlayFile::Portal, Marker.SetupId, Record, MaximumSetupBytes)
+				: EDatOverlayRecord::Absent;
+			if (Patched != EDatOverlayRecord::Available && (Patched != EDatOverlayRecord::Absent ||
+				!FDatContainer::ReadInstalledRecord(PortalDatPath, Marker.SetupId, Record, MaximumSetupBytes)))
+			{
+				continue;
+			}
+			FByteReader Reader(Record.data(), Record.size());
+			uint32_t Id = 0;
+			uint32_t Flags = 0;
+			uint32_t PartCount = 0;
+			uint32_t FirstPart = 0;
+			if (Reader.ReadU32(Id) && Reader.ReadU32(Flags) && Reader.ReadU32(PartCount) && PartCount != 0 &&
+				Reader.ReadU32(FirstPart) && FirstPart == Marker.FirstPart)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	const FClientRuleProfile& FindClientRuleProfile(std::string_view Host, uint16_t Port, bool bDarkDestinyDats)
 	{
 		// A Dark Destiny server boots a client that does not send its logon version, so its DATs decide (#7832).
-		if (PortalIteration >= DarkDestinyFirstPortalIteration)
+		if (bDarkDestinyDats)
 		{
 			return DarkDestinyRules;
 		}

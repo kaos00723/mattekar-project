@@ -239,6 +239,97 @@ bool FAcPreWorldNativeHeritageTemplateTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #9049: a server's DATs may number a heritage and gender its own way, disable a skill, list skills past the
+// proposal's last slot and leave lists or colours out. The creator opens on them, edits, rolls and submits.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPreWorldNativeCustomDatTest,
+	"Mattekar.UI.PreWorld.NativeCustomDat",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcPreWorldNativeCustomDatTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	constexpr uint32 HeritageId = 40;
+	constexpr uint32 GenderId = 5;
+	constexpr uint32 Disabled = 2;
+	constexpr uint32 Late = 200;
+	AcCore::FCreationGender Gender{};
+	Gender.Noses.resize(2);
+	Gender.HairStyles.resize(2);
+	Gender.EyePaletteIds.resize(2);
+	Gender.ClothingColors = {7};
+	Gender.Shirts = {{"Dyed", 0x10000001, 1}};
+	Gender.Trousers = {{"No table", 0x10000002, 2}};
+	AcCore::FCreationHeritage Heritage{};
+	Heritage.AttributeCredits = 330;
+	Heritage.SkillCredits = 20;
+	Heritage.Genders = {{GenderId, Gender}};
+	Heritage.Templates = {{"Custom", 0, 0, {55, 55, 55, 55, 55, 55}, {Late}, {}},
+		{"Brute", 0, 0, {125, 105, 50, 20, 20, 10}, {Late}, {}}};
+	TSharedRef<FAcPreWorldNativeCreation> Shared = MakeShared<FAcPreWorldNativeCreation>();
+	FAcPreWorldNativeCreation& Creator = *Shared;
+	Creator.Generation = 1;
+	Creator.Tables.CharacterGeneration.Heritages.emplace(HeritageId, Heritage);
+	Creator.Tables.CharacterGeneration.StartingAreas = {{"Haven", {}}, {"Outpost", {}}};
+	Creator.Tables.ClothingPaletteTemplates[0x10000001] = {7};
+	Creator.Tables.Skills[1].Costs = {4, 8};
+	Creator.Tables.Skills[1].Name = "Tracking";
+	Creator.Tables.Skills[1].Description = "The server's own words.";
+	Creator.Tables.Skills[1].Formula = {0, 1, 0, 1, 1, 0};
+	Creator.Tables.Skills[Disabled].Costs = {-1, -1};
+	Creator.Tables.Skills[Late].Costs = {2, 4};
+	Creator.Choice.Heritage = HeritageId;
+	Creator.Choice.Gender = 1;
+	Creator.Choice.Template = 0;
+	if (!TestTrue(TEXT("the creator opens"), Creator.Refit(Creator.Choice, true, true)))
+	{
+		return false;
+	}
+	TestEqual(TEXT("with the DAT's own gender"), Creator.Choice.Gender, GenderId);
+	TestEqual(TEXT("no eyes to choose"), Creator.Choice.Eyes, -1);
+	TestEqual(TEXT("no footwear to choose"), Creator.Choice.Footwear.Style, -1);
+	TestEqual(TEXT("and a garment without colours"), Creator.Choice.Trousers.PaletteTemplateId, 0u);
+	Creator.BuildCatalog();
+
+	FAcPreWorldCreationCatalogState Catalog;
+	FAcPreWorldCreationStateState State;
+	Creator.CopyPresentation(Catalog, State);
+	AcPreWorldCreationProposal Proposal = State.Echo;
+	Proposal.nose_index = 1;
+	Proposal.start_area = 1;
+	Proposal.skill_levels[1] = static_cast<uint32>(AcCore::ECreationSkill::Trained);
+	TestTrue(TEXT("an edit applies"), Creator.Apply(Proposal, false));
+	TestEqual(TEXT("the feature is chosen"), Creator.Choice.Nose, 1);
+	TestTrue(TEXT("the skill is trained"), Creator.Choice.Skills[1] == AcCore::ECreationSkill::Trained);
+	TestTrue(TEXT("a disabled skill stays out"), Creator.Choice.Skills[Disabled] == AcCore::ECreationSkill::Undefined);
+	TestTrue(TEXT("a skill past the proposal's slots keeps its level"),
+		Creator.Choice.Skills.size() == Late + 1 && Creator.Choice.Skills[Late] == AcCore::ECreationSkill::Trained);
+	Proposal.template_index = 1;
+	TestTrue(TEXT("a profession past 100 applies"), Creator.Apply(Proposal, true));
+	TestEqual(TEXT("as the DAT has it"), Creator.Choice.Attributes[0], 125);
+	for (const EAcPreWorldCreationRandomScope Scope : {EAcPreWorldCreationRandomScope::Face,
+		EAcPreWorldCreationRandomScope::Clothing, EAcPreWorldCreationRandomScope::Skills,
+		EAcPreWorldCreationRandomScope::Town})
+	{
+		TestTrue(FString::Printf(TEXT("random page %d rolls"), static_cast<int32>(Scope)), Creator.Randomize(Scope));
+	}
+	FCStringAnsi::Strncpy(Proposal.requested_name, "Alice", sizeof(Proposal.requested_name));
+	AcCore::FCharacterCreation Submitted;
+	FString Reason;
+	TestTrue(TEXT("and the character is submitted"), Creator.BuildSubmission(Proposal, Submitted, Reason));
+
+	// The skills page describes the server's skills, not the installed client's.
+	UAcPreWorldDomain* Domain = FAcUiModelTestAccess::MakePreWorldDomain();
+	Domain->NativeCreation = Shared;
+	const FAcCharacterCatalogEntry* Definition = Domain->FindSkillDefinition(1);
+	if (TestNotNull(TEXT("the skill has a definition"), Definition))
+	{
+		TestEqual(TEXT("with its name"), Definition->Name, FString(TEXT("Tracking")));
+		TestEqual(TEXT("its words"), Definition->Description, FString(TEXT("The server's own words.")));
+		TestEqual(TEXT("and its formula"), Definition->FormulaX, 1u);
+	}
+	return true;
+}
+
 // #8259: an attribute is a number the player can type or hold an arrow on, not a choice clicked a point at a
 // time. A typed value goes as far as 10..100 lets it, past the credits taking from the other attributes as retail's
 // sliders do (#8332); the points left show over the list; Randomize is offered only on Appearance.

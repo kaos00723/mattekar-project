@@ -2,8 +2,11 @@
 #include "AcLobbyNativeSession.h"
 
 #include "AcBridgeSubsystem.h"
+#include "AcChatDomain.h"
 #include "AcLocalSettingsScope.h"
 #include "AcLobbyStore.h"
+#include "AcNotificationsDomain.h"
+#include "AcUiModel.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/Paths.h"
@@ -47,6 +50,46 @@ struct FAcNativeDecalChoiceTestAccess
 		return !Lobby.Native->bDecalHostList && !Lobby.Native->bDecalHostEntry;
 	}
 	static void Release(UAcLobbyDomain& Lobby) { Lobby.Native.Reset(); }
+	/** The plugin host as a process that ends by itself with ExitCode, reaped by the host's own tick. */
+	static bool EndHost(UAcLobbyDomain& Lobby, int32 ExitCode, double RanSeconds, double Now)
+	{
+		FAcNativeDecalSidecar& Host = Lobby.Native->DecalHost;
+		Host.Process = FPlatformProcess::CreateProc(TEXT("cmd.exe"), *FString::Printf(TEXT("/c exit %d"), ExitCode), false,
+			true, true, nullptr, 0, nullptr, nullptr);
+		if (!Host.Process.IsValid())
+		{
+			return false;
+		}
+		FPlatformProcess::WaitForProc(Host.Process);
+		Host.StartTime = Now - RanSeconds;
+		Lobby.Native->bDecalHostList = true;
+		Lobby.Native->bDecalHostEntry = true;
+		Host.Tick(Now);
+		Lobby.TickDecalHostRestart(Now);
+		return !Host.IsRunning();
+	}
+	/** A host another start brought up during the wait for a restart. */
+	static void BeginHost(UAcLobbyDomain& Lobby)
+	{
+		Lobby.Native->DecalHost.Process = FPlatformProcess::CreateProc(TEXT("cmd.exe"), TEXT("/c exit 0"), false, true,
+			true, nullptr, 0, nullptr, nullptr);
+	}
+	/** What the player reads: Chat bound to the notices and the game's lines, as on a bridge. */
+	static UAcChatDomain* MakeChat(UAcLobbyDomain& Lobby, bool bInWorld)
+	{
+		UAcBridgeSubsystem* Subsystem = NewObject<UAcBridgeSubsystem>();
+		UAcUiModel* Model = NewObject<UAcUiModel>(Subsystem);
+		UAcNotificationsDomain* Notifications = NewObject<UAcNotificationsDomain>(Subsystem);
+		UAcChatDomain* Chat = NewObject<UAcChatDomain>(Subsystem);
+		Subsystem->Domains = {Model, Notifications, Chat};
+		Chat->BindUiModel(Model);
+		Chat->BindNotifications(Notifications);
+		Lobby.Subsystem = Subsystem;
+		Lobby.Phase = bInWorld ? EAcLobbyPhase::NativeInWorld : EAcLobbyPhase::Ready;
+		return Chat;
+	}
+	static bool IsRestartPending(const UAcLobbyDomain& Lobby) { return Lobby.Native->DecalRestartAt.IsSet(); }
+	static void TickRestart(UAcLobbyDomain& Lobby, double Now) { Lobby.TickDecalHostRestart(Now); }
 };
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeDecalChoiceTest, "Mattekar.Lobby.Native.DecalChoice",
@@ -77,6 +120,95 @@ bool FAcNativeDecalChoiceTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("retick leaves a fresh host unstopped"), WaitForSingleObject(Stop, 0), static_cast<DWORD>(WAIT_TIMEOUT));
 	TestTrue(TEXT("retick permits a fresh list or entry start"), FAcNativeDecalChoiceTestAccess::IsFreshStartAllowed(*Lobby));
 	FAcNativeDecalChoiceTestAccess::Release(*Lobby);
+	IFileManager::Get().DeleteDirectory(*Folder, false, true);
+	return true;
+}
+
+// #9030: a plugin host that ends on its own is started again a few times, never in a loop.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeDecalRestartTest, "Mattekar.Lobby.Native.DecalRestart",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeDecalRestartTest::RunTest(const FString& Parameters)
+{
+	using FAccess = FAcNativeDecalChoiceTestAccess;
+	const FString Folder = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Automation"),
+		TEXT("DecalRestart-") + FGuid::NewGuid().ToString(EGuidFormats::Digits));
+	UAcLobbyDomain* Lobby = NewObject<UAcLobbyDomain>();
+	Lobby->InitializeForTests(Folder);
+	FAccess::Prepare(*Lobby);
+	TestTrue(TEXT("Load Decal is chosen"), Lobby->SetLoadDecal(true));
+	constexpr int32 AccessViolation = static_cast<int32>(0xC0000005);
+	double Now = 10000.0;
+	TestTrue(TEXT("the host ended normally"), FAccess::EndHost(*Lobby, 0, 300.0, Now));
+	TestFalse(TEXT("a normal end starts nothing"), FAccess::IsRestartPending(*Lobby));
+	FAccess::EndHost(*Lobby, 11, 300.0, Now);
+	TestFalse(TEXT("nor does a broken Decal installation"), FAccess::IsRestartPending(*Lobby));
+
+	FAccess::EndHost(*Lobby, AccessViolation, 300.0, Now);
+	TestTrue(TEXT("a crash after a healthy run restarts"), FAccess::IsRestartPending(*Lobby));
+	FAccess::TickRestart(*Lobby, Now + 1.0);
+	TestFalse(TEXT("not at once"), FAccess::IsFreshStartAllowed(*Lobby));
+	FAccess::TickRestart(*Lobby, Now + FAcDecalHostRestartPolicy::DelaySeconds);
+	TestTrue(TEXT("after a short wait"), FAccess::IsFreshStartAllowed(*Lobby) && !FAccess::IsRestartPending(*Lobby));
+
+	Now += 20.0;
+	FAccess::EndHost(*Lobby, AccessViolation, 10.0, Now);
+	TestFalse(TEXT("a crash soon after its start does not restart"), FAccess::IsRestartPending(*Lobby));
+	Now += 100.0;
+	FAccess::EndHost(*Lobby, 12, 90.0, Now);
+	TestTrue(TEXT("a hung host that ran for a while restarts"), FAccess::IsRestartPending(*Lobby));
+	FAccess::EndHost(*Lobby, AccessViolation, 0.0, Now + 1.0);
+	TestFalse(TEXT("a host started meanwhile that ends at once does not"), FAccess::IsRestartPending(*Lobby));
+	Lobby->RestartDecalHost();
+	FAccess::BeginHost(*Lobby);
+	FAccess::TickRestart(*Lobby, Now + 1.0);
+	TestFalse(TEXT("a host started meanwhile settles the restart"), FAccess::IsRestartPending(*Lobby));
+	Now += 100.0;
+	FAccess::EndHost(*Lobby, AccessViolation, 90.0, Now);
+	TestFalse(TEXT("a third restart in ten minutes does not happen"), FAccess::IsRestartPending(*Lobby));
+	Lobby->RestartDecalHost();
+	TestTrue(TEXT("the player can still restart it"), FAccess::IsRestartPending(*Lobby));
+	FAccess::Release(*Lobby);
+	IFileManager::Get().DeleteDirectory(*Folder, false, true);
+	return true;
+}
+
+// #9030: once the restarts are used up in the world, Chat keeps the notice's words; elsewhere the notice is enough.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeDecalStoppedInChatTest, "Mattekar.Lobby.Native.DecalStoppedInChat",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeDecalStoppedInChatTest::RunTest(const FString& Parameters)
+{
+	using FAccess = FAcNativeDecalChoiceTestAccess;
+	const FString Folder = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Automation"),
+		TEXT("DecalStopped-") + FGuid::NewGuid().ToString(EGuidFormats::Digits));
+	UAcLobbyDomain* Lobby = NewObject<UAcLobbyDomain>();
+	Lobby->InitializeForTests(Folder);
+	FAccess::Prepare(*Lobby);
+	TestTrue(TEXT("Load Decal is chosen"), Lobby->SetLoadDecal(true));
+	const auto SystemLines = [](const UAcChatDomain& Chat)
+	{
+		TArray<FString> Lines;
+		for (const FAcChatLogLine& Line : Chat.GetChatLog().GetLines())
+		{
+			if (Line.Kind == EAcChatKind::System)
+			{
+				Lines.Add(Line.Line);
+			}
+		}
+		return Lines;
+	};
+	const UAcChatDomain* Chat = FAccess::MakeChat(*Lobby, true);
+	FAccess::EndHost(*Lobby, 1, 300.0, 10000.0);
+	TestEqual(TEXT("a restart says nothing in chat"), SystemLines(*Chat).Num(), 0);
+	FAccess::EndHost(*Lobby, 1, 5.0, 10010.0);
+	const TArray<FString> Stopped = SystemLines(*Chat);
+	TestTrue(TEXT("giving up in the world says how to go on, once"), Stopped.Num() == 1
+		&& Stopped[0] == TEXT("Decal plugins stopped unexpectedly. Type /decal restart to start them again."));
+	Chat = FAccess::MakeChat(*Lobby, false);
+	FAccess::EndHost(*Lobby, 1, 5.0, 10020.0);
+	TestEqual(TEXT("giving up at the character list says nothing in chat"), SystemLines(*Chat).Num(), 0);
+	FAccess::Release(*Lobby);
 	IFileManager::Get().DeleteDirectory(*Folder, false, true);
 	return true;
 }

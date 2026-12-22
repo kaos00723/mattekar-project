@@ -32,7 +32,7 @@ bool FAcNativeCombatFeedbackWireTest::RunTest(const FString&)
 	TestEqual(TEXT("Outgoing critical flags"), Feedback.Flags, uint32(AC_UI_COMBAT_OUTGOING | AC_UI_COMBAT_CRITICAL));
 	TestEqual(TEXT("Wire damage amount"), Feedback.Amount, 42);
 	TestEqual(TEXT("Wire damage type"), Feedback.DamageType, 4u);
-	TestEqual(TEXT("Wire health fraction"), Feedback.HealthFraction, 0.5f);
+	TestEqual(TEXT("Wire damage fraction"), Feedback.DamageFraction, 0.5f);
 	TestEqual(TEXT("Unknown condition bits masked"), Feedback.AttackConditions, 8u);
 	TestEqual(TEXT("Outgoing hit has no body part"), Feedback.HitPart, -1);
 	TestEqual(TEXT("Outgoing hit keeps the decoded name in the sentence"), Feedback.Text,
@@ -99,7 +99,7 @@ bool FAcNativeWeaponHitTextTest::RunTest(const FString&)
 		AcCore::FCombatHit Hit{};
 		Hit.OtherName = "Mote";
 		Hit.DamageType = Damage;
-		Hit.HealthFraction = Fraction;
+		Hit.DamageFraction = Fraction;
 		Hit.DamageAmount = Amount;
 		Hit.HitPart = Part;
 		Hit.WireCritical = bCritical ? 1 : 0;

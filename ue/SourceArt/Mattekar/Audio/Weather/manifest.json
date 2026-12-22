@@ -35,6 +35,18 @@
   {
    "file": "thunder_far_3.wav",
    "role": "thunder_far"
+  },
+  {
+   "file": "wind_breeze.wav",
+   "role": "wind_breeze"
+  },
+  {
+   "file": "wind_storm.wav",
+   "role": "wind_storm"
+  },
+  {
+   "file": "wind_desert.wav",
+   "role": "wind_desert"
   }
  ]
 }

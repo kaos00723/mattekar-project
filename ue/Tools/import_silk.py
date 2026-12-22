@@ -9,6 +9,7 @@ import unreal
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from autumn_birch_material import custom
 import authored_roof_weather
+import authored_surface_tiers
 from material_graph_edit import clear_expressions
 import material_weather_intent
 import precision_field
@@ -28,18 +29,23 @@ def check(record, path):
     return path
 
 
-def surface(tools, root, name):
+def surface(tools, root, name, *, dungeon=False):
     library = unreal.EditorAssetLibrary
-    mat = (unreal.load_asset(root+'/'+name) if library.does_asset_exist(root+'/'+name)
-           else tools.create_asset(name, root, unreal.Material, unreal.MaterialFactoryNew()))
+    asset = name+'Dungeon' if dungeon else name
+    mat = (unreal.load_asset(root+'/'+asset) if library.does_asset_exist(root+'/'+asset)
+           else tools.create_asset(asset, root, unreal.Material, unreal.MaterialFactoryNew()))
     clear_expressions(mat)
     screen = name in ('M_SilkScreen', 'M_SilkPassage')
     blend = unreal.BlendMode
     mat.set_editor_property('blend_mode', blend.BLEND_TRANSLUCENT if screen else blend.BLEND_OPAQUE)
     mat.set_editor_property('two_sided', screen)
     if screen:
+        # The coarse light volume leaks sunlight onto ceiling veils through stone.
+        # In sunless dungeons it preserves the flat fill without the forward pass.
+        lighting = unreal.TranslucencyLightingMode
         mat.set_editor_property('translucency_lighting_mode',
-                                unreal.TranslucencyLightingMode.TLM_VOLUMETRIC_PER_VERTEX_DIRECTIONAL)
+                                lighting.TLM_VOLUMETRIC_PER_VERTEX_DIRECTIONAL if dungeon
+                                else lighting.TLM_SURFACE_PER_PIXEL_LIGHTING)
         mat.set_editor_property('translucency_pass', unreal.MaterialTranslucencyPass.MTP_BEFORE_DOF)
     mat.set_editor_property('used_with_instanced_static_meshes', True)
     # A dithered fade on the translucent mesh discards entire spans.
@@ -120,10 +126,9 @@ if (Silk.b > .5) {
 """
     if screen:
         yarn += """
-Tint *= float3(1.39,1.72,2.02);
 if (Silk.b > .5) {
     float Dirt = tex.grain(Thread*float2(7,3)+Silk.r*17);
-    Tint = float3(.425,.525,.645)*(.91+.38*Dirt+.15*Lint);
+    Tint = float3(.32,.33,.34)*(.91+.38*Dirt+.15*Lint);
 }
 """
         opacity = yarn.split('float Dust =')[0]+"""
@@ -171,11 +176,15 @@ return saturate(Edge*Fill+.224*Wisp*Tension)*smoothstep(0.,.07,min(U,1.-U));
             # Keep just one low-frequency dye field for the whole screen.
             yarn = yarn.split('float Dust =')[0]+"""
 float Dye = tex.grain(Thread*float2(7,3)+Silk.r*17);
-float3 Tint = Silk.b > .5 ? float3(.425,.525,.645)*(.91+.38*Dye)
-                          : float3(.556,.712,.848)*(.41+.53*Silk.r+.24*Dye);
+float3 Tint = Silk.b > .5 ? float3(.32,.33,.34)*(.91+.38*Dye)
+                          : float3(.40,.414,.42)*(.41+.53*Silk.r+.24*Dye);
 float2 Gradient = 0.;
 """
         output(custom(mat, 'Torn selvedge', opacity, inputs, scalar), prop.MP_OPACITY)
+        if dungeon:
+            # Preserve the former linear Rec.709 luminance without its blue cast.
+            # Scraps and spun threads had different pigments.
+            yarn += 'Tint *= (Silk.b > .5 ? 1.56 : 1.67);\n'
     output(custom(mat, 'Spun fibres', yarn+'return Tint;', inputs), prop.MP_BASE_COLOR)
     output(custom(mat, 'Silk fibres', yarn+'return normalize(float3(Gradient,1));', inputs), prop.MP_NORMAL)
     output(custom(mat, 'Dew', 'return lerp(.64+.14*Silk.b,.085,Silk.g);', inputs, scalar), prop.MP_ROUGHNESS)
@@ -242,6 +251,8 @@ def build():
                 name = 'M_SilkScreen'
             if name not in materials:
                 materials[name] = surface(tools, ROOT+family, name)
+                if name in ('M_SilkScreen', 'M_SilkPassage'):
+                    surface(tools, ROOT+family, name, dungeon=True)
             mesh = import_mesh(ROOT+family, asset, glb)
             editor.remove_collisions(mesh)
             mesh.set_editor_property('static_materials', [unreal.StaticMaterial(
@@ -262,6 +273,13 @@ def build():
                     raise RuntimeError('Lost topology or fibre UVs in '+asset)
             assert unreal.EditorAssetLibrary.save_loaded_asset(mesh, only_if_is_dirty=False)
             unreal.log('SILK_SAVED '+mesh.get_path_name())
+    # The save hook authors tier sets for opaque and masked masters only, so the
+    # translucent ones would draw the top tier at every surface quality (#9185).
+    screens = [ROOT+'SilkWebs/'+name+mode for name in ('M_SilkScreen', 'M_SilkPassage') for mode in ('', 'Dungeon')]
+    authored_surface_tiers.refresh_saved(screens)
+    missing = [path for path in screens if not authored_surface_tiers.has_saved_tiers(path)]
+    if missing:
+        raise RuntimeError('No surface tier set for '+', '.join(missing))
 
 
 build()

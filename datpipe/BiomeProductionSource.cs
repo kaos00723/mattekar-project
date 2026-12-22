@@ -1106,39 +1106,40 @@ internal static class BiomeProductionSource
         byte[] meshCatalogHash,
         byte[] payload)
     {
-        string temporary = path + ".tmp";
-        using (var stream = new FileStream(
-            temporary, FileMode.Create, FileAccess.Write, FileShare.None))
-        using (var writer = new BinaryWriter(stream, Encoding.ASCII))
+        FileReplace.WriteAtomic(path, temporary =>
         {
-            writer.Write(Magic);
-            writer.Write(Major);
-            writer.Write(Minor);
-            writer.Write(HeaderBytes);
-            writer.Write(checked((ulong)(HeaderBytes + payload.Length)));
-            writer.Write(blockCount);
-            writer.Write(BlockRecordBytes);
-            writer.Write(boundCount);
-            writer.Write(BoundRecordBytes);
-            writer.Write(Convert.FromHexString(SourceIdentity));
-            writer.Write(Convert.FromHexString(SourceReportIdentity));
-            writer.Write(Convert.FromHexString(RetailSceneryIdentity));
-            writer.Write(Convert.FromHexString(StaticPlacementIdentity));
-            writer.Write(payloadHash);
-            writer.Write(extractorHash);
-            writer.Write(meshCatalogHash);
-            writer.Write(1u);
-            writer.Write(0u);
-            writer.Write(0u);
-            writer.Write(0u);
-            writer.Write(0u);
-            if (stream.Position != HeaderBytes)
+            using (var stream = new FileStream(
+                temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new BinaryWriter(stream, Encoding.ASCII))
             {
-                throw new InvalidDataException("ACBS header length is not canonical");
+                writer.Write(Magic);
+                writer.Write(Major);
+                writer.Write(Minor);
+                writer.Write(HeaderBytes);
+                writer.Write(checked((ulong)(HeaderBytes + payload.Length)));
+                writer.Write(blockCount);
+                writer.Write(BlockRecordBytes);
+                writer.Write(boundCount);
+                writer.Write(BoundRecordBytes);
+                writer.Write(Convert.FromHexString(SourceIdentity));
+                writer.Write(Convert.FromHexString(SourceReportIdentity));
+                writer.Write(Convert.FromHexString(RetailSceneryIdentity));
+                writer.Write(Convert.FromHexString(StaticPlacementIdentity));
+                writer.Write(payloadHash);
+                writer.Write(extractorHash);
+                writer.Write(meshCatalogHash);
+                writer.Write(1u);
+                writer.Write(0u);
+                writer.Write(0u);
+                writer.Write(0u);
+                writer.Write(0u);
+                if (stream.Position != HeaderBytes)
+                {
+                    throw new InvalidDataException("ACBS header length is not canonical");
+                }
+                writer.Write(payload);
+                stream.Flush(flushToDisk: true);
             }
-            writer.Write(payload);
-            stream.Flush(flushToDisk: true);
-        }
-        File.Move(temporary, path, overwrite: true);
+        });
     }
 }

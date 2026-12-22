@@ -69,6 +69,10 @@ int main()
 		assert(FindDatPartPalette(Portal, Gfx + 1) == 0);
 		assert(FindDatPartPalette(Portal, Gfx + 2) == Base); // Default indexed-image palette.
 		assert(FindDatPartPalette(Portal, 0x02000001) == 0);
+		std::vector<uint32_t> PartTextures;
+		assert(FindDatPartTextures(Portal, Gfx, PartTextures) && PartTextures.size() == 1 && PartTextures[0] == 0x05000001u);
+		assert(!FindDatPartTextures(Portal, Gfx + 1, PartTextures) && PartTextures.empty());
+		assert(!FindDatPartTextures(Portal, 0x02000001, PartTextures) && PartTextures.empty());
 	}
 	std::filesystem::remove_all(Directory);
 }

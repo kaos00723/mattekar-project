@@ -121,15 +121,16 @@ def import_maps(path):
 
 
 def material(textures,shader_path,kind,*,roof_weather=False,exterior_weather=None,model_space=False,
-             shader_code=None,extend=None,winter_cap=None):
+             shader_code=None,extend=None,winter_cap=None,bind=None):
     # The whole graph, and extend(mat) when a caller adds to it, is built in one
     # batch: it compiles once, complete (#2522, #2547).
     # exterior_weather: compose() keyword arguments for an authored kit's exterior finish, whose
     # response its owner enables on the bound wrapper (authored_roof_weather.EXTERIOR_GATE).
     # winter_cap: a winter_cap_graph profile composed over the finished graph (ADR 0062, #7914).
+    # bind(mat, bindings): add or replace the shader's inputs.
     mat=unreal.new_object(unreal.Material)
     with batch(mat):
-        _graph(mat,textures,shader_path,kind,roof_weather,exterior_weather,model_space,shader_code)
+        _graph(mat,textures,shader_path,kind,roof_weather,exterior_weather,model_space,shader_code,bind)
         if extend: extend(mat)
         if winter_cap:
             from winter_cap_graph import compose_winter_cap
@@ -137,7 +138,7 @@ def material(textures,shader_path,kind,*,roof_weather=False,exterior_weather=Non
     return mat
 
 
-def _graph(mat,textures,shader_path,kind,roof_weather,exterior_weather,model_space,shader_code):
+def _graph(mat,textures,shader_path,kind,roof_weather,exterior_weather,model_space,shader_code,bind):
     quiet(mat,'two_sided',True)
     quiet(mat,'tangent_space_normal',False)
     quiet(mat,'used_with_instanced_static_meshes',True)
@@ -173,6 +174,7 @@ def _graph(mat,textures,shader_path,kind,roof_weather,exterior_weather,model_spa
             obj=node(unreal.MaterialExpressionTextureObject); obj.set_editor_property('texture',tex)
             bindings[family.title()+channel.title()]=obj
     bindings['Vertex']=(bindings['Vertex'],'A')
+    if bind: bind(mat,bindings)
     surface=surface_node(mat,code,bindings,SURFACE_OUTPUTS)
     for output,prop in (('Colour',unreal.MaterialProperty.MP_BASE_COLOR),('Normal',unreal.MaterialProperty.MP_NORMAL),
                         ('Roughness',unreal.MaterialProperty.MP_ROUGHNESS),('AO',unreal.MaterialProperty.MP_AMBIENT_OCCLUSION),

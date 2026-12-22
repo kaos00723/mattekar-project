@@ -122,9 +122,11 @@ def _load_json(path: Path, label: str) -> dict[str, object]:
         value = json.loads(payload.decode("ascii"))
     except MapPackError:
         raise
-    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError,
-            ValueError, MemoryError) as exc:
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError, UnicodeError,
+            json.JSONDecodeError, RecursionError, ValueError, MemoryError) as exc:
         raise MapPackError(f"{label}: cannot read {path}: {exc}") from exc
+    # Any other OSError (access denied, a scanner's sharing violation) propagates: it says nothing
+    # about the artifact, and _main reports it as transient I/O so the staged pair is kept (#9056).
     if not isinstance(value, dict):
         raise MapPackError(f"{label}: root must be an object")
     return value
@@ -771,7 +773,7 @@ def validate_pack(pack: Path, identity_path: Path | None = None,
             raise MapPackError("map pack identity: source identity mismatch")
 
     if deep:
-        with tempfile.TemporaryDirectory(prefix="mattekar-map-validate-") as temp_dir:
+        with tempfile.TemporaryDirectory(prefix="mattekar-map-validate-", ignore_cleanup_errors=True) as temp_dir:
             extracted = Path(temp_dir)
             with pack.open("rb") as stream:
                 for item, (_component_id, filename, _magic, _version) in zip(components, COMPONENTS):

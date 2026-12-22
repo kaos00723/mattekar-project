@@ -134,6 +134,8 @@ private:
 	 *  (all 1 and disabled while none is changed, in a dungeon, or under Classic world art). */
 	float WorldIndirectScale[8] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
 	bool bWorldIndirectScaleEnabled = false;
+	/** What the crest banners in the open were last given (AcWallArtAmbient::OutdoorBannerShare). */
+	float OutdoorBannerShare = 0.0f;
 	float UpdateDayNightSkyLevel(float DayBlend, float NightBlend, float PrimarySkyScale, bool bIndoors,
 		const FAcWeatherLightingOverlay& WeatherOverlay);
 	void ApplyWeatherOverlay(const FAcWeatherLightingOverlay& WeatherOverlay, bool bIndoors);

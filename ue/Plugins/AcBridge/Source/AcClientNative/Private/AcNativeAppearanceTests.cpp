@@ -10,6 +10,7 @@
 #include "../../AcClientCoreTests/DatTestFile.h"
 
 #include <chrono>
+#include <fstream>
 #include <initializer_list>
 #include <utility>
 
@@ -162,6 +163,96 @@ bool FAcNativeAppearancePublicationTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativePreparedAppearanceTest,
+	"Mattekar.NativeCore.WorldPublication.PreparedAppearance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativePreparedAppearanceTest::RunTest(const FString& Parameters)
+{
+	using namespace AcCoreTest;
+	constexpr uint32 Base = 0x04000001;
+	constexpr uint32 Gfx = 0x01000001;
+	constexpr uint32 Setup = 0x02000001;
+	std::map<uint32, std::vector<uint8>> Records;
+	AppendWords(Records[Setup], {Setup, 0, 2, Gfx, Gfx});
+	Records[Setup].resize(Records[Setup].size() + 23 * sizeof(uint32)); // Empty Setup sections and defaults.
+	for (uint32 Id : {Base, Base + 1, Base + 2})
+	{
+		AppendWords(Records[Id], {Id, 256});
+		for (uint32 Index = 0; Index < 256; ++Index)
+		{
+			AppendWords(Records[Id], {0xFF000000u | ((Id & 0xFFu) << 16) | Index});
+		}
+	}
+	AppendWords(Records[0x08000001], {2, 0x05000001, 0, 0, 0, 0x3F800000});
+	AppendWords(Records[0x05000001], {0x05000001, 5});
+	Records[0x05000001].push_back(0);
+	AppendWords(Records[0x05000001], {1, 0x06000001});
+	AppendWords(Records[0x06000001], {0x06000001, 6, 1, 1, 41, 1, 0, Base});
+	AppendWords(Records[Gfx], {Gfx, 0});
+	Records[Gfx].push_back(1);
+	AppendWords(Records[Gfx], {0x08000001});
+	const std::filesystem::path Directory = std::filesystem::temp_directory_path() /
+		("native-prepared-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	std::filesystem::create_directories(Directory);
+	const std::filesystem::path Dat = Directory / "client_portal.dat";
+	TestTrue(TEXT("authored DAT fixture"), WriteMovementDat(Dat, Records));
+
+	AcCore::FShadowState World;
+	const uint32 PlayerWords[]{AcCore::CreatePlayerMessageType, 100};
+	AcCore::FInboundMessage Message;
+	World.Consume(reinterpret_cast<const uint8*>(PlayerWords), sizeof(PlayerWords), Message);
+	TestTrue(TEXT("player"), ConsumePaletteObject(World, 100, Gfx, 2));
+	TestTrue(TEXT("creature with a swapped part"), ConsumePaletteObject(World, 200, Setup, 3, 0, {{1, 7}}));
+	AcCore::FCreateObject Retextured;
+	Retextured.ObjectId = 300;
+	Retextured.Physics.SetupId = Setup;
+	Retextured.Appearance.TextureChanges = {
+		{0, 0x05000001, 0x05000020},
+		{1, 0x05000002, 0x05000020}, // Not a texture the part draws: dropped, unless its records cannot be read.
+	};
+	const FString DatDirectory(Directory.c_str());
+	uint16 Teleport = 0;
+	TUniquePtr<AcBridgeFrame> Expected = MakeUnique<AcBridgeFrame>();
+	TUniquePtr<AcBridgeFrame> Frame = MakeUnique<AcBridgeFrame>();
+	TestTrue(TEXT("worlds build"), AcBuildNativeWorldFrame(World, 100, *Expected, Teleport) &&
+		AcBuildNativeWorldFrame(World, 100, *Frame, Teleport));
+	{
+		FAcNativeAppearance Unprepared;
+		Unprepared.Apply(World, DatDirectory, *Expected);
+		FAcNativeAppearance Prepared;
+		FCriticalSection Mutex;
+		for (const auto& [Id, Object] : World.GetObjects())
+		{
+			Prepared.Prepare(Object.Description, DatDirectory, Mutex);
+		}
+		Prepared.Prepare(Retextured, DatDirectory, Mutex);
+		// From here a record read fails, so Apply publishes the same frame only from what Prepare read.
+		std::fstream File(Dat, std::ios::in | std::ios::out | std::ios::binary);
+		const std::vector<char> Zeros(static_cast<size_t>(std::filesystem::file_size(Dat)));
+		File.write(Zeros.data(), static_cast<std::streamsize>(Zeros.size()));
+		File.close();
+		TestTrue(TEXT("the DAT is blanked"), File.good());
+		Prepared.Apply(World, DatDirectory, *Frame);
+		const std::vector<AcCore::FTextureMapChange> Applied = Prepared.AppliedTextureChanges(Retextured, DatDirectory);
+		TestEqual(TEXT("only the drawn texture's change is applied"), Applied.size(), size_t(1));
+		TestTrue(TEXT("the drawn texture's change"), !Applied.empty() && Applied[0].PartIndex == 0);
+	}
+	TestEqual(TEXT("both objects have a palette"), Expected->header.palette_count, 2u);
+	TestEqual(TEXT("the swap is published"), Expected->header.part_swap_count, 1u);
+	TestEqual(TEXT("same palette count"), Frame->header.palette_count, Expected->header.palette_count);
+	TestEqual(TEXT("same shift count"), Frame->header.pal_shift_count, Expected->header.pal_shift_count);
+	TestEqual(TEXT("same swap count"), Frame->header.part_swap_count, Expected->header.part_swap_count);
+	TestTrue(TEXT("same palettes"), FMemory::Memcmp(Frame->palettes, Expected->palettes,
+		Expected->header.palette_count * sizeof(AcPalette)) == 0);
+	TestTrue(TEXT("same shifts"), FMemory::Memcmp(Frame->pal_shifts, Expected->pal_shifts,
+		Expected->header.pal_shift_count * sizeof(Expected->pal_shifts[0])) == 0);
+	TestTrue(TEXT("same swaps"), FMemory::Memcmp(Frame->part_swaps, Expected->part_swaps,
+		Expected->header.part_swap_count * sizeof(AcPartSwap)) == 0);
+	std::filesystem::remove_all(Directory);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativePartSwapPublicationTest,
 	"Mattekar.NativeCore.WorldPublication.PartSwaps",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -201,6 +292,86 @@ bool FAcNativePartSwapPublicationTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("creature keeps its changed part only"), Frame->part_swaps[1].part_index, 1u);
 	TestEqual(TEXT("creature replacement GfxObj"), Frame->part_swaps[1].gfx_did, 0x01000004u);
 	TestEqual(TEXT("unknown base keeps explicit GfxObj"), Frame->part_swaps[2].gfx_did, 0x01000005u);
+	std::filesystem::remove_all(Directory);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeAppliedTextureChangesTest,
+	"Mattekar.NativeCore.WorldPublication.AppliedTextureChanges",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeAppliedTextureChangesTest::RunTest(const FString& Parameters)
+{
+	using namespace AcCoreTest;
+	constexpr uint32 Setup = 0x02000009;
+	constexpr uint32 GfxTwoSurf = 0x01000010;
+	constexpr uint32 GfxOneSurf = 0x01000011;
+	constexpr uint32 GfxSwapped = 0x01000012;
+	constexpr uint32 SurfA = 0x08000010;
+	constexpr uint32 SurfB = 0x08000011;
+	constexpr uint32 TexA = 0x05000010;
+	constexpr uint32 TexB = 0x05000011;
+	constexpr uint32 TexNewA = 0x05000020;
+	constexpr uint32 TexNewB = 0x05000021;
+	std::map<uint32, std::vector<uint8>> Records;
+	AppendWords(Records[Setup], {Setup, 0, 2, GfxTwoSurf, GfxOneSurf});
+	Records[Setup].resize(Records[Setup].size() + 23 * sizeof(uint32));
+	AppendWords(Records[SurfA], {2, TexA, 0, 0, 0, 0x3F800000});
+	AppendWords(Records[SurfB], {2, TexB, 0, 0, 0, 0x3F800000});
+	AppendWords(Records[GfxTwoSurf], {GfxTwoSurf, 0});
+	Records[GfxTwoSurf].push_back(2);
+	AppendWords(Records[GfxTwoSurf], {SurfA, SurfB});
+	AppendWords(Records[GfxOneSurf], {GfxOneSurf, 0});
+	Records[GfxOneSurf].push_back(1);
+	AppendWords(Records[GfxOneSurf], {SurfB});
+	AppendWords(Records[GfxSwapped], {GfxSwapped, 0});
+	Records[GfxSwapped].push_back(2);
+	AppendWords(Records[GfxSwapped], {SurfA, SurfA});
+	const std::filesystem::path Directory = std::filesystem::temp_directory_path() /
+		("native-applied-tex-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	std::filesystem::create_directories(Directory);
+	TestTrue(TEXT("authored DAT fixture"), WriteMovementDat(Directory / "client_portal.dat", Records));
+
+	AcCore::FCreateObject Object;
+	Object.ObjectId = 42;
+	Object.Physics.SetupId = Setup;
+	Object.Appearance.TextureChanges = {
+		{0, TexA, TexNewA},
+		{0, TexB, TexNewB},
+		{1, TexA, TexNewA}, // Part 1 draws only SurfB (TexB), so this is a no-op as on 0x020007D7.
+		{1, TexB, TexNewB},
+		{5, TexB, TexNewB}, // Out-of-range part index.
+	};
+	const FString DatDirectory(Directory.c_str());
+	{
+		FAcNativeAppearance Appearance;
+		const std::vector<AcCore::FTextureMapChange> Applied = Appearance.AppliedTextureChanges(Object, DatDirectory);
+		TestEqual(TEXT("no-op texture changes on parts not drawing OldTextureId are dropped"), Applied.size(), size_t(3));
+		if (Applied.size() == 3)
+		{
+			TestEqual(TEXT("part 0 TexA kept"), Applied[0].PartIndex, uint8(0));
+			TestEqual(TEXT("part 0 TexA new"), Applied[0].NewTextureId, TexNewA);
+			TestEqual(TEXT("part 0 TexB kept"), Applied[1].PartIndex, uint8(0));
+			TestEqual(TEXT("part 1 TexB kept"), Applied[2].PartIndex, uint8(1));
+		}
+
+		// A swapped part uses the swapped GfxObj's surfaces (two surfaces sharing TexA emit two entries).
+		Object.Appearance.AnimationPartChanges = {{1, GfxSwapped}};
+		const std::vector<AcCore::FTextureMapChange> Swapped = Appearance.AppliedTextureChanges(Object, DatDirectory);
+		TestEqual(TEXT("swapped part with two matching surfaces emits both"), Swapped.size(), size_t(4));
+
+		// A zero-valued part swap removes the part (matching AppendPartSwaps), so its texture changes are dropped.
+		Object.Appearance.AnimationPartChanges = {{1, 0}};
+		const std::vector<AcCore::FTextureMapChange> Removed = Appearance.AppliedTextureChanges(Object, DatDirectory);
+		TestEqual(TEXT("zero-valued part swap clears default part and drops its texture changes"), Removed.size(), size_t(2));
+	}
+	{
+		// Without a readable DAT, raw changes pass through so nothing is dropped blind.
+		FAcNativeAppearance NoDat;
+		const std::vector<AcCore::FTextureMapChange> Fallback =
+			NoDat.AppliedTextureChanges(Object, FString((Directory / "missing").c_str()));
+		TestEqual(TEXT("missing DAT keeps raw texture changes"), Fallback.size(), Object.Appearance.TextureChanges.size());
+	}
 	std::filesystem::remove_all(Directory);
 	return true;
 }

@@ -28,6 +28,12 @@ atlases' category (10) holds one:
 | 6 | 500, raw JPEG | 79 | Stored width and height are zero; the payload is a JFIF stream |
 | 10 | 28, A8 | 86 | One coverage byte per pixel |
 
+A server's own DAT may use any other format. `PixelFormatDesc::SetFormat` (VA `0x43D290`)
+gives the mask-described formats their channel masks, and the blit converts them channel by
+channel, scaling each to eight bits and making a format without alpha opaque
+(`PixelOp::ConvertPixel`, VA `0x441B60`). It refuses DXT formats. The core decodes the masked
+formats the same way. Bytes after the payload are ignored.
+
 No UI or font surface uses a palette format (P8 or INDEX16) or a DXT format. The client
 creates UI surfaces in the device's ARGB surface format (`RenderDevice::GetUISurfaceFormat`,
 VA `0x54FE80`, the display's `pfARGBSurfaces`), and every blit kernel reads R8G8B8 with an

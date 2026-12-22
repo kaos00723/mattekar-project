@@ -717,4 +717,45 @@ bool FAcInventoryVendorSellPendingFadeTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #9045: a stack over 5000 sells whole. Only a buy line has that limit in retail; a sale carries any amount the
+// packet can hold, and custom servers stack that high.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcInventoryVendorNativeSellLargeStackTest,
+	"Mattekar.UI.Inventory.VendorNativeSellLargeStack",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcInventoryVendorNativeSellLargeStackTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcInventoryVendorSellTests;
+	constexpr int32 Session = 36;
+	constexpr uint64 StageRevision = 8;
+	constexpr int32 Count = 25000;
+	FVendorWindow Window;
+	if (!Window.Open(*this))
+	{
+		return false;
+	}
+	UAcInventoryDomain& Domain = *Window.Domain;
+	TArray<TPair<FAcInventoryOperationRequest, uint64>> NativeSent;
+	FAcInventoryDomainTestAccess::ConnectNativeVendorSink(Domain, NativeSent);
+	Publish(Window.Model(), {MakePack(PackIid, TEXT("Pack"), 0), MakeItem(ArrowsIid, TEXT("Arrow"), PackIid, 0, Count)});
+
+	FAcNativeVendorStageView Stage;
+	Stage.VendorId = static_cast<uint32>(VendorIid);
+	Stage.Generation = Session;
+	Stage.Revision = StageRevision;
+	Stage.SellItems.Add({static_cast<uint32>(ArrowsIid), static_cast<uint32>(Count), StageRevision});
+	FAcInventoryDomainTestAccess::AdoptNativeVendorStage(Domain, Stage);
+	Window.Model().ReplaceVendorSnapshot(MakeVendor(Session, true, false, 79),
+		MakeVendorItems({MakeSellCandidate(ArrowsIid, 300, TEXT("Arrow"), 1, Count, Count)}), false, &Stage);
+	TestTrue(TEXT("Sell starts the trade"), Domain.CommitVendorTransaction(false));
+	if (TestEqual(TEXT("one sale goes to the native session"), NativeSent.Num(), 1))
+	{
+		const FAcInventoryOperationRequest& Sale = NativeSent[0].Key;
+		TestTrue(TEXT("of the whole stack"), Sale.VendorLines.Num() == 1 &&
+			Sale.VendorLines[0].quantity == static_cast<uint32>(Count));
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

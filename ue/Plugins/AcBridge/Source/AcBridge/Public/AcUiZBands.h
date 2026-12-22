@@ -104,6 +104,8 @@ namespace AcUiZBands
 	 * or a new login starts) and under the System Menu and Settings it can open.
 	 */
 	constexpr int32 Lobby = 10100;
+	/** A notice posted for outside the world (#9030): over the character list and the lobby, which fill the screen. */
+	constexpr int32 NotificationsOverShells = 10200;
 	constexpr int32 SystemMenu = 20000;
 	constexpr int32 Tooltip = 30000;
 
@@ -206,7 +208,8 @@ namespace AcUiZBands
 	static_assert(OriginalViewBrightness < StatusOnlyPanel && StatusOnlyPanel < HostedUmg(PreWorld),
 		"status-only panel over HUD/windows/Original View and under shells");
 	static_assert(HostedUmg(PreWorld) < HostedUmg(Lobby), "the lobby above the pre-world");
-	static_assert(HostedUmg(Lobby) < HostedUmg(SystemMenu), "System Menu above the lobby");
+	static_assert(HostedUmg(Lobby) < HostedUmg(NotificationsOverShells) &&
+		HostedUmg(NotificationsOverShells) < HostedUmg(SystemMenu), "System Menu above the lobby and its notices");
 	static_assert(HostedUmg(SystemMenu) < HostedUmg(Tooltip), "tooltips above the System Menu");
 	static_assert(HostedUmg(Tooltip) < RenditionProof, "the rendition proof ends the chain");
 }

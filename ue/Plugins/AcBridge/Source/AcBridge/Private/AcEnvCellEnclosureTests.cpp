@@ -3,7 +3,12 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcEnvCellEnclosure.h"
+#include "AcWorldStreamer.h"
+#include "AcWorldStreamerState.h"
 #include "AcWorldStreamerTypes.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/Material.h"
 #include "Misc/AutomationTest.h"
 
 static constexpr uint32 EnclosureBlock = 0xA9B40000u;
@@ -85,6 +90,49 @@ bool FAcEnvCellEnclosureTest::RunTest(const FString&)
 	Cells.Add(EnclosureBlock | 0x0170);
 	TestFalse(TEXT("A cell of unknown kind stays a dungeon"), IsBuildingRoom(Cells, EnclosureBlock | 0x0170));
 	TestFalse(TEXT("A missing cell is no building room"), IsBuildingRoom(Cells, EnclosureBlock | 0x0199));
+	return true;
+}
+
+// Lit translucent wall art keeps the sun out of buildings, their closed rooms included, and reads the light volume in
+// dungeons only (#9168).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcDungeonVolumeLightingTest, "Mattekar.SurfaceResponse.DungeonVolumeLighting",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcDungeonVolumeLightingTest::RunTest(const FString&)
+{
+	UAcWorldStreamer* Streamer = NewObject<UAcWorldStreamer>();
+	TMap<uint32, FAcEnvCell>& Cells = Streamer->State().EnvCellsByCell;
+	AddEnclosureCell(Cells, 0x0100, true);
+	AddEnclosureCell(Cells, 0x0101, false);
+	LinkEnclosureCells(Cells, 0x0100, 0x0101);
+	AddEnclosureCell(Cells, 0x0150, false);
+	AddEnclosureCell(Cells, 0x0151, false);
+	LinkEnclosureCells(Cells, 0x0150, 0x0151);
+	Cells.Add(EnclosureBlock | 0x0170);
+
+	const TCHAR* const Paths[] = {
+		TEXT("/Game/Mattekar/Rendition/WorldArt/WallMurals/mural-guardians-large/StaticMeshes/mural-guardians-large"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/SilkWebs/silk-screen/StaticMeshes/silk-screen")};
+	for (const TCHAR* Path : Paths)
+	{
+		UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, Path);
+		if (!TestNotNull(Path, Mesh))
+		{
+			return false;
+		}
+		const auto LightingIn = [&](uint16 Index)
+		{
+			const uint32 CellId = EnclosureBlock | Index;
+			UStaticMeshComponent* Component = NewObject<UStaticMeshComponent>(Streamer);
+			Component->SetStaticMesh(Mesh);
+			Streamer->ApplyCellStaticMaterials(*Component, Cells[CellId], CellId);
+			return Component->GetMaterial(0)->GetMaterial()->TranslucencyLightingMode.GetValue();
+		};
+		TestEqual(TEXT("A room that sees outside shadows the sun"), LightingIn(0x0100), TLM_SurfacePerPixelLighting);
+		TestEqual(TEXT("So does the house's basement"), LightingIn(0x0101), TLM_SurfacePerPixelLighting);
+		TestEqual(TEXT("A dungeon reads the light volume"), LightingIn(0x0150), TLM_VolumetricPerVertexDirectional);
+		TestEqual(TEXT("A room of unknown kind shadows the sun"), LightingIn(0x0170), TLM_SurfacePerPixelLighting);
+	}
 	return true;
 }
 

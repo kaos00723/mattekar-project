@@ -251,7 +251,7 @@ bool UAcHousingDomain::ValidateAction(uint32 Action, const TArray<int64>& ItemIi
 		OutReason = LOCTEXT("AddSomething", "Add something to pay with.").ToString();
 		return false;
 	}
-	if (ItemIids.Num() > static_cast<int32>(AC_HOUSING_MAX_STAGED_ITEMS))
+	if (ItemIids.Num() > GetMaxStagedItems())
 	{
 		OutReason = FText::Format(LOCTEXT("AddUpTo", "Add up to {0} items."),
 			FText::AsNumber(AC_HOUSING_MAX_STAGED_ITEMS)).ToString();
@@ -328,7 +328,7 @@ bool UAcHousingDomain::ValidateAction(uint32 Action, const TArray<int64>& ItemIi
 	TSet<int64> ContributingTradeNotes;
 	for (const FAcHousingPaymentValue& Payment : Requirements)
 	{
-		if (Payment.Wcid == AcInventoryHelpers::PyrealWcid)
+		if (Payment.Wcid == PyrealClass())
 		{
 			TArray<FTradeNoteContribution> Notes = TradeNotes;
 			CreditTradeNotes(Notes, Payment.Remaining(), &ContributingTradeNotes);
@@ -780,6 +780,11 @@ bool UAcHousingDomain::SubmitManagement(uint32 Action, bool bValue,
 bool UAcHousingDomain::UsesNativeManagement() const
 {
 	return GetNativeLobby() != nullptr;
+}
+
+int32 UAcHousingDomain::GetMaxStagedItems() const
+{
+	return GetNativeLobby() ? MAX_int32 : static_cast<int32>(AC_HOUSING_MAX_STAGED_ITEMS);
 }
 
 UAcLobbyDomain* UAcHousingDomain::GetNativeLobby() const

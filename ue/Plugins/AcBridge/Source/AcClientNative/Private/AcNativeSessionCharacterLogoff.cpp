@@ -193,6 +193,8 @@ void FAcNativeSessionWorker::ResetCharacterLocked()
 	// before any messages for the next character can populate them.
 	WorldState.Reset();
 	bInitialLoginCompleteTaken = false;
+	UnreadItemsSeen = 0;
+	UnreadItemsSettleAt = 0.0;
 	LastActionSequence.store(0);
 	RequestedCharacter.store(0);
 	PlayerState.reset();
@@ -243,6 +245,7 @@ void FAcNativeSessionWorker::ResetCharacterLocked()
 	Chess = {};
 	ChessState = {};
 	ChessSnapshot = {};
+	BarberServerAppearance = {};
 	BarberAppearance = {};
 	Barber = {};
 	BarberSnapshot = {};
@@ -323,6 +326,7 @@ void FAcNativeSessionWorker::ResetCharacterLocked()
 	ContractReceipts.Reset();
 	QueuedTitle = 0;
 	PendingCharacterAdvance.Reset();
+	DecalAdvances.Reset();
 	CharacterAdvanceResult = {};
 
 	QueuedChatOffers.Reset();

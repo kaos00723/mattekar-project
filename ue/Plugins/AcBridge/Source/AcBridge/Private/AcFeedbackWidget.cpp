@@ -50,7 +50,7 @@ static FText PrivacyNote()
 		"boxes ticked (a bug report ticks them for you), it also includes a screenshot of the game as it was when you opened this window and a short excerpt of "
 		"the game's log. Before anything is sent, the excerpt has your account name, character names, password, IP "
 		"addresses, server addresses, your Windows user name and chat removed. If Mattekar's Decal plugin host crashed "
-		"in the last day, the log comes with a crash dump of that program: a snapshot of part of its memory, which "
+		"in the last day, the log comes with a crash dump of that program: a copy of part of its memory, which "
 		"is not filtered and may hold names or chat it was handling. If you say how to reach you, that is "
 		"sent too, and kept on this computer for your next report. Reports are kept for up to 90 days. Nothing is sent "
 		"unless you press Send.");

@@ -4,11 +4,13 @@
 #include "AcBridgeInputWriter.h"
 #include "AcBridgeHarnessSection.h"
 #include "AcCharacterTitleCatalog.h"
+#include "AcCore/AcDatNames.h"
 #include "AcFrameContext.h"
 #include "AcLobbyDomain.h"
 #include "AcLobbyNativeProgression.h"
 #include "AcNotificationsDomain.h"
 
+#include "Containers/StringConv.h"
 #include "Dom/JsonObject.h"
 #include "HAL/PlatformTime.h"
 #include "Interfaces/IPluginManager.h"
@@ -17,6 +19,8 @@
 #include "Misc/ScopeExit.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+
+#include <memory>
 
 static constexpr double NativeTitleTimeoutSeconds = 10.0;
 
@@ -42,7 +46,6 @@ void UAcTitleDomain::Deinitialize()
 	Subsystem = nullptr;
 	Notifications = nullptr;
 	DeferredNotice.Reset();
-	Catalog.Reset();
 	LastTitleSeq = 0;
 	bPending = false;
 	PendingNativeTitle = 0;
@@ -248,7 +251,11 @@ void UAcTitleDomain::ApplySnapshot(const FAcTitleSnapshotState& Snapshot)
 
 FString UAcTitleDomain::ResolveName(uint32 TitleId) const
 {
-	if (const FString* Found = Catalog.Find(TitleId)) { return *Found; }
+	FString Name = AcFindCharacterTitleName(TitleId);
+	if (!Name.IsEmpty())
+	{
+		return Name;
+	}
 	return FString::Printf(TEXT("Unknown title #%u"), TitleId);
 }
 
@@ -367,12 +374,21 @@ static const TMap<uint32, FString>& GetCharacterTitleCatalog()
 
 bool UAcTitleDomain::LoadCatalog()
 {
-	Catalog = GetCharacterTitleCatalog();
-	return !Catalog.IsEmpty();
+	return !GetCharacterTitleCatalog().IsEmpty();
 }
 
 FString AcFindCharacterTitleName(uint32 TitleId)
 {
+	// The session's own DATs first: a server adds titles and renames them (#9041).
+	if (const std::shared_ptr<const AcCore::FDatNames> Names = AcCore::GetSessionDatNames())
+	{
+		if (const auto Title = Names->Titles.find(TitleId); Title != Names->Titles.end())
+		{
+			const FUTF16ToTCHAR Converted(reinterpret_cast<const UTF16CHAR*>(Title->second.data()),
+				static_cast<int32>(Title->second.size()));
+			return FString(Converted.Length(), Converted.Get());
+		}
+	}
 	const FString* Name = GetCharacterTitleCatalog().Find(TitleId);
 	return Name ? *Name : FString();
 }

@@ -3,6 +3,7 @@
 #include "AcAssetLibrary.h"
 #include "AcBridgeReader.h"
 #include "AcCreatureEffectTable.h"
+#include "AcCreaturePilotComponent.h"
 #include "AcFrameContext.h"
 #include "AcGlowCardLightComponent.h"
 #include "AcObjectMirror.h"
@@ -195,10 +196,20 @@ void UAcEffectsDomain::UpdatePlacedParticlePrograms(const FAcFrameContextV2& Con
 		{
 			continue;
 		}
+		FString ActivePilotName;
+		const FAcCreatureEffectTable& CreatureEffectTable = FAcCreatureEffectTable::Shipped();
+		if (Context.World && CreatureEffectTable.HasPilotScopedLooks(Object.setup_id))
+		{
+			if (const UAcCreaturePilotComponent* Pilot =
+				UAcCreaturePilotComponent::FindPresenting(*Context.World, Object.object_id))
+			{
+				ActivePilotName = Pilot->GetPayloadName();
+			}
+		}
 		const bool bDeadOrDyingReplaced = (Object.weenie_class_id == AcPlacedCorpseWeenieClassId ||
 			Presentation.DyingCreatures.Contains(Object.object_id)) &&
 			SpellEffects && SpellEffects->AreCreatureEffectsOn() &&
-			FAcCreatureEffectTable::Shipped().ClaimsSetup(Object.setup_id);
+			CreatureEffectTable.ClaimsSetup(Object.setup_id, ActivePilotName);
 		Program->SetPlacedState(Object.cell_id, bVisible, bDrawPrimitives,
 			bDrawPrimitives && (HasActorParticleReplacement(*Actor) || bDeadOrDyingReplaced));
 		if (UAcWorldPortalComponent* Portal = Actor->FindComponentByClass<UAcWorldPortalComponent>())

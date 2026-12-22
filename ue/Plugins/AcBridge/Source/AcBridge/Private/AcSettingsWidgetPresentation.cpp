@@ -136,6 +136,7 @@ void UAcSettingsWidget::ClearSettingsRows()
 	ClearItemTooltipComparisonRowWidgets();
 	ClearModernBehaviourRowWidgets();
 	ClearDungeonMapRevealAllRowWidgets();
+	LetScreenTurnOffCheckBox = nullptr;
 	ClearWindowDockingRowWidgets();
 	ClearOpenInventoryWhenLootingRowWidgets();
 	VideoMemoryValue = nullptr;
@@ -303,6 +304,7 @@ void UAcSettingsWidget::RebuildGraphicsRows()
 		NSLOCTEXT("MattekarSettings", "UnfocusedModeDescription",
 			"Full keeps normal rendering. Reduced caps frame rate to 15 FPS. Status Only pauses 3D rendering to free VRAM while keeping gameplay and Decal running.")),
 		FMargin(0.0f, 6.0f));
+	AddLetScreenTurnOffRow();
 	AddVertical(SettingsRows, MakeSliderRow(TEXT("ResolutionScale"),
 		NSLOCTEXT("MattekarSettings", "ResolutionScale", "Resolution Scale"),
 		NSLOCTEXT("MattekarSettings", "ResolutionScaleDescription", "Internal renderer resolution from 25 to 100 percent."),
@@ -1081,6 +1083,7 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 	RefreshDefaultCameraDistanceRows(Draft, Committed);
 	RefreshItemTooltipComparisonRow(Draft, Committed);
 	RefreshDungeonMapRevealAllRow(Draft, Committed);
+	RefreshLetScreenTurnOffRow(Draft, Committed);
 	RefreshWindowDockingRow(Draft, Committed);
 	RefreshOpenInventoryWhenLootingRow(Draft, Committed);
 	RefreshModernBehaviourRows(Draft, Committed);

@@ -411,7 +411,7 @@ void UAcEffectsDomain::TickNativeParticles(const FAcFrameContextV2& Ctx, bool bV
 					{
 						continue;
 					}
-					if (bSpellEffects && SpellEffects->ReplacesEmitter(E.Value))
+					if (bSpellEffects && SpellEffects->ReplacesEmitter(E.Value, O.Key))
 					{
 						continue;
 					}
@@ -473,7 +473,7 @@ void UAcEffectsDomain::TickNativeParticles(const FAcFrameContextV2& Ctx, bool bV
 					continue;
 				}
 				// Drawn by the spell effect domain instead (#4742).
-				if (bSpellEffects && SpellEffects->ReplacesEmitter(Emitter))
+				if (bSpellEffects && SpellEffects->ReplacesEmitter(Emitter, OwnerPair.Key))
 				{
 					continue;
 				}

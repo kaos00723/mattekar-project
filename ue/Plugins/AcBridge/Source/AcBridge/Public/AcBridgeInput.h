@@ -4,6 +4,7 @@
 #include "AcInputActionCatalog.h"
 #include "AcCameraOrbit.h"
 #include "AcHeldKeyReport.h"
+#include "AcLookCursorHold.h"
 #include "AcRetailUserPreferences.h"
 #include "Engine/EngineBaseTypes.h"
 #include "Containers/Ticker.h"
@@ -221,6 +222,13 @@ public:
 	//~ the event (Enhanced Input fires too late -- after mouse capture is acquired).
 	/** Hide/show the cursor for RMB mouse-look; hidden-at-capture selects the raw-input path. */
 	void SetLookCursorHidden(bool bHidden);
+	/**
+	 * #9172: hold the system cursor for the look that starts now, until the cursor shows again
+	 * (SetLookCursorHidden(false)). ScreenPress is where its button went down; unset, where the cursor is.
+	 */
+	void HoldLookCursor(const TOptional<FVector2D>& ScreenPress);
+	/** Where a look pressed by Event starts: its press, or that of the drag it takes over. Ask before cancelling the drag. */
+	FVector2D FindLookPress(const struct FPointerEvent& Event) const;
 	/** True when the cursor is over the game viewport (so RMB on editor/UI chrome is ignored). */
 	bool IsMouseOverGameViewport() const;
 	/** #6683: this press belongs to a Decal window, so world input leaves it alone (as over a native HUD). */
@@ -367,6 +375,8 @@ public:
 		bDiagnosticPlatformFocusOverride = bEnabled;
 		if (bEnabled) { NotifyApplicationActivationChanged(true); }
 	}
+	/** Count an injected key as physically held (Windows cannot see it), as its real press and release would. */
+	void SetDiagnosticPhysicalKeyHeld(const FKey& Key, bool bHeld);
 	bool SetDiagnosticOriginalViewMouseLook(bool bHeld);
 	bool QueueDiagnosticOriginalViewMouse(const FVector2f& Counts);
 #endif
@@ -459,6 +469,7 @@ private:
 		TConstArrayView<FRuntimeBinding> NativeViewBindings = {});
 	void CarryNativeViewHolds(TConstArrayView<FRuntimeBinding> NextRuntimeBindings);
 	void ReconcilePhysicalReleaseGate();
+	bool IsKeyHeldForReleaseGate(const APlayerController& PlayerController, const FKey& Key) const;
 	FString DescribeViewportPointerBlocker(const struct FPointerEvent& Event) const;
 	void ReconcileActivePhysicalState();
 	bool IsRuntimeBindingSuppressed(int32 BindingIndex) const;
@@ -491,6 +502,7 @@ private:
 	void BuildDecalBindings(const FAcOriginalViewKeymap& Keymap);
 	void EnsureDecalBindings();
 	void RecomputeDecalButtons();
+	bool IsUnpublishedHeldMotionRepress(uint32 Buttons) const;
 	uint32 TakeDecalMovementButtons();
 	/** One attack source (bRequestedAttackHeld or bAttackKeyHeld) held or let go; AC_IN_ATTACK while either holds. */
 	void SetAttackSourceHeld(bool& bOutSourceHeld, int32 Height, bool bHeld);
@@ -542,7 +554,7 @@ private:
 	void CancelCameraOrbitGesture();
 	void ReleaseCameraOrbitCapture();
 	/** The viewport's high-precision capture for a gesture (a left-button orbit, a button look); false without one. */
-	bool AcquireGestureCapture(const FPointerEvent* Event);
+	bool AcquireGestureCapture(const FPointerEvent* Event, const TOptional<FVector2D>& ScreenPress);
 	void BeginOriginalViewAlternateLook();
 	void EndOriginalViewAlternateLook();
 	/** #3699: Key is one of camera.look's committed mouse buttons. */
@@ -710,6 +722,7 @@ private:
 	uint64 WheelEventSerial = 0;
 #if WITH_EDITOR
 	bool bDiagnosticPlatformFocusOverride = false;
+	TSet<FKey> DiagnosticPhysicalKeys;
 	/** #2808 diagnostic: the ejected editor camera's yaw last frame (and whose), to log a one-frame snap. */
 	float LastEjectedViewYawDeg = 0.0f;
 	const class FLevelEditorViewportClient* LastEjectedViewClient = nullptr;
@@ -757,6 +770,13 @@ private:
 	void ReportOrbitAbandoned(const TCHAR* Reason);
 	FAcWorldDragStarter WorldDragStarter;
 	TWeakPtr<class SViewport> OrbitCapturedViewport;
+	bool bOrbitCaptureTaken = false; // outlives the viewport, so the cursor is put back without it
+	FAcLookCursorHold::FCalls MakeLookCursorCalls() const;
+	FAcLookCursorHold LookCursorHold;
+#if WITH_DEV_AUTOMATION_TESTS
+	/** Stands in for the system cursor. */
+	TOptional<FAcLookCursorHold::FCalls> LookCursorCallsForTest;
+#endif
 	float PendingOrbitYawDelta = 0.0f;
 	bool bOrbitRotated = false;
 

@@ -75,6 +75,8 @@ public:
 	void Accept();
 	/** A list holds more items than the bridge publishes: the window cannot show everything that is offered. */
 	bool IsOverflowing() const { return IsTradeOpen() && (Session.bSelfOverflow || Session.bPartnerOverflow); }
+	/** The most items a side's list holds: retail's limit in a native session, else what the bridge publishes. */
+	int32 GetMaxItems() const;
 	/** Take back your acceptance. */
 	void WithdrawAcceptance();
 	/** Clear both lists (retail's only way to take an item back). */

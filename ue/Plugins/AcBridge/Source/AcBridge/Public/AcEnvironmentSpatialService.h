@@ -104,9 +104,9 @@ struct FAcEnvironmentSpatialServiceStatusV1
 class ACBRIDGE_API FAcEnvironmentSpatialServiceV1 final
 {
 public:
-	// The legacy/static owner retains its original 16,384-placement budget. The remaining
-	// bounded headroom covers added remastered HISM populations and neighboring stream churn.
-	static constexpr uint32 MaxRegisteredPlacements = 49152;
+	// The static owner may take 65,536 of these. The remaining bounded headroom covers added
+	// remastered HISM populations and neighboring stream churn.
+	static constexpr uint32 MaxRegisteredPlacements = 98304;
 	static constexpr uint32 MaxMutationsPerFrame = 256;
 	static constexpr uint32 MaxQueriesPerFrame = 256;
 	static constexpr uint32 MaxQueriesPerConsumerPerFrame = 128;

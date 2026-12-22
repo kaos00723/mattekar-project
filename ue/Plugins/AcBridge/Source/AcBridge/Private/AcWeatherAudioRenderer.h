@@ -33,12 +33,13 @@ public:
 	// Start loading the weather recordings on the thread pool. UAcAudioDomain calls this once at Initialize.
 	void BeginLoadSounds();
 
-	// Drive the rain bed + drain/schedule/render thunder for one tick.
+	// Drive the rain bed, ambient wind beds, and drain/schedule/render thunder for one tick.
 	// bMattekarAudible gates whether Mattekar renders weather audio (REPLAY Active or DirectPending);
 	// WeatherBus is the authored Weather sound class (may be null -> fail closed: drain + stop). Weather
-	// may be null (guarded). All producer-queue draining happens through Weather's public seam.
+	// may be null (guarded). bWinterBedActive indicates UAcWinterAudio already owns light snow wind on
+	// the Ambience bus so the light breeze bed ducks cleanly while blizzard/storm gales stay active.
 	void Update(const FAcFrameContextV2& Ctx, UAcWeatherDomain* Weather, USoundClass* WeatherBus,
-		bool bMattekarAudible);
+		bool bMattekarAudible, bool bWinterBedActive = false);
 
 	// Stop the rain bed (component kept, reusable) + clear scheduled thunder + stop/destroy in-progress
 	// thunder. Epoch-neutral; called on out-of-world / reset guard paths.
@@ -63,13 +64,27 @@ private:
 	// Turn a finished bank load into runtime waves (game thread). No-op until the load completes.
 	void ConsumeLoadedSounds();
 
+	// Drive one persistent looping wind bed voice on the Weather bus with smooth gust attack/release.
+	void UpdateWindVoice(UWorld& World, USoundClass& WeatherBus, UAcRuntimeSoundWave* Wave,
+		TObjectPtr<UAudioComponent>& Voice, float& SmoothedVolume, float TargetVolume,
+		float LowPassHz, float Pitch, float Dt, bool bAllowed);
+
 	using FBankPtr = TSharedPtr<const FAcWeatherSoundBank, ESPMode::ThreadSafe>;
 	TFuture<TPair<FBankPtr, FString>> PendingBank;
-	UPROPERTY(Transient) TObjectPtr<UAcRuntimeSoundWave> RainLoopSound = nullptr;      // looping rain bed
-	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> ThunderCloseSounds;  // explosive very-close strikes
-	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> ThunderNearSounds;   // snappy near/mid cracks
-	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> ThunderFarSounds;    // rolling distant rumbles
-	UPROPERTY(Transient) TObjectPtr<UAudioComponent> WeatherRainAudio = nullptr; // the rain voice on the Weather bus
+	UPROPERTY(Transient) TObjectPtr<UAcRuntimeSoundWave> RainLoopSound = nullptr;       // looping rain bed
+	UPROPERTY(Transient) TObjectPtr<UAcRuntimeSoundWave> WindBreezeSound = nullptr;     // open-air breeze bed (#8997)
+	UPROPERTY(Transient) TObjectPtr<UAcRuntimeSoundWave> WindStormSound = nullptr;      // storm/blizzard gale bed (#8997)
+	UPROPERTY(Transient) TObjectPtr<UAcRuntimeSoundWave> WindDesertSound = nullptr;     // dry desert wind bed (#8997)
+	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> ThunderCloseSounds;   // explosive very-close strikes
+	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> ThunderNearSounds;    // snappy near/mid cracks
+	UPROPERTY(Transient) TArray<TObjectPtr<UAcRuntimeSoundWave>> ThunderFarSounds;     // rolling distant rumbles
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> WeatherRainAudio = nullptr;  // rain voice on the Weather bus
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> WindBreezeAudio = nullptr;   // breeze voice on the Weather bus
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> WindStormAudio = nullptr;    // storm/blizzard voice on the Weather bus
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> WindDesertAudio = nullptr;   // desert wind voice on the Weather bus
+	float SmoothedWindBreeze = 0.0f;
+	float SmoothedWindStorm = 0.0f;
+	float SmoothedWindDesert = 0.0f;
 
 	// Audio's own scalar mirror of a scheduled thunder (drained from the weather trigger queue), rendered
 	// at DueSeconds (weather clock) on the Weather bus.

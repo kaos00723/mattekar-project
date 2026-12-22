@@ -95,8 +95,8 @@ namespace AcWeatherMath
 
 	constexpr float CloudTravelScale(float Strength)
 	{
-		// Multiplied by the wind vector: final speed follows strength squared.
-		return 40000.0f * Clamp01(Strength);
+		// Multiplied by the wind vector: final speed follows strength squared (200 m/s heavy storm pace).
+		return 20000.0f * Clamp01(Strength);
 	}
 
 	constexpr float CloudStormBreakup(float RainIntensity, bool bStorm)
@@ -105,8 +105,8 @@ namespace AcWeatherMath
 	}
 
 	static_assert(CloudTravelScale(0.0f) == 0.0f, "calm clouds stop");
-	static_assert(CloudTravelScale(1.0f) == 40000.0f, "accepted heavy storm speed");
-	static_assert(CloudTravelScale(0.5f) * 0.5f == 10000.0f, "lighter wind slows cloud travel");
+	static_assert(CloudTravelScale(1.0f) == 20000.0f, "accepted heavy storm speed");
+	static_assert(CloudTravelScale(0.5f) * 0.5f == 5000.0f, "lighter wind slows cloud travel");
 	static_assert(CloudStormBreakup(1.0f, false) == 0.0f, "ordinary rain retains authored coverage");
 	static_assert(CloudStormBreakup(1.0f, true) == 0.45f, "storm retains accepted openings");
 
@@ -240,4 +240,66 @@ namespace AcWeatherMath
 		"the breeze stays about its centre");
 	static_assert(DungeonBreeze(1234.0, 0.0f).Strength == 0.0f, "a zero centre is still air");
 	static_assert(DungeonBreeze(-5.0, 0.3f).Strength >= 0.25f, "a clock before zero still has a breeze");
+
+	constexpr float RainbowSmoothStep(float Edge0, float Edge1, float Value)
+	{
+		const float Denom = Edge1 - Edge0;
+		const float T = Denom > 0.0f ? Clamp01((Value - Edge0) / Denom) : (Value >= Edge1 ? 1.0f : 0.0f);
+		return T * T * (3.0f - 2.0f * T);
+	}
+
+	// Physical rainbow sun-elevation gate from sin(elevation) (#9068):
+	// Primary bow sits 42 deg around the antisolar axis (-SunDir), so its apex is (42 - elev) above
+	// the horizon. Naturally absent below ~1.5 deg (night/horizon, sin=0.026) and above ~41.5 deg
+	// (high noon, sin=0.663); strongest across golden-hour to mid-afternoon (~7.5..28 deg).
+	constexpr float RainbowElevationWeight(float SunSinElevation)
+	{
+		const float Rise = RainbowSmoothStep(0.026f, 0.130f, SunSinElevation);
+		const float Fall = 1.0f - RainbowSmoothStep(0.470f, 0.663f, SunSinElevation);
+		return Rise * Fall;
+	}
+
+	// Moisture gate for rainbows: earned during active passing warm showers (peaking in light/moderate
+	// rain, tapering in dense storm cores) and during the ~120 s clearing tail right after rain stops.
+	constexpr float RainbowMoistureWeight(float RainIntensity, float RecentRainTail, bool bStormCapable)
+	{
+		const float ActiveIn = RainbowSmoothStep(0.06f, 0.28f, RainIntensity);
+		const float StormSuppression = bStormCapable
+			? 1.0f - 0.60f * RainbowSmoothStep(0.70f, 0.98f, RainIntensity)
+			: 1.0f;
+		const float ActiveWeight = ActiveIn * StormSuppression;
+		const float TailWeight = Clamp01(RecentRainTail);
+		return ActiveWeight > TailWeight ? ActiveWeight : TailWeight;
+	}
+
+	// Master rainbow strength before per-pixel volumetric sun-break and rain-curtain modulation.
+	// ForcedRainbow < 0 uses automatic gating; ForcedRainbow >= 0 overrides moisture/night while
+	// still respecting physical sun elevation (< 42 deg so the antisolar cone rises above the horizon).
+	constexpr float RainbowBaseStrength(float SunSinElevation, float NightBlend,
+		float RainIntensity, float RecentRainTail, bool bStormCapable, float ForcedRainbow)
+	{
+		const float Elev = RainbowElevationWeight(SunSinElevation);
+		if (ForcedRainbow >= 0.0f)
+		{
+			return Clamp01(ForcedRainbow) * Elev;
+		}
+		const float Day = Clamp01(1.0f - Clamp01(NightBlend) * 1.4f);
+		return Day * Elev * RainbowMoistureWeight(RainIntensity, RecentRainTail, bStormCapable);
+	}
+
+	// Faint reversed-order 51 deg secondary bow emerges only when primary conditions are strong.
+	constexpr float RainbowSecondaryWeight(float PrimaryStrength)
+	{
+		return RainbowSmoothStep(0.38f, 0.85f, PrimaryStrength);
+	}
+
+	static_assert(RainbowElevationWeight(0.0f) == 0.0f, "no rainbow when sun is at or below horizon");
+	static_assert(RainbowElevationWeight(0.30f) == 1.0f, "full rainbow eligibility at ~17 deg sun elevation");
+	static_assert(RainbowElevationWeight(0.70f) == 0.0f, "no rainbow at high noon (>42 deg sun)");
+	static_assert(RainbowBaseStrength(0.30f, 1.0f, 0.6f, 0.0f, false, -1.0f) == 0.0f, "no rainbow at night");
+	static_assert(RainbowBaseStrength(0.30f, 0.0f, 0.0f, 0.0f, false, -1.0f) == 0.0f, "no rainbow in dry clear air");
+	static_assert(RainbowBaseStrength(0.30f, 0.0f, 0.0f, 0.8f, false, -1.0f) > 0.7f, "post-rain clearing tail sustains rainbow");
+	static_assert(RainbowBaseStrength(0.30f, 0.0f, 0.0f, 0.0f, false, 1.0f) == 1.0f, "forced rainbow overrides moisture at low sun");
+	static_assert(RainbowSecondaryWeight(0.2f) == 0.0f, "faint bows stay single");
+	static_assert(RainbowSecondaryWeight(0.9f) == 1.0f, "strong bows earn faint secondary");
 }

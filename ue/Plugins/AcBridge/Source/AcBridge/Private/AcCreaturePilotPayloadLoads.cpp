@@ -195,6 +195,8 @@ bool AcCreaturePilotPayload::Read(const FString& Directory, FAcCreaturePilotPayl
 	{ OutError = TEXT("fx.json glow_pulse, glow_wave_speed, magma_flow and emissive_tint_cloth need emissive.png"); return false; }
 	if (Fx && Fx->WetStrength > 0 && !AcPayloadMapExists(Directory,TEXT("wet.png")))
 	{ OutError = TEXT("fx.json wet_coat needs wet.png"); return false; }
+	if (Fx && Fx->CrystalOptical > 0 && Fx->Translucency <= 0)
+	{ OutError = TEXT("fx.json crystal_optical needs translucency above 0"); return false; }
 	if (Fx)
 	{
 		OutRead.bFx = true;
@@ -207,6 +209,7 @@ bool AcCreaturePilotPayload::Read(const FString& Directory, FAcCreaturePilotPayl
 		OutRead.SurfaceSpecular = Fx->SurfaceSpecular;
 		OutRead.GlowWaveSpeed = Fx->GlowWaveSpeed;
 		OutRead.MagmaFlow = Fx->MagmaFlow;
+		OutRead.CrystalOptical = Fx->CrystalOptical;
 		OutRead.WetStrength = Fx->WetStrength;
 		OutRead.WetFlowSpeed = Fx->WetFlowSpeed;
 		OutRead.WetDarkening = Fx->WetDarkening;
@@ -250,6 +253,10 @@ USkeletalMesh* AcCreaturePilotPayload::Build(FAcCreaturePilotPayloadRead& Read, 
 		if (Read.MagmaFlow > 0.0f)
 		{
 			Material->SetScalarParameterValue(TEXT("MagmaFlow"),Read.MagmaFlow);
+		}
+		if (Read.CrystalOptical > 0.0f)
+		{
+			Material->SetScalarParameterValue(TEXT("CrystalOptical"),Read.CrystalOptical);
 		}
 		if (Read.bEmissiveTintCloth)
 		{

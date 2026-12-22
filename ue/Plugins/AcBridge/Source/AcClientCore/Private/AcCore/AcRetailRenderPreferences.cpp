@@ -2,9 +2,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <fstream>
 #include <iterator>
+#include <random>
+#include <string>
 #include <system_error>
+#include <thread>
 
 static constexpr std::string_view Utf8Bom = "\xEF\xBB\xBF";
 static std::atomic<uint32_t> UserPreferencesRevision{0};
@@ -280,8 +284,10 @@ bool AcCore::WriteUserPreferences(const std::filesystem::path& Path,
 	{
 		std::filesystem::create_directories(Path.parent_path(), Error);
 	}
+	// A unique temporary, so one an earlier (perhaps elevated) run left behind cannot block this write.
 	std::filesystem::path Temporary = Path;
-	Temporary += ".tmp";
+	Temporary += "." + std::to_string(std::random_device{}()) + "." +
+		std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
 	{
 		std::ofstream Output(Temporary, std::ios::binary | std::ios::trunc);
 		if (!Output)
@@ -303,7 +309,20 @@ bool AcCore::WriteUserPreferences(const std::filesystem::path& Path,
 			return false;
 		}
 	}
-	std::filesystem::rename(Temporary, Path, Error);
+	// Antivirus or a backup tool may hold the destination a moment; retry briefly before giving up.
+	for (int Attempt = 0; Attempt < 5; ++Attempt)
+	{
+		if (Attempt > 0)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		}
+		Error.clear();
+		std::filesystem::rename(Temporary, Path, Error);
+		if (!Error)
+		{
+			break;
+		}
+	}
 	if (Error)
 	{
 		std::filesystem::remove(Temporary, Error);

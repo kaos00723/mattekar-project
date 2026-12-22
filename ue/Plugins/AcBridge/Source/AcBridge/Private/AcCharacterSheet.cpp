@@ -1,6 +1,7 @@
 #include "AcCharacterSheet.h"
 #include "AcCharacterSheetInternal.h"
 #include "AcTooltipWidget.h"
+#include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
 #include "AcTextStyle.h"
 #include "AcUiPanelRegistry.h"
@@ -653,7 +654,12 @@ void UAcCharacterSheetWidget::SavePreferences(bool bFlush)
 		if (bFlushPreferences)
 		{
 			FString FlushError;
-			UMattekarPlayerSettings::FlushUserConfig(FlushError);
+			if (!UMattekarPlayerSettings::FlushUserConfig(FlushError))
+			{
+				// Keep the change pending so the next save tries again (#9058).
+				bPreferencesUnflushed = true;
+				UE_LOG(LogAcUi, Warning, TEXT("Character sheet: preferences not saved: %s"), *FlushError);
+			}
 		}
 	}
 }

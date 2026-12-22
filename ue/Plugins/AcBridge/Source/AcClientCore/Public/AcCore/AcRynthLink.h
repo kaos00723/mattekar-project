@@ -104,8 +104,8 @@ namespace AcCore::RynthLink
 	// False for a body of the wrong size or a value that is not a finite number. A jump's extent is clamped to 0-1.
 	AC_CORE_API bool DecodeMove(uint8_t Type, const std::vector<uint8_t>& Body, FMoveRequest& Out);
 
-	// The action types Rynth sends in SEND_ACTION and SEND_ACTION_TRACKED (SPEC.md "Action types"). Any other
-	// type is refused.
+	// The action types Rynth sends in SEND_ACTION and SEND_ACTION_TRACKED (SPEC.md "Action types", and the drop,
+	// raises, train and recalls draft 0.5 does not list). Any other type is refused.
 	namespace ActionType
 	{
 		inline constexpr uint32_t MeleeAttack = 0x0008;
@@ -113,14 +113,20 @@ namespace AcCore::RynthLink
 		inline constexpr uint32_t Talk = 0x0015;
 		inline constexpr uint32_t PutItemInContainer = 0x0019;
 		inline constexpr uint32_t GetAndWield = 0x001A;
+		inline constexpr uint32_t Drop = 0x001B;
 		inline constexpr uint32_t UseWithTarget = 0x0035;
 		inline constexpr uint32_t Use = 0x0036;
+		inline constexpr uint32_t RaiseVital = 0x0044;
+		inline constexpr uint32_t RaiseAttribute = 0x0045;
+		inline constexpr uint32_t RaiseSkill = 0x0046;
+		inline constexpr uint32_t TrainSkill = 0x0047;
 		inline constexpr uint32_t CastUntargeted = 0x0048;
 		inline constexpr uint32_t CastTargeted = 0x004A;
 		inline constexpr uint32_t ChangeCombatMode = 0x0053;
 		inline constexpr uint32_t MergeStacks = 0x0054;
 		inline constexpr uint32_t SplitToContainer = 0x0055;
 		inline constexpr uint32_t Tell = 0x005D;
+		inline constexpr uint32_t RecallLifestone = 0x0063;
 		inline constexpr uint32_t Identify = 0x00C8;
 		inline constexpr uint32_t Give = 0x00CD;
 		inline constexpr uint32_t StopViewingContents = 0x0195;
@@ -128,8 +134,12 @@ namespace AcCore::RynthLink
 		inline constexpr uint32_t QueryHealth = 0x01BF;
 		inline constexpr uint32_t Emote = 0x01DF;
 		inline constexpr uint32_t SoulEmote = 0x01E1;
+		inline constexpr uint32_t RecallHouse = 0x0262;
 		inline constexpr uint32_t AnswerConfirmation = 0x0275;
+		inline constexpr uint32_t RecallMansion = 0x0278;
 		inline constexpr uint32_t Salvage = 0x027D;
+		inline constexpr uint32_t RecallMarketplace = 0x028D;
+		inline constexpr uint32_t RecallAllegianceHometown = 0x02AB;
 	}
 
 	// One of Rynth's actions, its payload checked. The fields each type uses, in payload order:
@@ -137,12 +147,13 @@ namespace AcCore::RynthLink
 	//   Talk, Emote, SoulEmote: Text; Tell: Text (message), Name (recipient)
 	//   PutItemInContainer: Object (item), Second (container), Placement
 	//   GetAndWield: Object (item), Second (equip mask); UseWithTarget: Object (source), Second (target)
-	//   Use, Identify, QueryHealth, StopViewingContents: Object; CastUntargeted: Second (spell)
+	//   Use, Drop, Identify, QueryHealth, StopViewingContents: Object; CastUntargeted: Second (spell)
+	//   raises: Object (vital, attribute or skill id), Second (XP); TrainSkill: Object (skill id), Second (credits)
 	//   CastTargeted: Object (target), Second (spell); ChangeCombatMode: Second (1, 2, 4 or 8)
 	//   MergeStacks: Object (from), Second (to), Amount; Give: Object (target), Second (item), Amount
 	//   SplitToContainer: Object (stack), Second (container), Placement, Amount
 	//   AnswerConfirmation: Object (type), Second (context), Third (1 yes, 0 no)
-	//   Salvage: Object (tool), Items
+	//   Salvage: Object (tool), Items; CancelAttack and the recalls: none
 	struct FAction
 	{
 		uint32_t Type = 0;

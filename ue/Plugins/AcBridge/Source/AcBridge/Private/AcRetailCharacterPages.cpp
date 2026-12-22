@@ -523,7 +523,7 @@ void UAcRetailCharacterPages::UpdateStats(IAcOriginalViewRetailWindow& Window)
 		});
 		Skills.Sort([](const FAcCharacterSkillValue& Left, const FAcCharacterSkillValue& Right)
 		{
-			return Left.AdvancementClass != Right.AdvancementClass ? Left.AdvancementClass > Right.AdvancementClass
+			return Left.GetListedClass() != Right.GetListedClass() ? Left.GetListedClass() > Right.GetListedClass()
 				: Left.Name.Compare(Right.Name) < 0;
 		});
 		int32 SkillIndex = 0;
@@ -533,7 +533,7 @@ void UAcRetailCharacterPages::UpdateStats(IAcOriginalViewRetailWindow& Window)
 		{
 			Rows.Add({0x1000024Cu - static_cast<uint32>(Section), {}, {}});
 			StatRows.Add({});
-			while (Skills.IsValidIndex(SkillIndex) && static_cast<int32>(Skills[SkillIndex].AdvancementClass) == Section)
+			while (Skills.IsValidIndex(SkillIndex) && static_cast<int32>(Skills[SkillIndex].GetListedClass()) == Section)
 			{
 				const FAcCharacterSkillValue& Skill = Skills[SkillIndex++];
 				const FRowTarget Row{EAcCharacterAdvancementTarget::Skill, Skill.Id};

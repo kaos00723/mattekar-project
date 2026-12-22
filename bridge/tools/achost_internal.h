@@ -13,6 +13,7 @@ namespace AcHostPrivate {
 
     // ---- logging (achost.cpp) ------------------------------------------------
     extern std::wstring g_logPath;
+    extern std::wstring g_launchFailureDetail;
     void Log(const char* fmt, ...);
     std::string Utf8(const std::wstring& text);
 

@@ -3,6 +3,7 @@
 #include "MattekarSettingsApplyTransactionInternal.h"
 
 #include "HAL/FileManager.h"
+#include "HAL/PlatformProcess.h"
 #include "Misc/DateTime.h"
 #include "Misc/Paths.h"
 
@@ -353,16 +354,26 @@ namespace
 			if (!Selected[Index]) { continue; }
 			const FString Source = Storage::RootPath(Root, Names[Index]);
 			if (!Storage::PathExists(Source)) { continue; }
-			HANDLE Handle = ::CreateFileW(
-				*Source, DELETE,
-				FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-				nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+			HANDLE Handle = INVALID_HANDLE_VALUE;
+			DWORD OpenError = ERROR_SUCCESS;
+			for (int32 Attempt = 0; Attempt < 5; ++Attempt)
+			{
+				// A scanner holding the file without FILE_SHARE_DELETE clears in a moment.
+				if (Attempt > 0) { FPlatformProcess::SleepNoStats(0.05f); }
+				Handle = ::CreateFileW(
+					*Source, DELETE,
+					FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+					nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+				if (Handle != INVALID_HANDLE_VALUE) { break; }
+				OpenError = ::GetLastError();
+				if (!Storage::IsTransientFileError(OpenError)) { break; }
+			}
 			if (Handle == INVALID_HANDLE_VALUE)
 			{
 				CloseMoveHandles();
 				return Storage::TransactionFail(OutError, FString::Printf(
 					TEXT("settings quarantine preflight failed (%lu): %s"),
-					static_cast<uint32>(::GetLastError()), *Source));
+					static_cast<uint32>(OpenError), *Source));
 			}
 			MoveHandles.Add(Handle);
 		}

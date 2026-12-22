@@ -5,6 +5,7 @@
 #include "AcCragstoneStructures.h"
 #include "AcRuntimeStaticMesh.h"
 #include "AcTownDecorationLoadTestHelpers.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Engine/AssetManager.h"
@@ -160,6 +161,40 @@ bool FAcPresentationCameraCollisionTest::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcThinDressingCameraTest,
+	"Mattekar.Rendering.Presentation.CameraThinDressing",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcThinDressingCameraTest::RunTest(const FString& Parameters)
+{
+	const FSoftObjectPath Roots(TEXT("/Game/Mattekar/Rendition/WorldArt/HangingRoots/vault-roots/StaticMeshes/vault-roots.vault-roots"));
+	const FSoftObjectPath Fin(TEXT("/Game/Mattekar/Rendition/WorldArt/SpottedFans/Plants/SM_JadeFin.SM_JadeFin"));
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this, {Roots, Fin}, TEXT("Thin dressing"));
+	if (!Prepared)
+	{
+		return false;
+	}
+	UStaticMeshComponent* Cell = NewObject<UStaticMeshComponent>();
+	UHierarchicalInstancedStaticMeshComponent* Scenery = NewObject<UHierarchicalInstancedStaticMeshComponent>();
+	Cell->SetStaticMesh(Cast<UStaticMesh>(Roots.ResolveObject()));
+	Scenery->SetStaticMesh(Cast<UStaticMesh>(Fin.ResolveObject()));
+	UStaticMeshComponent* const Components[] = {Cell, Scenery};
+	for (UStaticMeshComponent* Mesh : Components)
+	{
+		AcUtil::EnableCameraCollision(Mesh);
+		TestEqual(TEXT("The camera passes the dressing"), Mesh->GetCollisionResponseToChannel(ECC_Camera), ECR_Ignore);
+		TestFalse(TEXT("The opt-out is intentional"), AcUtil::LacksCameraBody(*Mesh));
+		TestEqual(TEXT("Weather keeps its body"), Mesh->GetCollisionEnabled(), ECollisionEnabled::QueryOnly);
+		TestEqual(TEXT("Weather still queries the mesh"), Mesh->GetCollisionResponseToChannel(ECC_GameTraceChannel1), ECR_Block);
+		TestEqual(TEXT("No player collision"), Mesh->GetCollisionResponseToChannel(ECC_Pawn), ECR_Ignore);
+	}
+	Cell->SetStaticMesh(CreatePresentationCameraWall());
+	AcUtil::EnableCameraCollision(Cell);
+	TestEqual(TEXT("A wall still blocks"), Cell->GetCollisionResponseToChannel(ECC_Camera), ECR_Block);
+	TestFalse(TEXT("No stale opt-out"), Cell->ComponentHasTag(AcUtil::NoCameraCollisionTag));
+	return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCragstoneHallCameraTest,
 	"Mattekar.Rendering.Presentation.CragstoneHallCamera",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -259,12 +294,10 @@ bool FAcPresentationCameraCoreTest::RunTest(const FString& Parameters)
 	World->DestroyWorld(false);
 	return !HasAnyErrors();
 }
-// Downward-facing 200 cm boards at z = 30 and one 20 cm beam under them at z = 0: a beamed ceiling.
-static UStaticMesh* CreatePresentationBeamedCeiling()
+// A 200 cm sheet at z = 30 and a 20 cm beam at z = 0, either one ceiling or two hide assembly slots.
+static UStaticMesh* CreatePresentationBeamedCeiling(bool bHideAssembly = false)
 {
 	FAcRuntimeStaticMeshData Data;
-	FAcRuntimeStaticMeshSection& Section = Data.Sections.AddDefaulted_GetRef();
-	Section.SurfaceId = 0x08000001u;
 	const auto AddQuad = [&Data](float HalfX, float HalfY, float Z)
 	{
 		const uint32 First = Data.Vertices.Num();
@@ -277,11 +310,54 @@ static UStaticMesh* CreatePresentationBeamedCeiling()
 		}
 		Data.Indices.Append({First, First + 1, First + 2, First, First + 2, First + 3});
 	};
-	AddQuad(100.0f, 100.0f, 30.0f);
 	AddQuad(10.0f, 100.0f, 0.0f);
-	Section.IndexCount = Data.Indices.Num();
+	AddQuad(100.0f, 100.0f, 30.0f);
+	if (bHideAssembly)
+	{
+		Data.Sections.Add(FAcRuntimeStaticMeshSection{0x08000568u, 0, 6});
+		Data.Sections.Add(FAcRuntimeStaticMeshSection{0x080005D5u, 6, 6});
+	}
+	else
+	{
+		Data.Sections.Add(FAcRuntimeStaticMeshSection{0x08000001u, 0, 12});
+	}
 	FString Error;
 	return FAcRuntimeStaticMesh::CreateTransient(nullptr, Data, UMaterial::GetDefaultMaterial(MD_Surface), Error);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPaintedHideCameraTest,
+	"Mattekar.Rendering.Presentation.CameraPaintedHide",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcPaintedHideCameraTest::RunTest(const FString& Parameters)
+{
+	UStaticMesh* Assembly = CreatePresentationBeamedCeiling(true);
+	if (!TestNotNull(TEXT("Two-section hide assembly"), Assembly))
+	{
+		return false;
+	}
+	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
+	if (!TestNotNull(TEXT("Preview world"), World))
+	{
+		return false;
+	}
+	AActor* Actor = World->SpawnActor<AActor>();
+	UStaticMeshComponent* Source = NewObject<UStaticMeshComponent>(Actor);
+	Actor->SetRootComponent(Source);
+	Source->SetStaticMesh(Assembly);
+	AcUtil::EnableCameraCollision(Source);
+	Source->RegisterComponent();
+	const FVector Above(60, 0, 100);
+	const FVector Below(60, 0, -100);
+	TestTrue(TEXT("The sheet initially blocks"), PresentationCameraFirstBlocker(*World, Above, Below) == Source);
+	Source->ComponentTags.Add(TEXT("StretchedHideBound"));
+	TestNull(TEXT("The camera passes the bound sheet"), PresentationCameraFirstBlocker(*World, Above, Below));
+	TestTrue(TEXT("The beam still stops the camera behind the sheet"),
+		PresentationCameraFirstBlocker(*World, FVector(0, 0, 100), FVector(0, 0, -100)) == Source);
+	TestTrue(TEXT("The sheet still shelters from weather"), World->LineTraceTestByChannel(Above, Below,
+		ECC_GameTraceChannel1, FCollisionQueryParams(SCENE_QUERY_STAT(AcPaintedHideCamera), true)));
+	World->DestroyWorld(false);
+	return !HasAnyErrors();
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcBeamedCeilingCameraCoreTest,

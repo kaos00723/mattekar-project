@@ -127,6 +127,48 @@ def finish(path,record,level):
     return build_surface(maps,record)
 
 
+def growth_seed(candidate,node,link,instance_world):
+    """Anchor colour variation at the instance root, before any wind or LOD motion."""
+    import precision_field
+    origin = precision_field.add_world_origin_cm(
+        lambda cls,x,y: node(cls),'/Game/Mattekar/RuntimeContent/MPC_AcWorld',0,0)
+    absolute = node(unreal.MaterialExpressionAdd)
+    zero = node(unreal.MaterialExpressionConstant3Vector)
+    quiet(zero,'constant',unreal.LinearColor(0,0,0,0))
+    link(instance_world(zero),absolute,'A')
+    link(origin,absolute,'B')
+    seed = custom(candidate,'Tidal placement pigment', '''
+float3 Wrapped = WSFracDemote(WSMultiplyByPow2(LWCAnchor,1.0/262144.0));
+return AcHash33(floor(Wrapped*16384.0));
+''',[('Anchor',absolute,'')])
+    quiet(seed,'include_file_paths',[precision_field.INCLUDE])
+    interpolator = node(unreal.MaterialExpressionVertexInterpolator)
+    link(seed,interpolator,'')
+    return interpolator
+
+
+# Only drift the periodic skin. The lining occupies its own fixed atlas strip.
+# Derivatives before the wrap prevent a pale mip seam through the crest.
+FIN_SKIN = '''
+float2 Skin = UV.xy;
+float Face = 1.0-step(.808,Skin.x);
+float U = saturate((Skin.x-.008)/.79);
+float T = saturate((.992-Skin.y)/.984);
+float3 Vary = 2.0*Placement-1.0;
+float Warp = U + .22*U*(1.0-U)*(1.0-2.0*U)*Vary.y + Placement.x;
+float Bleach = saturate((T-.33)*1.49254);
+Skin.y -= Face*.31*Vary.z*Bleach*(1.0-Bleach);
+Skin.x = lerp(Skin.x,.008+.79*Warp,Face);
+float2 Dx = ddx(Skin), Dy = ddy(Skin);
+Skin.x -= Face*.79*floor(Warp);
+float3 Colour=Texture2DSampleGrad(LeafBase,LeafBaseSampler,Skin,Dx,Dy).rgb;
+float3 N=Texture2DSampleGrad(LeafNormal,LeafNormalSampler,Skin,Dx,Dy).rgb*2.0-1.0;
+float Rim = (1.0-Face)*saturate(1.15-8.0*min(Skin.y,1.0-Skin.y));
+Colour *= 1.0 + Rim*(.5*Vary.y-.21);
+Colour *= 1.0 + Face*Bleach*Vary.x*float3(.45,.17,.38);
+'''
+
+
 def build_surface(maps,record):
     grounded = record.get('contact_mode')=='ground'
     snag = record['setup_id'] in catalog.MARSH_SNAGS
@@ -137,7 +179,8 @@ def build_surface(maps,record):
     vine = record['setup_id'] in ('020003F9','0100113C')
     marsh = record['setup_id'] in catalog.MARSH_RUSHES or record['setup_id'] in catalog.MARSH_PARASOLS
     tangent_space = standing or marsh or vine
-    code = '''
+    fin = record['setup_id']=='020017E8'
+    code = FIN_SKIN if fin else '''
 float3 Colour=Texture2DSample(LeafBase,LeafBaseSampler,UV.xy).rgb;
 float3 N=Texture2DSample(LeafNormal,LeafNormalSampler,UV.xy).rgb*2.0-1.0;
 '''
@@ -153,9 +196,10 @@ float3 Normal=normalize(N.x*X/max(dot(X,X),0.0001)+N.y*Y/max(dot(Y,Y),0.0001)+N.
     code += '''
 float S=sin(Turn.w), C=cos(Turn.w);
 Normal=normalize(Normal*C+cross(Turn.xyz,Normal)*S+Turn.xyz*dot(Turn.xyz,Normal)*(1-C));
-float Roughness=Texture2DSample(LeafRough,LeafRoughSampler,UV.xy).r;
 float AO=1.0, Metallic=0.0;
 '''
+    code += ('float Roughness=Texture2DSampleGrad(LeafRough,LeafRoughSampler,Skin,Dx,Dy).r;\n' if fin
+             else 'float Roughness=Texture2DSample(LeafRough,LeafRoughSampler,UV.xy).r;\n')
     if grounded:
         code = code.replace('float S=sin(Turn.w), C=cos(Turn.w);',
             'float Bs=sin(BodyTurn.w), Bc=cos(BodyTurn.w);\n'
@@ -217,6 +261,8 @@ float AO=1.0, Metallic=0.0;
             if isinstance(n,unreal.MaterialExpressionCustom) and 'LeafBaseSampler' in n.get_editor_property('code'))
         surface_pins = list(surface.get_editor_property('inputs'))
         bindings = [('Turn',interpolator)]
+        if fin:
+            bindings.append(('Placement',growth_seed(candidate,node,link,instance_world)))
         if grounded:
             body_interpolator = node(unreal.MaterialExpressionVertexInterpolator)
             link(body_turn,body_interpolator,'')

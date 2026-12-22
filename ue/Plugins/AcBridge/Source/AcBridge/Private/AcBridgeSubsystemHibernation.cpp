@@ -1,6 +1,7 @@
 #include "AcBridgeSubsystem.h"
 
 #include "AcAssetLibrary.h"
+#include "AcBridgeLog.h"
 #include "AcObjectMirror.h"
 #include "AcOverlayComposite.h"
 #include "AcRuntimeContentCacheDomain.h"

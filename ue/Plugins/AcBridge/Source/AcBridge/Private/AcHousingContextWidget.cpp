@@ -624,7 +624,7 @@ EAcUiItemSlotDrop UAcHousingContextWidget::PreviewDropForTooling(const UDragDrop
 UTexture2D* UAcHousingContextWidget::ResolvePyrealIcon() const
 {
 	// The Pyreal's own art (the player's coins), as the Vendor shows its currency.
-	const int64 Did = InventoryModel ? AcVendorWidgetParts::FindCurrencyIconDid(*InventoryModel, AcInventoryHelpers::PyrealWcid) : 0;
+	const int64 Did = InventoryModel ? AcVendorWidgetParts::FindCurrencyIconDid(*InventoryModel, AcHousingPaymentRules::PyrealClass()) : 0;
 	return InventoryDomain && Did > 0 && Did <= 0xFFFFFFFFll
 		? InventoryDomain->ResolveItemIcon(static_cast<uint32>(Did), false) : nullptr;
 }
@@ -775,7 +775,7 @@ void UAcHousingContextWidget::ApplyRequirements()
 		const int64 Paid = FMath::Max<int64>(0, Payment.Required - StillOwed);
 		const FString Name = Payment.DisplayName();
 		Row->SetCellText(GAcHousingColumnName, Name.IsEmpty() ? LOCTEXT("UnnamedItem", "Unnamed item") : FText::FromString(Name));
-		if (Payment.Wcid == AcInventoryHelpers::PyrealWcid)
+		if (Payment.Wcid == AcHousingPaymentRules::PyrealClass())
 		{
 			Row->SetCellCurrency(GAcHousingColumnPaid, Paid, PyrealIcon);
 			Row->SetCellCurrency(GAcHousingColumnOwed, StillOwed, PyrealIcon);
@@ -902,7 +902,7 @@ void UAcHousingContextWidget::ApplyEmptySlots()
 	// The Inventory grid's rule (P3-20b): enough to fill the view, one more past a full one, never more
 	// than a payment holds. None while a payment is in flight.
 	const int32 Room = Domain->IsActionPending() ? 0
-		: FMath::Max(0, static_cast<int32>(AC_HOUSING_MAX_STAGED_ITEMS) - Domain->GetStagedIids().Num());
+		: FMath::Max(0, Domain->GetMaxStagedItems() - Domain->GetStagedIids().Num());
 	ActiveEmptySlots = AcInventoryWidgetParts::EmptyCellCount(StagedWidgets.Num(), CountedColumns, CountedRows, Room, false);
 	for (int32 Index = 0; Index < ActiveEmptySlots; ++Index)
 	{

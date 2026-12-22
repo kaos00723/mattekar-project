@@ -92,6 +92,8 @@ public:
 		TArray<uint8>& OutBytes,
 		FString& OutError);
 #if WITH_DEV_AUTOMATION_TESTS
+	/** Opens Path as a lease lock file and takes then drops its exclusive lock (#9058). */
+	static bool OpenLeaseFileForTesting(const FString& Path, FString& OutError);
 	/** Worker-safe direct seam for the accepted-byte loader's containment/hash checks. */
 	static bool LoadLooseArtifactForTesting(
 		const FString& Path,

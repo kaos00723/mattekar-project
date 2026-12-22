@@ -47,22 +47,18 @@ MARSH_RUSHES = {
     '020010D0':'Plants/SM_DryRushPatch','020010C4':'Plants/SM_DryCattails',
     '020010CB':'Plants/SM_MarshCycad','0100104E':'Plants/SM_SeaCattails',
 }
-FAN_ROSETTE = {'020014A5':'020014AF','020014A7':'020014B0','020014A8':'020014B1'}
-BUD_PIGMENT = {**dict.fromkeys(SPOTTED_BUDS,'020014AB'),
-               '020014A9':'020014A9','020017E8':'020014A9','020014AA':'020014AA','020017ED':'020014AA'}
 ROUTES = {'020003E3':'Rocks/SM_DarkMound','020003F7':'Plants/SM_SparseStalk',
           '02001292':'Plants/SM_UprightTuft','020007A6':'Plants/SM_YellowGroundcover',
           '020007A5':'Plants/SM_OrangeGroundcover',**MOSS_BLOOMS,**SPOTTED_FANS,**MARSH_RUSHES,
           **MARSH_PARASOLS,**MARSH_SNAGS,**FLOWER_STALKS,**GARDEN,SILVER:'Plants/SM_MossSilver'}
 SOURCE_HASHES = {
-    **dict.fromkeys([*GARDEN,SILVER],'6affa4e29880b03e633d3a8748c79615af77b7ce23ca3118521fc2cbebb4c6bb'),
+    **dict.fromkeys([*GARDEN,SILVER],'42dee69bf5bac3014e633e79df06b04a741a2f86fac4264728a78d6497a214af'),
     **dict.fromkeys(FLOWER_STALKS,'f29f8afabaca9b8269d700f42014fea2e93eb404afc1f5667a67ebaf109179f4'),
     **dict.fromkeys(MARSH_SNAGS,'cc825b94013d3b5ed4d3a03c89d2d435782a8641a10b465c461c485c485802dc'),
-    **dict.fromkeys(MARSH_PARASOLS,'64eb60790dfb5219c11827d35ba61e7788a5562dd8cf9cf810c8d17049127fbb'),
-    **dict.fromkeys(LARGE_FANS,'66414abdd00958a648e01dedc4b53ad06acc05c9faf4f99dfcb712942302af80'),
-    **dict.fromkeys(SPOTTED_BUDS,'c57a6ca14666febdb8fd0931da6fe045689244b9efe8eda853cdccec1f9be6d0'),
-    **dict.fromkeys(MARSH_RUSHES,'0b36b24b9f881508698755bee00591640e28e957792155395ffbb5e7c7ea2732'),
-    **dict.fromkeys(MOSS_BLOOMS,'f62d3a924499d1d6a6a35ed305bfe601f02ce4104fa64bd12d40cccef0ef5f64'),
+    **dict.fromkeys(MARSH_PARASOLS,'187b355a14111e2096f5e9d21e730080947246ae118643dccc61a8debda69123'),
+    **dict.fromkeys(SPOTTED_FANS,'37379ee87978ffa5f16d60380072cb1060b571ebb63176337b21d683445cc50d'),
+    **dict.fromkeys(MARSH_RUSHES,'cd29c9f72f27cdae8a15da5ffc829be8c4581325c15db93e49465bc4d1ea7f8b'),
+    **dict.fromkeys(MOSS_BLOOMS,'7b1f14acf1ab7c84c9dfafb68086315beeeb093d93b20e473c2656140bf72f7d'),
     '020007A5':'b00587175c72a80eade7f187cdbfba2a37716567e05bb0586a8435e38cede2c7',
     '020003E3':'5447e96051d64c029d120d70a6cbe30181d5482b5b8192f673cef6c9a07d8485',
     '020003F7':'a3ec7dccbcbdcfa7aecfef0507fcab092c2566210be71ec6985b9f2bad487590',
@@ -73,7 +69,7 @@ SOURCE_HASHES = {
 # its payload under their own bundle and keep their own native collision and scripts (0x02001A22 runs
 # its default script). 0x01001085 is a bare GfxObj placement of the dark mound.
 ALIASES = {0x02001A22:'020003E3',0x01001085:'020003E3',
-           0x010032CD:'020010CC',
+           0x010032CD:'020010CC',0x010032C9:'020010C4',
            0x02000ACA:'02000B2E',0x02000ACB:'02000B2D',0x02000ACC:'02000B2F'}
 COLLISION = {setup:({'sphere_center_cm':[0,0,110],'sphere_radius_cm':110}
                     if setup=='020003F7' else {}) for setup in ROUTES}
@@ -86,7 +82,7 @@ COLLISION['02000E8F'] = {'sphere_center_cm':[0,0,14.5],'sphere_radius_cm':14.6}
 COLLISION['02000C85'] = COLLISION['02000E8F']
 COLLISION['02000214'] = {'capsule_radius_cm':110.9,'capsule_height_cm':777,'capsule_base_cm':-5}
 COLLISION[SILVER] = {'sphere_center_cm':[0,0,50],'sphere_radius_cm':50}
-for setup in FAN_ROSETTE:
+for setup in ('020014A5','020014A7','020014A8'):
     COLLISION[setup] = {'capsule_radius_cm':363.9,'capsule_height_cm':4093.2,'capsule_base_cm':-619.614}
 for setup in ('020014AA','020014A9','020014AB','020017EC','020017ED'):
     radius = 68.5 if setup.startswith('020017') else 16.1
@@ -127,11 +123,8 @@ def atlas_owner(setup,channel):
         return '020010C9'
     if setup in MARSH_RUSHES:
         return '020010CC'
-    if setup in SPOTTED_BUDS:
-        return BUD_PIGMENT[setup] if channel=='base' else '020014AA'
-    if setup in LARGE_FANS:
-        return FAN_ROSETTE.get(setup,setup) if channel=='base' else '020014AF'
-    return '02000A37' if (setup in MOSS_BLOOMS or setup==SILVER) and channel!='base' else setup
+    # The silver garden cultivar retains its original shape and object-space normals.
+    return '02000B2E' if setup in MOSS_BLOOMS and channel!='base' else setup
 
 
 def glb_document(path):

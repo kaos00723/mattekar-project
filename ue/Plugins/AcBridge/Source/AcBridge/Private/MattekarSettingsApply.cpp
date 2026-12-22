@@ -8,6 +8,7 @@
 #include "AcKeybindPresetPrompt.h"
 #include "AcMegaLightsPolicy.h"
 #include "AcRetailKeymap.h"
+#include "AcScreenSleep.h"
 #include "Misc/Paths.h"
 #include "AcBiomeDressingDomain.h"
 #include "AcSeasonDomain.h"
@@ -971,6 +972,7 @@ void UMattekarSettingsSubsystem::ApplyPreviewValues()
 	Preview.bEnableFindTarget = Committed.bEnableFindTarget;
 	Preview.bCompassImpassableTerrain = Committed.bCompassImpassableTerrain;
 	Preview.bCompassContourLines = Committed.bCompassContourLines;
+	Preview.bLetScreenTurnOff = Committed.bLetScreenTurnOff;
 	Preview.bWindowDocking = Committed.bWindowDocking;
 	Preview.bOpenInventoryWhenLooting = Committed.bOpenInventoryWhenLooting;
 	Preview.FloatingCombatText = Committed.FloatingCombatText;
@@ -1066,6 +1068,7 @@ void UMattekarSettingsSubsystem::ApplyRuntimeValues()
 				SettingsModel ? SettingsModel->GetCommitted().Season : PlayerSettings->GetSeasonSetting());
 		}
 	}
+	FAcScreenSleep::ApplyToProcess(PlayerSettings->GetLetScreenTurnOff());
 	ReapplyGraphicsPolicies();
 	if (!EnsureAudioRouting())
 	{

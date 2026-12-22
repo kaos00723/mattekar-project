@@ -5,6 +5,7 @@
 // Engine-free (ADR 0059 section 2). See re/wire/player-description.md.
 #include "AcCore/AcCreateObject.h"
 #include "AcCore/AcPackableTable.h"
+#include "AcCore/AcUiLayoutDat.h"
 
 #include <array>
 #include <cstddef>
@@ -305,8 +306,10 @@ namespace AcCore
 		// Array entries carry only the name.
 		std::optional<uint32_t> Key;
 		uint32_t Name = 0;
+		// A byte vector is the unparsed wire value of a Vector or String property.
 		std::variant<std::monostate, uint8_t, int32_t, uint32_t, float, uint64_t, FPlayerDescriptionStringInfo,
-			std::vector<FPlayerDescriptionGameplayProperty>, FPlayerDescriptionGameplayProperties> Value;
+			std::vector<FPlayerDescriptionGameplayProperty>, FPlayerDescriptionGameplayProperties,
+			std::vector<uint8_t>> Value;
 	};
 
 	struct FPlayerDescriptionArchiveVersion
@@ -357,8 +360,15 @@ namespace AcCore
 		FPlayerDescriptionOptions Options;
 		std::vector<FPlayerDescriptionInventoryItem> Inventory;
 		std::vector<FPlayerDescriptionEquipmentItem> Equipment;
+		// The lists stood behind an option of unknown type, so they are empty here though the player may own items.
+		bool bOwnedItemsUnread = false;
 	};
 
-	/** False with the output reset for the wrong type or malformed or unrecognized wire data. */
-	AC_CORE_API bool DecodePlayerDescription(const uint8_t* Message, size_t Size, FPlayerDescription& OutMessage);
+	/**
+	 * False with the output reset for the wrong type or malformed wire data. PropertyTypes, from the installed DAT,
+	 * types the gameplay options this client does not know by name. An option neither knows ends the options there;
+	 * the inventory and equipment behind it are read only if the options carry their length (bOwnedItemsUnread).
+	 */
+	AC_CORE_API bool DecodePlayerDescription(const uint8_t* Message, size_t Size, FPlayerDescription& OutMessage,
+		const FUiPropertyTypes* PropertyTypes = nullptr);
 }

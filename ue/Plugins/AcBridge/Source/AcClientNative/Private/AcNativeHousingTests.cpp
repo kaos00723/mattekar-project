@@ -61,6 +61,13 @@ bool FAcNativeHousingLifecycleTest::RunTest(const FString&)
 		Published.Profile.MarkerId == Marker && Published.Profile.Rent.size() == 1);
 	FAcNativeHousingPayment Payment;
 	Payment.Items.Add(Item);
+	// #9048: retail has no limit on a payment's items, so one past the bridge's AC_HOUSING_MAX_STAGED_ITEMS goes too.
+	for (uint32 Index = 1; Index <= AC_HOUSING_MAX_STAGED_ITEMS; ++Index)
+	{
+		Apply({0xF745, Item + Index, 0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10000001, 0x100, 0});
+		Apply({0xF7B0, Player, ++Sequence, 0x22, Item + Index, Player, 0, 0});
+		Payment.Items.Add(Item + Index);
+	}
 	Payment.RequestId = 1;
 	Payment.ProfileGeneration = Published.Generation;
 	Payment.PlayerId = Player;

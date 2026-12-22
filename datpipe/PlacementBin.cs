@@ -129,14 +129,13 @@ internal static class PlacementBin
     /// previous good blob in place.</summary>
     internal static long WriteAtomic(string path, Action<BinaryWriter> write)
     {
-        var tmp = path + ".tmp";
-        long bytes;
-        using (var w = new BinaryWriter(File.Create(tmp)))
+        long bytes = 0;
+        FileReplace.WriteAtomic(path, temporary =>
         {
+            using var w = new BinaryWriter(File.Create(temporary));
             write(w);
             bytes = w.BaseStream.Position;
-        }
-        File.Move(tmp, path, overwrite: true);
+        });
         return bytes;
     }
 

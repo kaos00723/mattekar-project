@@ -118,9 +118,9 @@ public sealed class StartMenuShortcut
             link.GetArguments(arguments, arguments.Capacity);
             return target.Length == 0 ? null : (target.ToString(), arguments.ToString());
         }
-        catch (COMException)
+        catch (Exception exception) when (exception is COMException or UnauthorizedAccessException)
         {
-            return null;
+            return null;   // E_ACCESSDENIED from Load arrives as UnauthorizedAccessException
         }
         finally
         {

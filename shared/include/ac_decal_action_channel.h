@@ -42,10 +42,17 @@ namespace AcDecal
 		// without its final line break (a multi-line text keeps its inner ones). It is answered with
 		// ServerChatResult as ServerChat is.
 		ServerChatLine,
+		// The session's simulation holds ObjectId passable (ObjectEthereal) or solid (ObjectSolid) where the
+		// server's state word may say otherwise: a GDLE door opens and closes by its animation's Ethereal hook
+		// alone, and a door that closed on the player stays passable until they leave it (#9099, #9103). The
+		// sidecar's physics projection follows the latest of these for the object's current instance.
+		ObjectEthereal,
+		ObjectSolid,
 	};
 	inline constexpr uint32_t ChatCommandMaxChars = 256;
 	static_assert(static_cast<uint32_t>(ENotice::ChatClick) == 3, "Decal notice numbers are append-only");
 	static_assert(static_cast<uint32_t>(ENotice::ServerChatLine) == 5, "Decal notice numbers are append-only");
+	static_assert(static_cast<uint32_t>(ENotice::ObjectSolid) == 7, "Decal notice numbers are append-only");
 
 	// Decal's IACHooks BusyState values, as the installed Decal.Adapter documentation lists them.
 	enum class EBusyState : uint32_t

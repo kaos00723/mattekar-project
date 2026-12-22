@@ -11,6 +11,7 @@
 #include "AcBugSnapshot.h"
 #include "AcCharacterPresentationDomain.h"
 #include "AcFeedbackWidget.h"
+#include "AcGameThreadStallWatch.h"
 #include "AcNotificationsDomain.h"
 #include "AcScreenshot.h"
 #include "AcUiWindowManager.h"
@@ -333,6 +334,13 @@ void UMattekarFeedbackSubsystem::FillReport(AcFeedback::FReport& Report) const
 		Report.Tags.Emplace(TEXT("resolution"),
 			FString::Printf(TEXT("%dx%d"), FMath::RoundToInt(Viewport.X), FMath::RoundToInt(Viewport.Y)));
 	}
+	// #8694: searchable low-cardinality Sentry tags for game/render stalls and long Win32 modal loops.
+	FAcStallReportSummary StallSummary = AcGameThreadStallWatchdog::BuildReportSummary();
+	if (!StallSummary.WorstTopModule.IsEmpty())
+	{
+		StallSummary.WorstTopModule = MakeRedactor().Redact(StallSummary.WorstTopModule).Left(200);
+	}
+	AcGameThreadStallWatchdog::AddReportTags(StallSummary, Report.Tags);
 }
 
 void UMattekarFeedbackSubsystem::Send(const FAcFeedbackDraft& Draft, FAcFeedbackSendDone OnDone)
@@ -405,9 +413,12 @@ void UMattekarFeedbackSubsystem::Send(const FAcFeedbackDraft& Draft, FAcFeedback
 	// #8679: the player's recent raises, casts, uses and stance changes with what came of each, which the log's tail
 	// loses within minutes of play.
 	TArray<FString> OperationLines;
+	// #8694: full game/render thread stall stacks, RHI/GPU timings, and Win32 modal/focus/activation history.
+	TArray<FString> StallLines;
 	if (Draft.bIncludeLog)
 	{
 		OperationLines = FAcOperationHistory::Get().ReadLines();
+		StallLines = AcGameThreadStallWatchdog::BuildReportLines();
 	}
 	ForgetUnsentReport();
 	bSending = true;
@@ -418,7 +429,7 @@ void UMattekarFeedbackSubsystem::Send(const FAcFeedbackDraft& Draft, FAcFeedback
 	UE::Tasks::Launch(UE_SOURCE_LOCATION,
 		[WeakThis, Dsn, Report = MoveTemp(Report), Redactor = MoveTemp(Redactor), bIncludeLog = Draft.bIncludeLog,
 			DecalHostLines = MoveTemp(DecalHostLines), DecalDumpPath = MoveTemp(DecalDumpPath), XessLines = MoveTemp(XessLines),
-			OperationLines = MoveTemp(OperationLines), EventId = PendingEventId]() mutable
+			OperationLines = MoveTemp(OperationLines), StallLines = MoveTemp(StallLines), EventId = PendingEventId]() mutable
 		{
 			bool bDecalDumpAttached = false;
 			if (bIncludeLog)
@@ -445,6 +456,12 @@ void UMattekarFeedbackSubsystem::Send(const FAcFeedbackDraft& Draft, FAcFeedback
 					AcFeedback::FAttachment Operations{TEXT("operation-history.txt"), TEXT("text/plain"),
 						AcFeedback::BuildLineExcerpt(Redactor, OperationLines)};
 					Report.Attachments.Add(MoveTemp(Operations));
+				}
+				if (!StallLines.IsEmpty())
+				{
+					AcFeedback::FAttachment Stalls{TEXT("stall-diagnostics.txt"), TEXT("text/plain"),
+						AcFeedback::BuildLineExcerpt(Redactor, StallLines)};
+					Report.Attachments.Add(MoveTemp(Stalls));
 				}
 				if (!DecalDumpPath.IsEmpty())
 				{

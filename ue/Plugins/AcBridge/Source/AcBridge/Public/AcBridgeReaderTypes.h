@@ -281,7 +281,7 @@ struct FAcTradeSessionState
 	/** You accepted the trade as it stands; and your partner did. */
 	bool bAccepted = false;
 	bool bPartnerAccepted = false;
-	/** A list held more than the bridge publishes (AC_TRADE_MAX_ITEMS). */
+	/** A list held more than the bridge publishes (AC_TRADE_MAX_ITEMS); never in a native session. */
 	bool bSelfOverflow = false;
 	bool bPartnerOverflow = false;
 	/** The wire trade shadow emptied its offers on ClearTradeAcceptance. */

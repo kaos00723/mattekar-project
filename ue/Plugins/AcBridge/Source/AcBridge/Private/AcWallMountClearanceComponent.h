@@ -2,14 +2,17 @@
 
 #include "Components/ActorComponent.h"
 #include "Containers/ArrayView.h"
+#include "Templates/SharedPointer.h"
 #include "Math/Vector.h"
 #include "UObject/WeakObjectPtrTemplates.h"
 #include "AcWallMountClearanceComponent.generated.h"
 
 struct AcObject;
 class AActor;
+class FAcWallReliefDepth;
 class UAcObjectMirror;
 class UPrimitiveComponent;
+class UStaticMesh;
 class UStaticMeshComponent;
 
 /**
@@ -17,8 +20,10 @@ class UStaticMeshComponent;
  * and a hanging the client placed flush against that wall ends up inside it. While Remastered World Art
  * draws that relief, this moves the hanging's presentation out from the wall by however far the drawn
  * authored geometry stands in front of its back, so it hangs in front of the trim. Presentation only: the
- * client keeps the placement, its collision and its use; Classic draws it where retail put it. A push
- * beyond ac.WallClearance.MaxCm is reported (ac.WallClearance.Report) and left as an art fault.
+ * client keeps the placement, its collision and its use; Classic draws it where retail put it.
+ * #9097: a Remastered cloth on a rod is deeper than the flat card it replaces, so its room's stone, or a bare
+ * native wall, can hide part of its face. It comes out by the least that shows all of it again; its brackets
+ * stay in the wall. A push beyond ac.WallClearance.MaxCm is reported (ac.WallClearance.Report) and left as an art fault.
  */
 UCLASS(Transient)
 class UAcWallMountClearanceComponent final : public UActorComponent
@@ -43,16 +48,41 @@ public:
 	void OnComponentDestroyed(bool bDestroyingHierarchy) override;
 	void ApplyWorldOffset(const FVector& InOffset, bool bWorldShift) override;
 
+	/** The custom primitive data slot that tells a cloth's material which way its room is along its flat axis. */
+	static constexpr int32 WallSideData = 12;
+
 private:
 	friend class FAcWallMountClearanceTest;
+	friend class FAcClothClearanceTest;
+	friend class FAcClothClearanceUnloadTest;
 	friend struct FAcWallMountClearanceReport;
+	using FWalls = TArray<TWeakObjectPtr<UPrimitiveComponent>>;
 	/** Watch Actor if it is shaped like a hanging in Shell's room; null otherwise. A room static must be thin,
 	 *  wide and upright; an item on a wall hook (bOnWallHook) is known to hang, so thin and broad either way
 	 *  will do (a sword hangs long and low). */
 	static UAcWallMountClearanceComponent* AttachIfHanging(const AActor& Shell, AActor& Actor, bool bOnWallHook = false);
 	/** How far (cm) drawn authored geometry stands in front of the hanging's own back where it crosses the
 	 *  hanging, at its native place; an untraceable hanging is measured by its bounding box. */
-	double MeasureReliefCm() const;
+	double MeasureBehindCm(const FWalls& Walls) const;
+	/** Where the cloth's face stands in its own frame: one reading, begun by the first and gone on with by all, for
+	 *  every hanging that shows the same mesh the same way round, while any of them lives. */
+	TSharedRef<FAcWallReliefDepth> FindFace() const;
+	/** The grid that measures the cloth and its walls: square to the wall, at the hanging's native place. */
+	TSharedRef<FAcWallReliefDepth> MakeGrid() const;
+	/** Start measuring for these walls in front of a cloth's face. */
+	void BeginHidden(const FWalls& Walls);
+	/** Read the cloth's face and the walls before it until UntilSeconds; true once both are read. */
+	bool ReadHidden(double UntilSeconds);
+	/** How far (cm) the walls read stand in front of the cloth's face where they hide it. */
+	double GetHiddenCm() const;
+	/** Measure in one go. */
+	double MeasureReliefCm(const FWalls& Walls);
+	double MeasureReliefCm() { return MeasureReliefCm(FindWalls()); }
+	/** The drawn walls near the hanging: relief the camera query finds, and for a cloth every drawn addition
+	 *  (the stone of many rooms has no query body, #9097) and the native walls that are drawn themselves. */
+	FWalls FindWalls() const;
+	/** Remastered cloth on a rod whose brackets run back into the wall behind it. */
+	static bool IsRodHungCloth(const UStaticMesh& Mesh);
 	/** A mirrored hanging's pushed transform, handed to its mirror (#3973). */
 	void PushMirrorOverride() const;
 	void Apply(double OffsetCm);
@@ -73,6 +103,14 @@ private:
 	double SettleUntilSeconds = 0.0;
 	double AppliedOffsetCm = 0.0;
 	double LastReliefCm = 0.0;
+	double LastMeasureMs = 0.0;
+	TSharedPtr<FAcWallReliefDepth> Face;
+	/** The walls before a cloth, while they are being read. */
+	TSharedPtr<FAcWallReliefDepth> Front;
+	/** What the last measurement looked at, or the one under way looks at. */
+	FWalls Measured;
+	bool bMeasured = false;
+	bool bCloth = false;
 	bool bRemastered = false;
 	bool bObserved = false;
 	bool bOverCapReported = false;

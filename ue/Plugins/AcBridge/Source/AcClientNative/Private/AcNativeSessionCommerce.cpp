@@ -26,14 +26,15 @@ bool FAcNativeSessionWorker::CopyVendor(uint32& InOutRevision, AcVendorSnapshot&
 	return true;
 }
 
-bool FAcNativeSessionWorker::CopyTrade(uint32& InOutRevision, AcTradeSession& Out, uint32& OutCompletionCount) const
+bool FAcNativeSessionWorker::CopyTrade(uint32& InOutRevision, AcTradeSession& Out, TArray<AcInventoryNode>& OutSelfItems,
+	TArray<AcInventoryNode>& OutPartnerItems, uint32& OutCompletionCount) const
 {
 	FScopeLock Lock(&UpdateMutex);
 	if (Trade.Revision == InOutRevision || Update.Phase != EAcNativeSessionPhase::InWorld)
 	{
 		return false;
 	}
-	AcProjectNativeTrade(WorldState, Trade, Out);
+	AcProjectNativeTrade(WorldState, Trade, Out, OutSelfItems, OutPartnerItems);
 	OutCompletionCount = Trade.CompletionCount;
 	InOutRevision = Trade.Revision;
 	return true;
@@ -131,7 +132,7 @@ void FAcNativeSessionWorker::SendVendor(const FAcNativeVendorCommand& Command, d
 		return;
 	}
 	const AcCore::EVendorRefusal Refusal = AcCore::CheckVendorOrder(WorldState, Command.Order,
-		Command.Quote, Command.bSell, Command.bAllowEmptyOrder);
+		Command.Quote, Command.bSell, Command.bAllowEmptyOrder, Command.bSingleItem);
 	if (Refusal != AcCore::EVendorRefusal::None)
 	{
 		FinishInventory(AC_INVENTORY_OPERATION_FAILED, AC_INVENTORY_ERROR_NATIVE_REJECTED, 0,
@@ -235,7 +236,7 @@ void FAcNativeSessionWorker::SendTrade(const FAcNativeTradeCommand& Command, dou
 	{
 		const auto Intent = static_cast<ETradeIntent>(Command.Operation - AC_TRADE_OP_OPEN);
 		const AcCore::FTradeDecision Choice = AcCore::PlanTradeAction(WorldState, Intent, Command.TargetId,
-			Command.SessionGeneration, AC_TRADE_MAX_ITEMS);
+			Command.SessionGeneration, AcCore::MaxTradeItems);
 		Refusal = Choice.Refusal;
 		if (Refusal == ETradeRefusal::None)
 		{
@@ -283,9 +284,10 @@ bool FAcNativeSession::CopyExternalContainer(uint32& InOutRevision, AcExternalCo
 	return Worker && Worker->CopyExternalContainer(InOutRevision, Out);
 }
 
-bool FAcNativeSession::CopyTrade(uint32& InOutRevision, AcTradeSession& Out, uint32& OutCompletionCount) const
+bool FAcNativeSession::CopyTrade(uint32& InOutRevision, AcTradeSession& Out, TArray<AcInventoryNode>& OutSelfItems,
+	TArray<AcInventoryNode>& OutPartnerItems, uint32& OutCompletionCount) const
 {
-	return Worker && Worker->CopyTrade(InOutRevision, Out, OutCompletionCount);
+	return Worker && Worker->CopyTrade(InOutRevision, Out, OutSelfItems, OutPartnerItems, OutCompletionCount);
 }
 
 bool FAcNativeSession::IsOtherPlayer(uint32 ObjectId) const

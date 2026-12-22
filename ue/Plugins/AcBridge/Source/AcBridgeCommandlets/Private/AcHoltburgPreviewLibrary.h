@@ -98,11 +98,13 @@ public:
     static class UMaterial* PromoteHoltburgMaterial(class UMaterial* Source, const FString& AssetPath);
 
     /**
-     * Wait for outstanding shader compilation, then report whether every quality level of the
-     * material (or instance) on the running feature level holds a complete shader map with no
-     * compile errors. A base pass over D3D12's 64-resource limit fails one lighting-policy
-     * permutation with an empty error list; the shader map then lacks that shader type and the
-     * affected blocks render the grey default material while other permutations still compile.
+     * Wait for outstanding shader compilation, then report whether every distinct quality level of
+     * the material (or instance) on the running platform has a complete shader map with no compile
+     * errors. Qualities that share the default resource are checked once, and the active quality
+     * setting is left alone. Needs a process that renders. A base pass over D3D12's 64-resource
+     * limit fails one lighting-policy permutation with an empty error list; the shader map then
+     * lacks that shader type and the affected blocks render the grey default material while other
+     * permutations still compile.
      * IsComplete catches exactly that, so the terrain importers can refuse to publish a master
      * that would go grey. Returns one line per incomplete or failed resource; empty means the
      * material is safe to publish. (A plain array return, because the Python binding collapses

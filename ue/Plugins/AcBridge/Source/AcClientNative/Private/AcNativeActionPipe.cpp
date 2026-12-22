@@ -83,11 +83,12 @@ bool FAcNativeActionPipe::Receive(AcDecal::FRequest& OutRequest, uint64& OutTick
 	const uint64 Now = GetTickCount64();
 	if (Request.RequestId)
 	{
-		if (Now > Request.DeadlineMilliseconds || !Pipe->IsClientAlive())
+		if (Now <= Request.DeadlineMilliseconds && Pipe->IsClientAlive())
 		{
-			Reconnect();
+			return false;
 		}
-		return false;
+		// Listens again at once: the next client may already be waiting (#9032).
+		Reconnect();
 	}
 
 	// One message: the request, then a ChatText request's line as UTF-16LE. A longer message

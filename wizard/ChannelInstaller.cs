@@ -344,8 +344,15 @@ public sealed partial class ChannelInstaller
 
     private static bool HasSize(string path, long size)
     {
-        FileInfo info = new(path);
-        return info.Exists && info.Length == size;
+        try
+        {
+            FileInfo info = new(path);
+            return info.Exists && info.Length == size;
+        }
+        catch (Exception exception) when (CacheAccess.IsAccessDenied(exception))
+        {
+            return false;
+        }
     }
 
     /// <summary>The installed version to hardlink from: its release.json, kept beside its folder

@@ -206,11 +206,14 @@ internal static partial class RuntimeContentArchive
                     throw new InvalidOperationException("archive writer produced an unexpected size");
                 file.Flush(flushToDisk: true);
             }
-            File.Move(tempPath, fullPath, overwrite: true);
+            FileReplace.Move(tempPath, fullPath);
         }
         finally
         {
-            File.Delete(tempPath);
+            if (File.Exists(tempPath))
+            {
+                FileReplace.TryDelete(tempPath);
+            }
         }
     }
 

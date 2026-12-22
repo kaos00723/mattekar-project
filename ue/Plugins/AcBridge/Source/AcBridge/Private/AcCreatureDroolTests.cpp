@@ -128,6 +128,19 @@ bool FAcCreatureDroolTest::RunTest(const FString& Parameters)
 		Fx.Bindings->Style == EAcCreatureBindingStyle::Magma);
 	TestFalse(TEXT("out-of-range magma_flow is refused"),AcReadCreaturePilotFx(
 		TEXT("{\"format\":\"mattekar-authored-creature-fx-7\",\"magma_flow\":3.0}"),Bones,Fx,Error));
+	TestTrue(TEXT("fx-7 reads crystal_optical"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-7\",\"translucency\":0.55,\"crystal_optical\":1.15}"),
+		Bones,Fx,Error) && FMath::IsNearlyEqual(Fx.CrystalOptical,1.15f));
+	TestTrue(TEXT("fx-7 reads crystal bindings style"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-7\",\"translucency\":0.58,\"crystal_optical\":1.0,\"bindings\":{"
+			"\"style\":\"crystal\",\"colour\":\"#D8F2FF\",\"strength\":1.0,\"width_cm\":4.0,\"strands\":2,"
+			"\"dust_colour\":\"#E8F6FF\",\"dust_rate\":0.0,\"pebble_colour\":\"#FFFFFF\",\"pebble_count\":0,"
+			"\"links\":[{\"bone_a\":\"Bone_003\",\"position_a\":[0,0,100],\"bone_b\":\"Bone_004\",\"position_b\":[0,0,130]}],"
+			"\"dust_points\":[]}}"),
+		Bones,Fx,Error) && Fx.Bindings.IsSet() && Fx.Bindings->Style == EAcCreatureBindingStyle::Crystal);
+	TestFalse(TEXT("out-of-range crystal_optical is refused"),AcReadCreaturePilotFx(
+		TEXT("{\"format\":\"mattekar-authored-creature-fx-7\",\"translucency\":0.55,\"crystal_optical\":2.5}"),
+		Bones,Fx,Error));
 	TestFalse(TEXT("unknown bindings style is refused"),AcReadCreaturePilotFx(
 		TEXT("{\"format\":\"mattekar-authored-creature-fx-7\",\"bindings\":{"
 			"\"style\":\"plasma\",\"colour\":\"#FF4500\",\"strength\":0.95,\"width_cm\":12.0,\"strands\":3,"

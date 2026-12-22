@@ -555,13 +555,19 @@ def _execute_export_step(step, scratch_dir):
         priors = _set_aside_outputs(step.outputs)
         previous = priors.get(step.previous_output, step.previous_output)
         if previous is not None and previous.is_file():
-            Path(scratch_dir).mkdir(parents=True, exist_ok=True)
-            previous_dir = tempfile.TemporaryDirectory(
-                prefix="cookless-previous-", dir=scratch_dir)
-            preserved = Path(previous_dir.name) / step.previous_output.name
-            shutil.copy2(previous, preserved)
-            command.extend(value.format(previous_output=str(preserved))
-                           for value in step.previous_output_args)
+            try:
+                Path(scratch_dir).mkdir(parents=True, exist_ok=True)
+                previous_dir = tempfile.TemporaryDirectory(
+                    prefix="cookless-previous-", dir=scratch_dir, ignore_cleanup_errors=True)
+                preserved = Path(previous_dir.name) / step.previous_output.name
+                shutil.copy2(previous, preserved)
+            except OSError as exc:
+                # The previous output only seeds the step; without it the step starts fresh (#9055).
+                print(f"[cookless] {step.label}: the previous output cannot be copied ({exc}); "
+                      "running without it", flush=True)
+            else:
+                command.extend(value.format(previous_output=str(preserved))
+                               for value in step.previous_output_args)
         if not _run(step.label, command, task_timings):
             failure = f"exit code {task_timings[-1][2]}" if task_timings else "process failed before reporting an exit code"
             return failure, None, task_timings
@@ -582,8 +588,7 @@ def _execute_export_step(step, scratch_dir):
     except Exception as exc:
         return f"inspecting outputs: {type(exc).__name__}: {exc}", None, task_timings
     if current_stats is None:
-        missing = [str(path) for path in step.outputs
-                   if not path.is_file() or path.stat().st_size == 0]
+        missing = [str(path) for path in step.outputs if _output_stats((path,)) is None]
         return f"exit code 0, but did not produce required outputs: {missing}", None, task_timings
     return None, current_stats if settled else None, task_timings
 
@@ -599,11 +604,28 @@ def _run_cached_export_steps(steps, cache_path, dat_fingerprint, datpipe_fingerp
         return _report_export_failure("resolve export dependencies", exc, failure_lines)
 
     entries = _load_export_cache(cache_path) if use_cache else {}
-    if not use_cache:
+    cache_writable = True
+
+    def save_cache(action):
+        """Write the cache; a cache this account cannot write only costs the next run its hits, so the
+        export goes on uncached (#9055). An entry that could not be evicted cannot bless a rerun: the
+        step's outputs are set aside before it runs, so their stats no longer match it."""
+        nonlocal cache_writable
+        if not cache_writable:
+            return
         try:
             _write_export_cache(cache_path, entries)
         except OSError as exc:
-            return _report_export_failure("clear export cache for forced rebuild", exc, failure_lines)
+            cache_writable = False
+            print(f"[cookless] the export cache cannot be written while {action} ({type(exc).__name__}: {exc}); "
+                  "continuing without it", flush=True)
+            try:
+                activation.remove_name(cache_path, missing_ok=True)
+            except OSError:
+                pass
+
+    if not use_cache:
+        save_cache("clearing it for a forced rebuild")
 
     pending = {step.label: step for step in steps}
     completed = set()
@@ -638,11 +660,9 @@ def _run_cached_export_steps(steps, cache_path, dat_fingerprint, datpipe_fingerp
                         break
                     # Invalidate before touching outputs. A failed forced rebuild must never leave an old
                     # entry that can make the next normal run skip retrying the failed step.
-                    try:
-                        _evict_cache_entry(cache_path, entries, step.label)
-                    except OSError as exc:
-                        failures.append((step.label, f"invalidating the export cache: {type(exc).__name__}: {exc}"))
-                        break
+                    if step.label in entries:
+                        del entries[step.label]
+                        save_cache(f"invalidating {step.label}")
                     future = executor.submit(_execute_export_step, step, Path(cache_path).parent)
                     running[future] = (step, fingerprint)
                     break
@@ -669,11 +689,7 @@ def _run_cached_export_steps(steps, cache_path, dat_fingerprint, datpipe_fingerp
                     continue
                 if current_stats is not None:
                     entries[step.label] = dict(fingerprint=fingerprint, outputs=current_stats, version=step.version)
-                    try:
-                        _write_export_cache(cache_path, entries)
-                    except OSError as exc:
-                        failures.append((step.label, f"committing the export cache: {type(exc).__name__}: {exc}"))
-                        continue
+                    save_cache(f"committing {step.label}")
                 completed.add(step.label)
 
     # Report after the other workers finish printing.
@@ -1114,6 +1130,9 @@ def _scope_runtime_base(stage: Path, shared_cache: Path | None) -> Path:
     authored = authored_base_root(stage)
     fallback = stage / "Mattekar" / "Saved" / "CooklessScopedBase"
     scoped_base = shared_cache / "scoped-base" if shared_cache is not None else fallback
+    if shared_cache is not None:
+        # What an earlier run set aside here and could not delete then (#9055).
+        dat_source.sweep_set_aside(shared_cache)
     try:
         classic_runtime_policy.scope_runtime_base(authored, scoped_base)
         return scoped_base
@@ -1121,10 +1140,14 @@ def _scope_runtime_base(stage: Path, shared_cache: Path | None) -> Path:
         if scoped_base == fallback:
             raise
         print(f"[cookless] {scoped_base} cannot be written ({exc}); writing a fresh copy", flush=True)
-    if not dat_source.set_aside(scoped_base):
-        scoped_base = fallback
-    classic_runtime_policy.scope_runtime_base(authored, scoped_base)
-    return scoped_base
+    if dat_source.set_aside(scoped_base):
+        try:
+            classic_runtime_policy.scope_runtime_base(authored, scoped_base)
+            return scoped_base
+        except PermissionError as exc:
+            print(f"[cookless] {scoped_base} still cannot be written ({exc}); using {fallback}", flush=True)
+    classic_runtime_policy.scope_runtime_base(authored, fallback)
+    return fallback
 
 
 def main(argv=None):

@@ -18,6 +18,8 @@ int main()
 		1, 7, 0, 1, 1, 2040, 16, Set});
 	AppendWords(Records[Table + 2], {Table + 2, 1, Setup, 1, 3, 0x01000100, 0,
 		1, 7, 0, 1, 1, 8, 8, Set + 1});
+	// Clothed only for the undead man's base body.
+	AppendWords(Records[Table + 3], {Table + 3, 1, 0x02001A0E, 1, 3, 0x01000100, 0, 0});
 	AppendWords(Records[Set], {Set, 2, 0x04000001, 0x04000002});
 	const std::filesystem::path Directory = std::filesystem::temp_directory_path() /
 		("mattekar-creation-clothing-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -58,6 +60,16 @@ int main()
 		assert(ApplyCreationClothing(Portal, Setup + 1, {{"Missing palette", Table + 2, 1}}, {0, 7, 0}, Parts));
 		assert(!ApplyCreationClothing(Portal, Setup, {{"Missing palette", Table + 2, 1}}, {0, 7, 0}, Parts));
 		assert(!ApplyCreationClothing(Portal, Setup, Styles, {0, 9, 0}, Parts));
+		// Template 0 wears the parts and recolours nothing.
+		Parts = {};
+		assert(ApplyCreationClothing(Portal, Setup, Styles, {0, 0, 0}, Parts));
+		assert(Parts.AnimationPartChanges.size() == 1 && Parts.TextureChanges.size() == 1 && Parts.Subpalettes.empty());
+		// The undead man's other bodies wear what his base body does; an unrelated one wears nothing.
+		const std::vector<FCreationClothingStyle> Undead{{"Shirt", Table + 3, 1}};
+		Parts = {};
+		assert(ApplyCreationClothing(Portal, 0x02001A9C, Undead, {0, 0, 0}, Parts) && Parts.AnimationPartChanges.size() == 1);
+		Parts = {};
+		assert(ApplyCreationClothing(Portal, 0x02001AA0, Undead, {0, 0, 0}, Parts) && Parts.AnimationPartChanges.empty());
 		assert(!ApplyCreationClothing(Portal, Setup, Styles, {1, 7, 0}, Parts));
 		assert(!ApplyCreationClothing(Portal, Setup, {{"Invalid", Table + 1, 1}}, {0, 7, 0}, Parts));
 		assert(!ApplyCreationClothing(Portal, Setup + 1, {{"Invalid", Table + 1, 1}}, {0, 7, 0}, Parts));

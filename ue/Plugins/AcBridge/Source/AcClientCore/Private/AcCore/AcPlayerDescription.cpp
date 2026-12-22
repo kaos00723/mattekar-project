@@ -414,7 +414,8 @@ namespace AcCore
 		return Reader.ReadU32(OutItem.ObjectId) && Reader.ReadU32(OutItem.LocationMask) && Reader.ReadU32(OutItem.Priority);
 	}
 
-	bool DecodePlayerDescription(const uint8_t* Message, size_t Size, FPlayerDescription& OutMessage)
+	bool DecodePlayerDescription(const uint8_t* Message, size_t Size, FPlayerDescription& OutMessage,
+		const FUiPropertyTypes* PropertyTypes)
 	{
 		FGameEventEnvelope Envelope{};
 		FPlayerDescription Description{};
@@ -424,9 +425,10 @@ namespace AcCore
 			constexpr size_t EnvelopeSize = 16;
 			FByteReader Reader(Message + EnvelopeSize, Size - EnvelopeSize);
 			if (ReadQualities(Reader, Description.Qualities)
-				&& ReadPlayerOptions(Reader, Description.Options)
-				&& ReadPackableList(Reader, 8u, ReadInventoryItem, Description.Inventory)
-				&& ReadPackableList(Reader, 12u, ReadEquipmentItem, Description.Equipment))
+				&& ReadPlayerOptions(Reader, Description.Options, PropertyTypes, &Description.bOwnedItemsUnread)
+				&& (Description.bOwnedItemsUnread
+					|| (ReadPackableList(Reader, 8u, ReadInventoryItem, Description.Inventory)
+						&& ReadPackableList(Reader, 12u, ReadEquipmentItem, Description.Equipment))))
 			{
 				Description.ObjectId = Envelope.ObjectId;
 				Description.Sequence = Envelope.Sequence;

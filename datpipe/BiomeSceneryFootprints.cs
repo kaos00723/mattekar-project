@@ -155,9 +155,7 @@ internal static partial class BiomeSceneryFootprints
 
         Directory.CreateDirectory(outDir);
         string path = Path.Combine(outDir, ArtifactFileName);
-        string temporary = path + ".tmp";
-        File.WriteAllBytes(temporary, artifact);
-        File.Move(temporary, path, overwrite: true);
+        FileReplace.WriteAtomic(path, temporary => File.WriteAllBytes(temporary, artifact));
 
         int failed = result.Statuses.Count - result.CompleteCount;
         var failureCounts = result.Statuses.Values

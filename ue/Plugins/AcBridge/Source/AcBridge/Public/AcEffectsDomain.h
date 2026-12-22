@@ -308,6 +308,12 @@ public:
 	UMaterialInterface* ResolveDissolveOriginal(UMaterialInterface* Bound) const;
 	/** Whether Bound is one of our transient dissolve overrides, resolvable or not. */
 	bool IsDissolveOverride(UMaterialInterface* Bound) const;
+	/** Replace the underlying material a live dissolve override stands in for (e.g. a landblock
+	 *  weather wrapper rebind) without replacing the slot's fade MID, syncing the new source's
+	 *  parameters onto the live fade MID so the actor never flashes opaque for a frame (#9062).
+	 *  Returns true when the slot wore one of our live dissolve MIDs and was updated in place. */
+	bool RebaseDissolveOriginal(UMeshComponent& Component, int32 SlotIndex,
+		UMaterialInstanceDynamic& NewOriginal);
 	/** ResolveDissolveOriginal for callers outside the bridge domains -- the Holtburg fixture
 	 *  components, which bank a mesh slot's material and rebind it later. Returns Bound unchanged
 	 *  when there is no live effects domain to ask. */
@@ -333,6 +339,7 @@ private:
 	static bool DrawsRows(const FAcNativeParticleOwner& Owner, const FVector& Viewer, const FIntVector& WorldOrigin);
 	friend class FAcBronzeDoorTest;
 	friend class FAcFrontSurfaceFadeTest;
+	friend class FAcTranslucentActorWeatherTest;
 	friend class FAcPartDissolveTest;
 	friend class FAcStaticParticleProgramTest;
 	friend class FAcStaticParticleSchedulingTest;
@@ -585,6 +592,10 @@ private:
 	void LeaveFrontSurface(UMeshComponent& Component);
 	/** Drop a retired dissolve MID from the source registry (and any collected entries). */
 	void ForgetDissolveMid(UMaterialInstanceDynamic* Mid);
+	/** Drop an object's dissolve slot tracking and release source roots for dead slots. */
+	void DropDissolveOverrides(uint32 ObjectId);
+	/** Keep strong references aligned with live dissolve MIDs so rebased/actor-owned sources survive GC. */
+	void RebuildDissolveSourceRoots();
 	void RevokeObject(uint32 ObjectId);
 	void PruneEmitterMaps();
 	// ADR 0029 P3 read-only seam intake: gate the shared environment state + contact frame exactly
@@ -791,6 +802,10 @@ private:
 	// enrollment that finds one still bound must resolve the REAL material through this instead of
 	// recording the fade as the original. Pruned as MIDs retire / are collected.
 	TMap<TWeakObjectPtr<UMaterialInstanceDynamic>, TWeakObjectPtr<UMaterialInterface>> DissolveMidSources;
+	// Strong references to the slot materials tracked by DissolveMidSources while their dissolve MID
+	// lives, so actor-owned or rebased sources not currently bound on the mesh survive GC (#9062).
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInterface>> DissolveSourceRoots;
 	uint32 ScriptEventsLastSeq = ~0u;
 	uint64 ScriptEventsExtendedSeq = 0;
 	uint64 ScriptRingGeneration = 1;

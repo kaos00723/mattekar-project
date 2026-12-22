@@ -44,6 +44,28 @@ class TreeProvenanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'without a sha256 oid'):
             self.specs(b'version https://git-lfs.github.com/spec/v1\nsize 64\n')
 
+    def test_cliff_rejects_a_stale_bedding_tile(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            asset = 'cliff-shelf'
+
+            def save(name, data):
+                (source/name).write_bytes(data)
+                return hashlib.sha256(data).hexdigest()
+
+            record = dict(provenance='ProjectAuthored', spdx_license='MIT',
+                          export=dict(sha256=save(asset+'.glb', GLB)),
+                          promotion=dict(sha256=save(asset+'.mesh.json', b'{}')),
+                          surface=dict(shader='cliff.hlsl', shader_sha256=save('cliff.hlsl', b'surface'),
+                                       paint='stone-detail.png', paint_sha256=save('stone-detail.png', b'grain'),
+                                       beds='stone-beds.png', beds_sha256=save('stone-beds.png', b'beds')))
+            (source/(asset+'.provenance.json')).write_text(json.dumps(record))
+            args = (source, asset, '/Game/Cliffs/cliff-shelf.cliff-shelf', 0x01003622, 'cliff', 2)
+            trees._tree_specs(*args)
+            save('stone-beds.png', b'other beds')
+            with self.assertRaisesRegex(ValueError, 'cliff detail does not match'):
+                trees._tree_specs(*args)
+
     def surface(self, changed_shader=False, frame='WorldMinusObjectPositionBeforeFloat'):
         shader = b'authored stone field\n'
         with tempfile.TemporaryDirectory() as temporary:
@@ -77,7 +99,9 @@ class TreeProvenanceTests(unittest.TestCase):
         records, bundles = trees.build_specs()
         selected = []
         for setup, folder, asset in ((0x02000254, 'AcademyFern', 'academy-low-open-fern'),
-                                     (0x02000253, 'UprightFern', 'temperate-upright-fern-v1')):
+                                     (0x02000253, 'UprightFern', 'temperate-upright-fern-v1'),
+                                     (0x02001064, 'TemperateCorner', 'temperate-world-fern'),
+                                     (0x02001067, 'TemperateCorner', 'temperate-giant-fern')):
             with self.subTest(setup=hex(setup)):
                 target = trees.catalog.AssetKey(trees.catalog.Namespace.AC_PORTAL,
                     trees.catalog.AssetKind.SETUP, trees.catalog.AssetIdentity.did32(setup))
@@ -91,8 +115,8 @@ class TreeProvenanceTests(unittest.TestCase):
                 bundle = next(bundle for bundle in bundles if bundle.key == record.bundle_key)
                 self.assertEqual(bundle.members, (trees.catalog.BundleMemberSpec(record.core_id()),))
                 selected.append(record)
-        self.assertNotEqual(selected[0].payload_key, selected[1].payload_key)
-        self.assertNotEqual(selected[0].bundle_key, selected[1].bundle_key)
+        self.assertEqual(len({record.payload_key for record in selected}), len(selected))
+        self.assertEqual(len({record.bundle_key for record in selected}), len(selected))
 
     @requires_authored_art
     def test_shared_broadleaf_keeps_distinct_native_target_and_bundle(self):
@@ -133,7 +157,7 @@ class TreeProvenanceTests(unittest.TestCase):
             self.assertNotEqual(other.payload_key, tree.payload_key)
 
     @requires_authored_art
-    def test_yellow_wildflower_has_one_complete_native_binding(self):
+    def test_yellow_wildflower_part_shares_mesh_with_its_setup(self):
         records, bundles = trees.build_specs()
         target = trees.catalog.AssetKey(trees.catalog.Namespace.AC_PORTAL,
             trees.catalog.AssetKind.SETUP, trees.catalog.AssetIdentity.did32(0x020003F8))
@@ -146,7 +170,15 @@ class TreeProvenanceTests(unittest.TestCase):
             'StaticMeshes/academy-yellow-wildflower.academy-yellow-wildflower',))
         bundle = next(b for b in bundles if b.key == flower.bundle_key)
         self.assertEqual(bundle.members, (trees.catalog.BundleMemberSpec(flower.core_id()),))
-        self.assertEqual(sum(r.payload_key == flower.payload_key for r in records), 1)
+        part = trees.catalog.AssetKey(trees.catalog.Namespace.AC_PORTAL,
+            trees.catalog.AssetKind.GFX_OBJ, trees.catalog.AssetIdentity.did32(0x0100113A))
+        shared = [r for r in records if r.payload_key == flower.payload_key]
+        self.assertCountEqual([r.target_key for r in shared], [target, part])
+        alias = next(r for r in shared if r.target_key == part)
+        self.assertEqual(alias.paths, flower.paths)
+        self.assertNotEqual(alias.bundle_key, flower.bundle_key)
+        part_bundle = next(b for b in bundles if b.key == alias.bundle_key)
+        self.assertEqual(part_bundle.members, (trees.catalog.BundleMemberSpec(alias.core_id()),))
 
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 #pragma once
 
 // Engine-free (ADR 0059 section 2). The layout is specified in re/wire/create-object.md.
+#include "AcCore/AcCoreApi.h"
 #include "AcCore/AcMotionMessages.h"
 
 #include <array>
@@ -193,7 +194,7 @@ namespace AcCore
 	};
 
 	/** False with the output reset for the wrong type or malformed layout. Trailing bytes are ignored. */
-	bool DecodeCreateObject(const uint8_t* Message, size_t Size, FCreateObject& OutMessage);
-	bool DecodeUpdateObject(const uint8_t* Message, size_t Size, FCreateObject& OutMessage);
+	AC_CORE_API bool DecodeCreateObject(const uint8_t* Message, size_t Size, FCreateObject& OutMessage);
+	AC_CORE_API bool DecodeUpdateObject(const uint8_t* Message, size_t Size, FCreateObject& OutMessage);
 	bool DecodeObjectDescriptionUpdate(const uint8_t* Message, size_t Size, FObjectDescriptionUpdate& OutMessage);
 }

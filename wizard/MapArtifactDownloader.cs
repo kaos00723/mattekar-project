@@ -146,26 +146,50 @@ public sealed class MapArtifactDownloader
         CancellationToken cancellationToken)
     {
         ValidateManifest(manifest);
+        try
+        {
+            return await StageDownloadCoreAsync(manifest, installRoot, validator, cancellationToken);
+        }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error)
+                                      && ClearDeniedStagingCache(installRoot, manifest.Pack.Sha256))
+        {
+            return await StageDownloadCoreAsync(manifest, installRoot, validator, cancellationToken);
+        }
+    }
+
+    private async Task<MapArtifactStage> StageDownloadCoreAsync(
+        MapArtifactManifest manifest, string installRoot, IMapPairValidator validator,
+        CancellationToken cancellationToken)
+    {
         string stagingRoot = StagingRoot(installRoot, manifest.Pack.Sha256);
-        EnsureNoReparsePoints(installRoot, stagingRoot);
-        Directory.CreateDirectory(stagingRoot);
-        EnsureNoReparsePoints(installRoot, stagingRoot);
-        await using FileStream stagingLock = AcquireStagingLock(stagingRoot);
+        PrepareStagingRoot(installRoot, stagingRoot);
+        await using FileStream stagingLock = AcquireStagingLock(installRoot, stagingRoot);
         if (await TryUseReadyStageAsync(
                 manifest, installRoot, validator, cancellationToken) is MapArtifactStage ready)
         {
             return ready;
         }
-        string volumeRoot = Path.Combine(stagingRoot, "volumes");
-        RejectReparsePoint(volumeRoot, "map artifact volume directory");
-        Directory.CreateDirectory(volumeRoot);
-        EnsureNoReparsePoints(installRoot, volumeRoot);
+        string volumeRoot = EnsureVolumeDirectory(installRoot, stagingRoot);
         await ReserveDiskAsync(stagingRoot, volumeRoot, manifest, cancellationToken);
 
-        List<string> packVolumes = await DownloadVolumesAsync(
-            "pack", manifest.Pack, volumeRoot, cancellationToken);
-        List<string> identityVolumes = await DownloadVolumesAsync(
-            "identity", manifest.Identity, volumeRoot, cancellationToken);
+        List<string> packVolumes;
+        List<string> identityVolumes;
+        try
+        {
+            packVolumes = await DownloadVolumesAsync(
+                "pack", manifest.Pack, volumeRoot, cancellationToken);
+            identityVolumes = await DownloadVolumesAsync(
+                "identity", manifest.Identity, volumeRoot, cancellationToken);
+        }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error)
+                                      && CacheAccess.SetAsideDirectory(volumeRoot))
+        {
+            volumeRoot = EnsureVolumeDirectory(installRoot, stagingRoot);
+            packVolumes = await DownloadVolumesAsync(
+                "pack", manifest.Pack, volumeRoot, cancellationToken);
+            identityVolumes = await DownloadVolumesAsync(
+                "identity", manifest.Identity, volumeRoot, cancellationToken);
+        }
         return await BuildAndValidateStageAsync(
             manifest, installRoot, packVolumes, identityVolumes, validator, cancellationToken);
     }
@@ -175,26 +199,52 @@ public sealed class MapArtifactDownloader
         IMapPairValidator validator, CancellationToken cancellationToken)
     {
         ValidateManifest(manifest);
+        try
+        {
+            return await StageOfflineImportCoreAsync(
+                manifest, importRoot, installRoot, validator, cancellationToken);
+        }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error)
+                                      && ClearDeniedStagingCache(installRoot, manifest.Pack.Sha256))
+        {
+            return await StageOfflineImportCoreAsync(
+                manifest, importRoot, installRoot, validator, cancellationToken);
+        }
+    }
+
+    private async Task<MapArtifactStage> StageOfflineImportCoreAsync(
+        MapArtifactManifest manifest, string importRoot, string installRoot,
+        IMapPairValidator validator, CancellationToken cancellationToken)
+    {
         string stagingRoot = StagingRoot(installRoot, manifest.Pack.Sha256);
-        EnsureNoReparsePoints(installRoot, stagingRoot);
-        Directory.CreateDirectory(stagingRoot);
-        EnsureNoReparsePoints(installRoot, stagingRoot);
-        await using FileStream stagingLock = AcquireStagingLock(stagingRoot);
+        PrepareStagingRoot(installRoot, stagingRoot);
+        await using FileStream stagingLock = AcquireStagingLock(installRoot, stagingRoot);
         if (await TryUseReadyStageAsync(
                 manifest, installRoot, validator, cancellationToken) is MapArtifactStage ready)
         {
             return ready;
         }
-        string volumeRoot = Path.Combine(stagingRoot, "volumes");
-        RejectReparsePoint(volumeRoot, "map artifact volume directory");
-        Directory.CreateDirectory(volumeRoot);
-        EnsureNoReparsePoints(installRoot, volumeRoot);
+        string volumeRoot = EnsureVolumeDirectory(installRoot, stagingRoot);
         await ReserveDiskAsync(stagingRoot, volumeRoot, manifest, cancellationToken);
 
-        List<string> packVolumes = await ImportVolumesAsync(
-            "pack", manifest.Pack, importRoot, volumeRoot, cancellationToken);
-        List<string> identityVolumes = await ImportVolumesAsync(
-            "identity", manifest.Identity, importRoot, volumeRoot, cancellationToken);
+        List<string> packVolumes;
+        List<string> identityVolumes;
+        try
+        {
+            packVolumes = await ImportVolumesAsync(
+                "pack", manifest.Pack, importRoot, volumeRoot, cancellationToken);
+            identityVolumes = await ImportVolumesAsync(
+                "identity", manifest.Identity, importRoot, volumeRoot, cancellationToken);
+        }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error)
+                                      && CacheAccess.SetAsideDirectory(volumeRoot))
+        {
+            volumeRoot = EnsureVolumeDirectory(installRoot, stagingRoot);
+            packVolumes = await ImportVolumesAsync(
+                "pack", manifest.Pack, importRoot, volumeRoot, cancellationToken);
+            identityVolumes = await ImportVolumesAsync(
+                "identity", manifest.Identity, importRoot, volumeRoot, cancellationToken);
+        }
         return await BuildAndValidateStageAsync(
             manifest, installRoot, packVolumes, identityVolumes, validator, cancellationToken);
     }
@@ -309,14 +359,14 @@ public sealed class MapArtifactDownloader
             string completePath = Path.Combine(volumeRoot, OfflineVolumeFileName(role, index));
             RejectReparsePoint(completePath, $"cached map {role} volume");
             paths.Add(completePath);
-            if (await FileMatchesAsync(
+            if (await CachedFileMatchesAsync(
                     completePath, volume.Bytes, volume.Sha256, cancellationToken))
             {
                 Progress?.Invoke(volume.Bytes, volume.Bytes,
                     $"{role} volume {index + 1} of {file.Volumes.Count} (already downloaded)");
                 continue;
             }
-            DeleteFileIfPresent(completePath);
+            RemoveCachedFile(completePath);
             await DownloadVolumeAsync(
                 role, index, file.Volumes.Count, volume, completePath, cancellationToken);
         }
@@ -337,16 +387,16 @@ public sealed class MapArtifactDownloader
             {
                 await DownloadVolumeAttemptAsync(
                     role, index, count, volume, partialPath, statePath, cancellationToken);
-                if (!await FileMatchesAsync(
+                if (!await CachedFileMatchesAsync(
                         partialPath, volume.Bytes, volume.Sha256, cancellationToken))
                 {
-                    DeleteFileIfPresent(partialPath);
-                    DeleteFileIfPresent(statePath);
+                    RemoveCachedFile(partialPath);
+                    RemoveCachedFile(statePath);
                     throw new InvalidDataException(
                         $"map {role} volume {index + 1} failed its length or SHA-256 check");
                 }
-                File.Move(partialPath, completePath, overwrite: true);
-                DeleteFileIfPresent(statePath);
+                CacheAccess.ReplaceFile(partialPath, completePath);
+                RemoveCachedFile(statePath);
                 return;
             }
             catch (OperationCanceledException) when (
@@ -357,14 +407,14 @@ public sealed class MapArtifactDownloader
             {
                 if (!File.Exists(statePath))
                 {
-                    DeleteFileIfPresent(partialPath);
+                    RemoveCachedFile(partialPath);
                 }
                 throw;
             }
             catch (InvalidDataException)
             {
-                DeleteFileIfPresent(partialPath);
-                DeleteFileIfPresent(statePath);
+                RemoveCachedFile(partialPath);
+                RemoveCachedFile(statePath);
                 throw;
             }
             catch (HttpRequestException) when (attempt < MaximumDownloadAttempts)
@@ -386,23 +436,38 @@ public sealed class MapArtifactDownloader
         string partialPath, string statePath, CancellationToken cancellationToken)
     {
         ResumeState? state = ReadResumeState(statePath);
-        long offset = File.Exists(partialPath) ? new FileInfo(partialPath).Length : 0;
+        long offset = 0;
+        try
+        {
+            offset = File.Exists(partialPath) ? new FileInfo(partialPath).Length : 0;
+        }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error))
+        {
+            CacheAccess.SetAsideFile(partialPath);
+        }
         bool canResume = state is not null
             && state.Url == volume.Url
             && state.Bytes == volume.Bytes
             && IsStrongEtag(state.StrongEtag)
             && offset > 0
             && offset < volume.Bytes;
+        if (canResume)
+        {
+            try
+            {
+                await DetachPartialFileAsync(partialPath, offset, cancellationToken);
+            }
+            catch (Exception error) when (CacheAccess.IsAccessDenied(error))
+            {
+                canResume = false;
+            }
+        }
         if (!canResume)
         {
             offset = 0;
-            DeleteFileIfPresent(partialPath);
-            DeleteFileIfPresent(statePath);
+            RemoveCachedFile(partialPath);
+            RemoveCachedFile(statePath);
             state = null;
-        }
-        else
-        {
-            await DetachPartialFileAsync(partialPath, offset, cancellationToken);
         }
 
         using HttpRequestMessage request = new(HttpMethod.Get, volume.Url);
@@ -419,8 +484,8 @@ public sealed class MapArtifactDownloader
         if (canResume && response.StatusCode is HttpStatusCode.PreconditionFailed
                 or HttpStatusCode.RequestedRangeNotSatisfiable)
         {
-            DeleteFileIfPresent(partialPath);
-            DeleteFileIfPresent(statePath);
+            RemoveCachedFile(partialPath);
+            RemoveCachedFile(statePath);
             throw new ResumeRestartException(
                 $"map {role} volume {index + 1} resume was refused; restarting");
         }
@@ -435,8 +500,8 @@ public sealed class MapArtifactDownloader
         {
             append = false;
             offset = 0;
-            DeleteFileIfPresent(partialPath);
-            DeleteFileIfPresent(statePath);
+            RemoveCachedFile(partialPath);
+            RemoveCachedFile(statePath);
         }
         else
         {
@@ -455,9 +520,7 @@ public sealed class MapArtifactDownloader
         }
 
         FileMode mode = append ? FileMode.Append : FileMode.Create;
-        await using FileStream destination = new(
-            partialPath, mode, FileAccess.Write, FileShare.None, BufferBytes,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using FileStream destination = OpenPartialStreamForWrite(partialPath, mode);
         string? strongEtag = StrongEtag(response.Headers.ETag);
         if (strongEtag is not null)
         {
@@ -465,7 +528,7 @@ public sealed class MapArtifactDownloader
         }
         else
         {
-            DeleteFileIfPresent(statePath);
+            RemoveCachedFile(statePath);
         }
         await using Stream source = await response.Content.ReadAsStreamAsync(cancellationToken);
         byte[] buffer = new byte[BufferBytes];
@@ -540,13 +603,13 @@ public sealed class MapArtifactDownloader
             string temporaryPath = destinationPath + ".importing";
             RejectReparsePoint(destinationPath, $"imported map {role} volume");
             RejectReparsePoint(temporaryPath, $"temporary imported map {role} volume");
-            if (await FileMatchesAsync(
+            if (await CachedFileMatchesAsync(
                     destinationPath, volume.Bytes, volume.Sha256, cancellationToken))
             {
                 paths.Add(destinationPath);
                 continue;
             }
-            DeleteFileIfPresent(temporaryPath);
+            RemoveCachedFile(temporaryPath);
             try
             {
                 await using (FileStream source = new(
@@ -565,12 +628,12 @@ public sealed class MapArtifactDownloader
                     throw new InvalidDataException(
                         $"offline map {role} volume {index + 1} changed while being imported");
                 }
-                File.Move(temporaryPath, destinationPath, overwrite: true);
+                CacheAccess.ReplaceFile(temporaryPath, destinationPath);
                 paths.Add(destinationPath);
             }
             finally
             {
-                DeleteFileIfPresent(temporaryPath);
+                RemoveCachedFile(temporaryPath);
             }
         }
         return paths;
@@ -582,8 +645,16 @@ public sealed class MapArtifactDownloader
     {
         string readyPath = ReadyStagePath(installRoot, manifest.Pack.Sha256);
         EnsureNoReparsePoints(installRoot, readyPath);
+        CacheAccess.CleanUpSetAsideDirectories(readyPath);
         if (!Directory.Exists(readyPath))
         {
+            // A read-denied ready/ directory makes Directory.Exists return false while still
+            // blocking later publication. Clear it now, or signal access denied so the outer
+            // staging retry releases its lock and sets staging/<sha> aside before downloading.
+            if (CacheAccess.HasDirectoryEntry(readyPath) && !CacheAccess.SetAsideDirectory(readyPath))
+            {
+                throw new UnauthorizedAccessException($"ready map cache directory {readyPath} is inaccessible");
+            }
             return null;
         }
 
@@ -591,13 +662,13 @@ public sealed class MapArtifactDownloader
         string identityPath = Path.Combine(readyPath, IdentityFileName);
         RejectReparsePoint(packPath, "ready map pack");
         RejectReparsePoint(identityPath, "ready map identity");
-        if (!await FileMatchesAsync(
+        if (!await CachedFileMatchesAsync(
                 packPath, manifest.Pack.Bytes, manifest.Pack.Sha256, cancellationToken)
-            || !await FileMatchesAsync(
+            || !await CachedFileMatchesAsync(
                 identityPath, manifest.Identity.Bytes, manifest.Identity.Sha256,
                 cancellationToken))
         {
-            TryDeleteDirectory(readyPath);
+            ClearUnusableReadyDirectory(readyPath);
             return null;
         }
 
@@ -607,10 +678,28 @@ public sealed class MapArtifactDownloader
             await validator.ValidateAsync(packPath, identityPath, cancellationToken);
             return new MapArtifactStage(packPath, identityPath);
         }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error))
+        {
+            ClearUnusableReadyDirectory(readyPath);
+            return null;
+        }
         catch (InvalidDataException)
         {
             TryDeleteDirectory(readyPath);
             throw;
+        }
+    }
+
+    private static void ClearUnusableReadyDirectory(string readyPath)
+    {
+        if (CacheAccess.SetAsideDirectory(readyPath))
+        {
+            return;
+        }
+        TryDeleteDirectory(readyPath);
+        if (CacheAccess.HasDirectoryEntry(readyPath))
+        {
+            throw new UnauthorizedAccessException($"ready map cache directory {readyPath} cannot be replaced");
         }
     }
 
@@ -625,9 +714,9 @@ public sealed class MapArtifactDownloader
         {
             string existingPack = Path.Combine(readyPath, PackFileName);
             string existingIdentity = Path.Combine(readyPath, IdentityFileName);
-            if (await FileMatchesAsync(
+            if (await CachedFileMatchesAsync(
                     existingPack, manifest.Pack.Bytes, manifest.Pack.Sha256, cancellationToken)
-                && await FileMatchesAsync(
+                && await CachedFileMatchesAsync(
                     existingIdentity, manifest.Identity.Bytes, manifest.Identity.Sha256,
                     cancellationToken))
             {
@@ -637,6 +726,13 @@ public sealed class MapArtifactDownloader
                         manifest, existingIdentity, cancellationToken);
                     await validator.ValidateAsync(existingPack, existingIdentity, cancellationToken);
                     return new MapArtifactStage(existingPack, existingIdentity);
+                }
+                catch (Exception error) when (CacheAccess.IsAccessDenied(error))
+                {
+                    if (!CacheAccess.SetAsideDirectory(readyPath))
+                    {
+                        TryDeleteDirectory(readyPath);
+                    }
                 }
                 catch (InvalidDataException)
                 {
@@ -685,7 +781,15 @@ public sealed class MapArtifactDownloader
             }
             else
             {
-                Directory.Move(incomingRoot, readyPath);
+                try
+                {
+                    Directory.Move(incomingRoot, readyPath);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                                              && CacheAccess.SetAsideDirectory(readyPath))
+                {
+                    Directory.Move(incomingRoot, readyPath);
+                }
             }
             return new MapArtifactStage(
                 Path.Combine(readyPath, PackFileName), Path.Combine(readyPath, IdentityFileName));
@@ -863,7 +967,7 @@ public sealed class MapArtifactDownloader
             MapArtifactVolume volume = file.Volumes[index];
             string path = Path.Combine(volumeRoot, OfflineVolumeFileName(role, index));
             RejectReparsePoint(path, $"cached map {role} volume");
-            if (!await FileMatchesAsync(path, volume.Bytes, volume.Sha256, cancellationToken))
+            if (!await CachedFileMatchesAsync(path, volume.Bytes, volume.Sha256, cancellationToken))
             {
                 missing = checked(missing + volume.Bytes);
             }
@@ -942,6 +1046,11 @@ public sealed class MapArtifactDownloader
             }
             return JsonSerializer.Deserialize<ResumeState>(File.ReadAllBytes(path));
         }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error))
+        {
+            CacheAccess.SetAsideFile(path);
+            return null;
+        }
         catch (IOException)
         {
             return null;
@@ -954,16 +1063,103 @@ public sealed class MapArtifactDownloader
 
     private static void WriteResumeState(string path, ResumeState state)
     {
-        string temporaryPath = path + $".tmp-{Guid.NewGuid():N}";
+        // Resume metadata is purely a download cache: replace/set aside an unwritable entry,
+        // and never fail the download if it cannot be cached.
+        CacheAccess.TryWriteFile(path, JsonSerializer.SerializeToUtf8Bytes(state), out _);
+    }
+
+    private static async Task<bool> CachedFileMatchesAsync(
+        string path, long expectedBytes, string expectedSha256,
+        CancellationToken cancellationToken)
+    {
         try
         {
-            File.WriteAllBytes(temporaryPath, JsonSerializer.SerializeToUtf8Bytes(state));
-            File.Move(temporaryPath, path, overwrite: true);
+            return await FileMatchesAsync(path, expectedBytes, expectedSha256, cancellationToken);
         }
-        finally
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error))
         {
-            DeleteFileIfPresent(temporaryPath);
+            return false;
         }
+    }
+
+    private static void RemoveCachedFile(string path)
+    {
+        try
+        {
+            DeleteFileIfPresent(path);
+        }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error))
+        {
+            CacheAccess.SetAsideFile(path);
+        }
+    }
+
+    private static FileStream OpenPartialStreamForWrite(string partialPath, FileMode mode)
+    {
+        try
+        {
+            return new FileStream(
+                partialPath, mode, FileAccess.Write, FileShare.None, BufferBytes,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+        }
+        catch (Exception error) when (mode == FileMode.Create && CacheAccess.IsAccessDenied(error)
+                                      && CacheAccess.SetAsideFile(partialPath))
+        {
+            return new FileStream(
+                partialPath, FileMode.Create, FileAccess.Write, FileShare.None, BufferBytes,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+        }
+    }
+
+    private static bool ClearDeniedStagingCache(string installRoot, string packSha256)
+    {
+        string stagingDirectory = StagingDirectory(installRoot);
+        string stagingRoot = StagingRoot(installRoot, packSha256);
+        EnsureNoReparsePoints(installRoot, stagingRoot);
+        return CacheAccess.SetAsideDirectory(stagingRoot)
+            || CacheAccess.SetAsideDirectory(stagingDirectory);
+    }
+
+    private static void PrepareStagingRoot(string installRoot, string stagingRoot)
+    {
+        EnsureNoReparsePoints(installRoot, stagingRoot);
+        CacheAccess.CleanUpSetAsideDirectories(StagingDirectory(installRoot));
+        CacheAccess.CleanUpSetAsideDirectories(stagingRoot);
+        try
+        {
+            Directory.CreateDirectory(stagingRoot);
+        }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error)
+                                      && CacheAccess.SetAsideDirectory(stagingRoot))
+        {
+            Directory.CreateDirectory(stagingRoot);
+        }
+        EnsureNoReparsePoints(installRoot, stagingRoot);
+    }
+
+    private static string EnsureVolumeDirectory(string installRoot, string stagingRoot)
+    {
+        string volumeRoot = Path.Combine(stagingRoot, "volumes");
+        RejectReparsePoint(volumeRoot, "map artifact volume directory");
+        CacheAccess.CleanUpSetAsideDirectories(volumeRoot);
+        if (!Directory.Exists(volumeRoot) && CacheAccess.HasDirectoryEntry(volumeRoot)
+            && !CacheAccess.SetAsideDirectory(volumeRoot))
+        {
+            throw new UnauthorizedAccessException($"map volume cache directory {volumeRoot} is inaccessible");
+        }
+        try
+        {
+            Directory.CreateDirectory(volumeRoot);
+            CacheAccess.VerifyDirectoryWritable(volumeRoot);
+        }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error)
+                                      && CacheAccess.SetAsideDirectory(volumeRoot))
+        {
+            Directory.CreateDirectory(volumeRoot);
+            CacheAccess.VerifyDirectoryWritable(volumeRoot);
+        }
+        EnsureNoReparsePoints(installRoot, volumeRoot);
+        return volumeRoot;
     }
 
     internal static async Task<bool> FileMatchesAsync(
@@ -1000,14 +1196,40 @@ public sealed class MapArtifactDownloader
         }
     }
 
-    private static FileStream AcquireStagingLock(string stagingRoot)
+    private static FileStream AcquireStagingLock(string installRoot, string stagingRoot)
     {
         string lockPath = Path.Combine(stagingRoot, ".map-artifact.lock");
         RejectReparsePoint(lockPath, "map artifact staging lock");
-        return new FileStream(
-            lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
-            bufferSize: 1, FileOptions.None);
+        CacheAccess.CleanUpSetAsideFiles(lockPath);
+        try
+        {
+            return OpenStagingLock(lockPath);
+        }
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error))
+        {
+            if (CacheAccess.SetAsideFile(lockPath))
+            {
+                try
+                {
+                    return OpenStagingLock(lockPath);
+                }
+                catch (Exception retryError) when (CacheAccess.IsAccessDenied(retryError))
+                {
+                }
+            }
+            if (CacheAccess.SetAsideDirectory(stagingRoot))
+            {
+                Directory.CreateDirectory(stagingRoot);
+                EnsureNoReparsePoints(installRoot, stagingRoot);
+                return OpenStagingLock(lockPath);
+            }
+            throw;
+        }
     }
+
+    private static FileStream OpenStagingLock(string lockPath) =>
+        new(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
+            bufferSize: 1, FileOptions.None);
 
     internal static void EnsureNoReparsePoints(string installRoot, string targetPath)
     {
@@ -1032,10 +1254,46 @@ public sealed class MapArtifactDownloader
 
     internal static void RejectReparsePoint(string path, string label)
     {
-        if ((File.Exists(path) || Directory.Exists(path))
-            && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+        try
         {
-            throw new InvalidDataException($"{label} must not be a symbolic link or reparse point");
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidDataException($"{label} must not be a symbolic link or reparse point");
+            }
+            return;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // GetAttributes can fail with access denied on an entry whose parent directory
+            // entry still carries WIN32_FIND_DATA.dwFileAttributes. If the parent cannot be
+            // enumerated either, fail closed by rethrowing rather than assuming it is safe.
+            string trimmed = Path.TrimEndingDirectorySeparator(path);
+            string? parent = Path.GetDirectoryName(trimmed);
+            string name = Path.GetFileName(trimmed);
+            if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(name))
+            {
+                throw;
+            }
+            try
+            {
+                foreach (FileSystemInfo entry in new DirectoryInfo(parent).EnumerateFileSystemInfos(name))
+                {
+                    if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    {
+                        throw new InvalidDataException($"{label} must not be a symbolic link or reparse point");
+                    }
+                    return;
+                }
+                return;
+            }
+            catch (Exception parentMissing) when (parentMissing is DirectoryNotFoundException or FileNotFoundException)
+            {
+                return;
+            }
         }
     }
 
@@ -1060,11 +1318,11 @@ public sealed class MapArtifactDownloader
             {
                 throw new IOException("partial map volume changed while detaching it for resume");
             }
-            File.Move(detachedPath, partialPath, overwrite: true);
+            CacheAccess.ReplaceFile(detachedPath, partialPath);
         }
         finally
         {
-            DeleteFileIfPresent(detachedPath);
+            RemoveCachedFile(detachedPath);
         }
     }
 

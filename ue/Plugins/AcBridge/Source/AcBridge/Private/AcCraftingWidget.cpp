@@ -917,7 +917,8 @@ void UAcCraftingWidget::ApplyEmptySlots()
 	CountedSlotSize = SlotSize;
 	// The Inventory grid's rule (P3-20b): enough to fill the view, one more past a full one, never more
 	// than a salvage holds.
-	const int32 Room = FMath::Max(0, static_cast<int32>(AC_CRAFTING_MAX_ITEMS) - CraftingModel->GetStagedIids().Num());
+	const int32 MaxItems = Domain ? Domain->GetMaxStagedItems() : static_cast<int32>(AC_CRAFTING_MAX_ITEMS);
+	const int32 Room = FMath::Max(0, MaxItems - CraftingModel->GetStagedIids().Num());
 	ActiveEmptySlots = AcInventoryWidgetParts::EmptyCellCount(StagedWidgets.Num(), CountedColumns, CountedRows, Room, false);
 	for (int32 Index = 0; Index < ActiveEmptySlots; ++Index)
 	{

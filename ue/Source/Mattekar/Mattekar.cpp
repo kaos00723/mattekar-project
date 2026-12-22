@@ -85,7 +85,10 @@ static void SyncSessionCrashUploadUrl()
 	}
 	CrashConfig.SetString(TEXT("CrashReportClient"), TEXT("DataRouterUrl"), *UploadUrl);
 	CrashConfig.Dirty = true;
-	CrashConfig.Write(CrashConfigPath);
+	if (!CrashConfig.Write(CrashConfigPath))
+	{
+		UE_LOG(LogMattekarStartup, Warning, TEXT("Could not update the crash report upload setting in %s"), *CrashConfigPath);
+	}
 }
 
 static void OnForceCrashReportDialogOffChanged(IConsoleVariable* /*ForceDialogOff*/)

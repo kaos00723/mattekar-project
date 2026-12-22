@@ -35,7 +35,7 @@ PROPS = BASE + 'Fixtures/Props/'
 # Weather intent (#2770). The authored-prop owner binds these to the source object's weather, so
 # outdoor market produce gets wet and an env-cell one stays dry; the cottage's own finishes furnish
 # its rooms.
-PROP_WEATHER = {'produce': weather.PLASTER, 'railing': weather.OAK}
+PROP_WEATHER = {'produce': weather.PLASTER, 'railing': weather.OAK, 'railing_iron': weather.IRON}
 # Cottage finishes that placed Setups also wear outdoors (railings, fittings, sills, framing) compose
 # the gated exterior stage, which stays dry under a roof (#4596); the wall boards and rug stay dry.
 COTTAGE_WEATHER = {'post': weather.OAK, 'truss': weather.OAK}
@@ -69,12 +69,15 @@ def promote(candidate, path):
 def mesh(data, mat, path, levels=None):
     # Fully load an existing package before replacing its object. A later load
     # during save must not restore the old mesh over this build's LOD settings.
-    if unreal.EditorAssetLibrary.does_asset_exist(path): require(path)
+    # Winter snow is meshed only over meshes that keep CPU access (winter_roof_snow_material.py).
+    readable = (unreal.EditorAssetLibrary.does_asset_exist(path)
+                and require(path).get_editor_property('allow_cpu_access'))
     asset = unreal.AcHoltburgPreviewLibrary.create_grass_mesh(
         [unreal.Vector(*v) for v in data['vertices']], data['triangles'],
         [unreal.LinearColor(*v) for v in data['colors']],
         [unreal.Vector2D(*v) for v in data['uvs']], mat, path, vertex_color_encoding=unreal.AcPreviewVertexColorEncoding.LEGACY_SRGB)
     if not asset: raise RuntimeError('Mesh build failed: ' + path)
+    asset.set_editor_property('allow_cpu_access', readable)
     counts = set_reduced_lods(asset, levels or ((1., 1.), (.55, .22), (.25, .075)))
     save(asset)
     print('COTTAGE_SAVED_MESH', path, counts)
@@ -123,9 +126,14 @@ def prop_recipes():
     railing.SOURCE = SOURCE/'railing'
 
 
+def finish(part):
+    """The material a part wears: rivets share the collars' iron."""
+    return 'iron' if part == 'fitting' else part
+
+
 def prop_material(family, part):
     candidate = produce.material(part) if family == 'produce' else railing.material(part)
-    weather.compose_exterior(candidate, {'response': PROP_WEATHER[family]})
+    weather.compose_exterior(candidate, {'response': PROP_WEATHER.get(family+'_'+part, PROP_WEATHER[family])})
     unreal.MaterialEditingLibrary.recompile_material(candidate)
     return promote(candidate, PROPS+'M_'+family+'_'+part)
 
@@ -140,14 +148,30 @@ def saved_prop_materials():
     for entry in entries:
         if entry['family'] not in PROP_WEATHER: continue
         for part in json.loads((SOURCE/entry['file']).read_text(encoding='ascii'))['parts']:
+            part = finish(part)
             key = entry['family']+'_'+part
-            if key in built or (entry['family'] == 'railing' and part != 'oak'): continue
+            if key in built: continue
             prop_material(entry['family'], part)
             built.add(key)
     print('COTTAGE_PROP_MATERIALS_REBUILT', sorted(built))
 
 
-def saved_props(entries, cottage):
+def prop_levels(role, part):
+    if role == 'lettuce':
+        # Dense editable leaves retain their shape; runtime LOD0 targets
+        # about 7k triangles, then roughly 3.6k / 1.5k / 730 at distance.
+        # Later reductions are relative to the reduced LOD0.
+        return ((.30,1.),(.50,.22),(.22,.075),(.10,.025))
+    # A post's collar and rivets are a hand wide, so the usual screen sizes swapped them within a metre.
+    # These swap near 3.5, 8 and 20 m, as the post itself does.
+    small = {('railing-post','iron'): (.064,.028,.011), ('railing-post','fitting'): (.048,.021,.0084)}
+    screens = small.get((role, part), (.28,.10,.035))
+    # The panel's band is one thin strap: the first reduction would only bend it.
+    near = 1. if (role, part) == ('railing-end-panel','iron') else .55
+    return ((1.,1.),(near,screens[0]),(.28,screens[1]),(.15,screens[2]))
+
+
+def saved_props(entries):
     prop_recipes()
     import_texture(WELL_STONE, 'T_OpenWell_Stone')
     materials = {}
@@ -156,19 +180,9 @@ def saved_props(entries, cottage):
         if family not in PROP_WEATHER: continue
         parts = json.loads((SOURCE/entry['file']).read_text(encoding='ascii'))['parts']
         for part, data in parts.items():
-            key = family+'_'+part
-            if key not in materials:
-                if family == 'railing' and part != 'oak':
-                    materials[key] = cottage[part]
-                else:
-                    materials[key] = prop_material(family, part)
-            levels = ((1.,1.),(.55,.28),(.28,.10),(.15,.035))
-            if role == 'lettuce':
-                # Dense editable leaves retain their shape; runtime LOD0 targets
-                # about 7k triangles, then roughly 3.6k / 1.5k / 730 at distance.
-                # Later reductions are relative to the reduced LOD0.
-                levels = ((.30,1.),(.50,.22),(.22,.075),(.10,.025))
-            mesh(data, materials[key], PROPS+'SM_'+role.replace('-','_')+'_'+part, levels)
+            key = family+'_'+finish(part)
+            if key not in materials: materials[key] = prop_material(family, finish(part))
+            mesh(data, materials[key], PROPS+'SM_'+role.replace('-','_')+'_'+part, prop_levels(role, part))
 
 
 def saved_surrounds(sill):
@@ -223,7 +237,7 @@ def build():
         material = materials[role.split('_')[-1] if '_' in role else 'sill' if role=='sill' else 'trim']
         meshes[role] = mesh(geometry, material, ROOT+'SM_'+role)
     saved_surrounds(meshes['sill'])
-    saved_props(manifest['assets'],materials)
+    saved_props(manifest['assets'])
     print('COTTAGE_PROPS_PROMOTED saved native assets; no private runtime dependency')
 
 

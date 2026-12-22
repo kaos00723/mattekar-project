@@ -4,6 +4,7 @@
 
 #include "AcCharacterSheetInternal.h"
 #include "AcCharacterSheetTestAccess.h"
+#include "AcCore/AcDatNames.h"
 #include "AcNotificationsDomain.h"
 #include "AcUiPresentation.h"
 #include "Kit/AcUiListRow.h"
@@ -12,11 +13,14 @@
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/ScrollBox.h"
+#include "Components/TextBlock.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 
 #include "AcUiSettleTestHelpers.h"
+
+#include <memory>
 
 // #2475: the character sheet lays out on its first paint, opened and through each tab and a row selection on
 // each tab that has rows. A long title wraps in the footer.
@@ -576,6 +580,30 @@ bool FAcCharacterSheetTitleChangeKeepsLayoutTest::RunTest(const FString& Paramet
 	TestEqual(TEXT("an unconfirmed change says so centre-screen"), NewestLine(),
 		FString(TEXT("The game didn't confirm the title change.")));
 	ExpectUnmoved(TEXT("unconfirmed"));
+
+	// #9041: a server may display a title while listing none as earned.
+	FAcUiModelTestAccess::SetTitles(*Titles, 9000, {});
+	Paint();
+	const UTextBlock* Current = Cast<UTextBlock>(Sheet->WidgetTree->FindWidget(TEXT("CharacterTitlesCurrent")));
+	TestTrue(TEXT("the displayed title shows with none earned"), Current && Current->GetParent() &&
+		Current->GetText().ToString() == TEXT("Unknown title #9000"));
+	// Without the installed catalog, the page says names are missing only while a title on it has none.
+	const auto IsWarned = [Sheet]()
+	{
+		const UWidget* Warning = Sheet->WidgetTree->FindWidget(TEXT("CharacterTitlesNamesMissing"));
+		return Warning && Warning->GetParent();
+	};
+	const std::shared_ptr<const AcCore::FDatNames> NamesBefore = AcCore::GetSessionDatNames();
+	ON_SCOPE_EXIT { AcCore::SetSessionDatNames(NamesBefore); };
+	FAcUiModelTestAccess::SetTitles(*Titles, 9000, {}, false);
+	Paint();
+	TestTrue(TEXT("a title with no name is warned of"), IsWarned());
+	const std::shared_ptr<AcCore::FDatNames> Names = std::make_shared<AcCore::FDatNames>();
+	Names->Titles = {{9000, u"Destiny's Chosen"}};
+	AcCore::SetSessionDatNames(Names);
+	FAcUiModelTestAccess::SetTitles(*Titles, 9000, {}, false);
+	Paint();
+	TestFalse(TEXT("one the DATs name isn't"), IsWarned());
 	return true;
 }
 

@@ -46,12 +46,12 @@ namespace AcCore
 		for (uint32_t Index = 0; Index < Count; ++Index)
 		{
 			uint32_t Id = 0;
-			std::string Description;
 			const uint8_t* Ignored = nullptr;
 			FSkillFormula Definition{};
-			if (!Reader.ReadU32(Id) || !ReadPackedText(Reader, Description) || !ReadPackedText(Reader, Definition.Name) ||
+			if (!Reader.ReadU32(Id) || !ReadPackedText(Reader, Definition.Description) || !ReadPackedText(Reader, Definition.Name) ||
 				!Reader.ReadBytes(4, Ignored) || !Reader.ReadI32(Definition.TrainingCreditCost) ||
-				!Reader.ReadBytes(12, Ignored) || !Reader.ReadU32(Definition.MinimumClass) ||
+				!Reader.ReadBytes(4, Ignored) || !Reader.ReadU32(Definition.Category) || !Reader.ReadBytes(4, Ignored) ||
+				!Reader.ReadU32(Definition.MinimumClass) ||
 				!ReadFormula(Reader, Definition.Formula) || !Reader.ReadBytes(24, Ignored) ||
 				!OutTables.Skills.emplace(Id, std::move(Definition)).second)
 			{
@@ -83,14 +83,14 @@ namespace AcCore
 			{
 				Reader.ReadU32(Experience);
 			}
-			return std::is_sorted(OutExperience.begin(), OutExperience.end());
+			return true;
 		};
 		const uint64_t LevelCount = uint64_t{Maxima[4]} + 1;
 		if (!ReadCurve(Maxima[0], OutTables.AttributeExperience) ||
 			!ReadCurve(Maxima[1], OutTables.VitalExperience) ||
 			!ReadCurve(Maxima[2], OutTables.TrainedExperience) ||
 			!ReadCurve(Maxima[3], OutTables.SpecializedExperience) ||
-			LevelCount * 12u != Reader.GetRemaining())
+			LevelCount * 12u > Reader.GetRemaining())
 		{
 			return false;
 		}
@@ -102,10 +102,6 @@ namespace AcCore
 			Reader.ReadU32(Low);
 			Reader.ReadU32(High);
 			Experience = Low | (uint64_t{High} << 32);
-		}
-		if (!std::is_sorted(OutTables.CharacterLevelExperience.begin(), OutTables.CharacterLevelExperience.end()))
-		{
-			OutTables.CharacterLevelExperience.clear();
 		}
 		return true;
 	}

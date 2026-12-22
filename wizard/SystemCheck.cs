@@ -387,9 +387,9 @@ internal static class SystemCheck
 
     public static bool IsSettled(string root)
     {
+        string path = Path.Combine(root, CacheFileName);
         try
         {
-            string path = Path.Combine(root, CacheFileName);
             if (!File.Exists(path))
             {
                 return false;
@@ -397,7 +397,12 @@ internal static class SystemCheck
             CacheRecord? record = JsonSerializer.Deserialize<CacheRecord>(File.ReadAllText(path), Json);
             return record?.Revision == GpuRequirements.Revision;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception exception) when (CacheAccess.IsAccessDenied(exception))
+        {
+            CacheAccess.SetAsideFile(path);
+            return false;
+        }
+        catch (Exception exception) when (exception is IOException or JsonException)
         {
             return false;
         }
@@ -406,16 +411,8 @@ internal static class SystemCheck
     /// <summary>Records a settled check ("passed" or "accepted"); a failure to write only means it is asked again.</summary>
     public static string? TryRecord(string root, string outcome)
     {
-        try
-        {
-            File.WriteAllText(Path.Combine(root, CacheFileName),
-                              JsonSerializer.Serialize(new CacheRecord(GpuRequirements.Revision, outcome), Json));
-            return null;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return exception.Message;
-        }
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new CacheRecord(GpuRequirements.Revision, outcome), Json);
+        return CacheAccess.TryWriteFile(Path.Combine(root, CacheFileName), bytes, out string? error) ? null : error;
     }
 
     /// <summary>The report as run-log lines.</summary>

@@ -24,7 +24,7 @@ internal sealed class MapSourceIdentityCache(
         ct.ThrowIfCancellationRequested();
         string path = Path.Combine(cacheDirectory, CacheFileName);
         bool unchanged = InputsUnchanged(datDirectory);
-        if (unchanged && Read(path) is { } entry && entry.Fingerprint == fingerprint)
+        if (unchanged && Read(path, log) is { } entry && entry.Fingerprint == fingerprint)
         {
             log("[wizard] map: reused retail source observation for the verified export inputs");
             return entry.Observation;
@@ -32,14 +32,10 @@ internal sealed class MapSourceIdentityCache(
         MapSourceObservation observation = await source.ComputeAsync(datDirectory, ct);
         if (unchanged && InputsUnchanged(datDirectory))
         {
-            try
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new CacheEntry(fingerprint, observation));
+            if (!CacheAccess.TryWriteFile(path, bytes, out string? error))
             {
-                PlayerLayout.WriteAtomically(path,
-                    JsonSerializer.SerializeToUtf8Bytes(new CacheEntry(fingerprint, observation)));
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                log($"[wizard] map: could not cache source observation: {error.Message}");
+                log($"[wizard] map: could not cache source observation: {error}");
             }
         }
         return observation;
@@ -81,7 +77,7 @@ internal sealed class MapSourceIdentityCache(
         }
     }
 
-    private static CacheEntry? Read(string path)
+    private static CacheEntry? Read(string path, Action<string> log)
     {
         try
         {
@@ -100,7 +96,13 @@ internal sealed class MapSourceIdentityCache(
                 ? entry
                 : null;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception error) when (CacheAccess.IsAccessDenied(error))
+        {
+            log($"[wizard] map: cached source observation cannot be read ({error.Message}); rebuilding it");
+            CacheAccess.SetAsideFile(path);
+            return null;
+        }
+        catch (Exception error) when (error is IOException or JsonException)
         {
             return null;
         }

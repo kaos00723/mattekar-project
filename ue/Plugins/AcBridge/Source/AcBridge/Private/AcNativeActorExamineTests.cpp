@@ -3,8 +3,11 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcBridgeReaderUiEvents.h"
+#include "AcCore/AcDatNames.h"
+#include "AcItemTooltipText.h"
 #include "AcNativeUiEvent.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 
 static FString FindActorExamineValue(const FAcUiAppraisalEvent& Event, uint8 Kind, const TCHAR* Label = TEXT(""))
 {
@@ -111,6 +114,28 @@ bool FAcNativeActorExamineTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Failure still names the observed species"), FindActorExamineValue(FailedCreature, AC_UI_EXAMINE_SPECIES),
 		FString(TEXT("Golem")));
 	TestEqual(TEXT("Failure supplies no character or rating entries"), FailedCreature.Examine.Num(), 1);
+
+	// #9044: every species is named, a server's own from its DATs.
+	const auto Species = [&Actor](int32 CreatureType)
+	{
+		Actor.Profile.Integers.Entries[2] = CreatureType;
+		FAcUiAppraisalEvent Event;
+		AcProjectNativeActorExamine(Actor, 0, Event);
+		return FindActorExamineValue(Event, AC_UI_EXAMINE_SPECIES);
+	};
+	TestEqual(TEXT("A Drudge is named"), Species(3), FString(TEXT("Drudge")));
+	TestTrue(TEXT("A type no table has is not"), Species(102).IsEmpty());
+	const std::shared_ptr<const AcCore::FDatNames> Before = AcCore::GetSessionDatNames();
+	ON_SCOPE_EXIT { AcCore::SetSessionDatNames(Before); };
+	std::shared_ptr<AcCore::FDatNames> Names = std::make_shared<AcCore::FDatNames>();
+	Names->CreatureTypes = {{3, "Drudge"}, {102, "Frost Giant"}};
+	Names->Heritages = {{2, "Gharundim"}, {5, "Shadowbound"}, {14, "Dericost"}};
+	AcCore::SetSessionDatNames(Names);
+	TestEqual(TEXT("The server's own species is named"), Species(102), FString(TEXT("Frost Giant")));
+	TestEqual(TEXT("So is its own heritage"), AcItemTooltipText::HeritageName(14).ToString(), FString(TEXT("Dericost")));
+	TestEqual(TEXT("Retail names Umbraen itself"), AcItemTooltipText::HeritageName(5).ToString(), FString(TEXT("Umbraen")));
+	TestEqual(TEXT("A name spelled plainer keeps ours"), AcItemTooltipText::HeritageName(2).ToString(),
+		FString(TEXT("Gharu'ndim")));
 	return true;
 }
 

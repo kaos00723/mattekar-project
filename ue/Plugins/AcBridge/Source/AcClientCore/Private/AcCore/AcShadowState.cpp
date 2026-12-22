@@ -21,7 +21,7 @@ namespace AcCore
 		double ReceivedAt, const FMessageObserver& Observe, FInboundDispatchObservation* DispatchObservation)
 	{
 		FInboundDispatchObservation Observation;
-		const EInboundDecode Result = DecodeInboundMessage(Bytes, Size, OutMessage);
+		const EInboundDecode Result = DecodeInboundMessage(Bytes, Size, OutMessage, &PropertyTypes);
 		if (Result == EInboundDecode::Decoded)
 		{
 			Dispatch(OutMessage, ReceivedAt, Observe, Observation);
@@ -35,10 +35,12 @@ namespace AcCore
 
 	void FShadowState::Reset()
 	{
-		// The world is the login's, not the character's: a reset within the session keeps it.
+		// The world and the DAT are the login's, not the character's: a reset within the session keeps them.
 		std::string World = std::move(WorldName);
+		FUiPropertyTypes Types = std::move(PropertyTypes);
 		*this = {};
 		WorldName = std::move(World);
+		PropertyTypes = std::move(Types);
 	}
 
 	const FShadowConfirmation* FShadowState::FindConfirmation(uint32_t Type) const
@@ -88,6 +90,12 @@ namespace AcCore
 		{
 			Enchantments.insert_or_assign(Initial.Vitae->EnchantmentId, *Initial.Vitae);
 			CooldownAndVitaeIds.insert(Initial.Vitae->EnchantmentId);
+		}
+		bOwnedItemsUnread = Description.bOwnedItemsUnread;
+		if (bOwnedItemsUnread)
+		{
+			// Each item's own create message says who holds it and where it is worn.
+			return;
 		}
 		for (auto& [Id, Item] : Items)
 		{

@@ -72,8 +72,6 @@ namespace AcInventoryHelpers
 	 * is full.
 	 */
 	float StructureRatio(const FAcUiInventoryItem& Item);
-	/** The footer's line for a salvage bag short of its units, refused before target mode. */
-	FText IncompleteSalvageText(const FAcUiInventoryItem& Item);
 	UTextBlock* MakeInventoryText(UWidgetTree* Tree, FName Name, const FText& Text,
 		int32 Size = 11, const FLinearColor& Color = AcTextStyle::Text(),
 		AcTextStyle::EAcTextRole Role = AcTextStyle::EAcTextRole::Body);

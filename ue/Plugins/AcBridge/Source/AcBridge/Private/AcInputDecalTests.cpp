@@ -184,6 +184,24 @@ bool FAcDecalMovementEdgesTest::RunTest(const FString&)
 	Input->ApplyDecalKey(0x101, 0x26, 0xC0000001);
 	Input->ReleaseDecalKeys();
 	TestEqual(TEXT("producer loss cancels unconsumed presses"), Access::PublishDecalMovement(*Input), 0u);
+
+	// #9102: Virindi Tank re-presses a held turn key as key-up then key-down in one batch. Retail never stops turning.
+	Input->ApplyDecalKey(0x100, 0x27, 1);
+	TestEqual(TEXT("a steering turn starts"), Access::PublishDecalMovement(*Input), uint32{AC_IN_TURN_RIGHT});
+	Input->ApplyDecalKey(0x101, 0x27, 0xC0000001);
+	Input->ApplyDecalKey(0x100, 0x27, 1);
+	TestEqual(TEXT("a re-press of the held turn publishes no stop"), Access::PublishDecalMovement(*Input), uint32{AC_IN_TURN_RIGHT});
+	TestEqual(TEXT("the turn stays held"), Access::PublishDecalMovement(*Input), uint32{AC_IN_TURN_RIGHT});
+	Input->ApplyDecalKey(0x101, 0x27, 0xC0000001);
+	Input->ApplyDecalKey(0x100, 0x25, 1);
+	TestEqual(TEXT("a reversal still publishes the release first"), Access::PublishDecalMovement(*Input), 0u);
+	TestEqual(TEXT("then the opposite turn"), Access::PublishDecalMovement(*Input), uint32{AC_IN_TURN_LEFT});
+	Input->ApplyDecalKey(0x101, 0x25, 0xC0000001);
+	TestEqual(TEXT("a lone release stops the turn"), Access::PublishDecalMovement(*Input), 0u);
+	Input->ApplyDecalKey(0x100, 0x25, 1);
+	Input->ApplyDecalKey(0x101, 0x25, 0xC0000001);
+	TestEqual(TEXT("a tap from rest still publishes its press"), Access::PublishDecalMovement(*Input), uint32{AC_IN_TURN_LEFT});
+	TestEqual(TEXT("and then its release"), Access::PublishDecalMovement(*Input), 0u);
 	return true;
 }
 
