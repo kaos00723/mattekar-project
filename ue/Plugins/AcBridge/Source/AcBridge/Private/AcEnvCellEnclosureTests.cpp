@@ -120,6 +120,11 @@ bool FAcDungeonVolumeLightingTest::RunTest(const FString&)
 		{
 			return false;
 		}
+		// The dungeon room waits for its finish; the others ask for none.
+		Streamer->IsDungeonFinishPending(Mesh, Cells[EnclosureBlock | 0x0150], EnclosureBlock | 0x0150);
+		FlushAsyncLoading();
+		TestFalse(TEXT("The finish has loaded"),
+			Streamer->IsDungeonFinishPending(Mesh, Cells[EnclosureBlock | 0x0150], EnclosureBlock | 0x0150));
 		const auto LightingIn = [&](uint16 Index)
 		{
 			const uint32 CellId = EnclosureBlock | Index;

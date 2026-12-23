@@ -16,8 +16,11 @@
 #include "Engine/Engine.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
+#include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "RenderingThread.h"
+#include "SkeletalRenderPublic.h"
 #include "UObject/StrongObjectPtr.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetainedPartHistoryTest,
@@ -286,6 +289,54 @@ bool FAcRetainedPartComponentTest::RunTest(const FString&)
 	State.DisplayAnimationCursor.Node = State.DisplayRetainedParts.Node;
 	TestTrue(TEXT("matching source resumes after a missing interval"), ApplyRaw(21));
 	TestTrue(TEXT("resume uses source time"), FMath::IsNearlyEqual(Components[1]->GetPosition(), 0.7f));
+
+	// #9337: a motion that finishes undrawn still ends, in the renderer, in the pose it rests in.
+	auto SendToRenderer = [&]()
+	{
+		World->SendAllEndOfFrameUpdates();
+		// A sent pose waits in the scene until the scene next updates.
+		UpdateAllPrimitiveSceneInfosForScenes({World->Scene});
+		FlushRenderingCommands();
+	};
+	auto RendererHasPartAt = [&](float X)
+	{
+		const TArray<FTransform>* Sent = Components[1]->MeshObject ? Components[1]->MeshObject->GetComponentSpaceTransforms() : nullptr;
+		return Sent && Sent->IsValidIndex(1) && FMath::IsNearlyEqual((*Sent)[1].GetTranslation().X, X, 0.01);
+	};
+	const bool bRenders = FApp::CanEverRender();
+	// The engine never drops a pose in the editor, so pose and send as the game does.
+#if WITH_EDITOR // A game build has GIsEditor as a constant false.
+	TOptional<TGuardValue<bool>> AsGame(InPlace, GIsEditor, false);
+#endif
+	Components[1]->bRecentlyRendered = true;
+	ApplyRaw(24);
+	SendToRenderer();
+	TestFalse(TEXT("a drawn rig's pose is not dropped"), State.bPoseSendDropped);
+	Components[1]->bRecentlyRendered = false;
+	ApplyRaw(12);
+	SendToRenderer();
+	TestTrue(TEXT("a pose made undrawn is owed to the renderer"), State.bPoseSendDropped);
+	if (bRenders)
+	{
+		TestTrue(TEXT("the engine dropped the undrawn pose"), RendererHasPartAt(16.0f));
+	}
+	ApplyRaw(6);
+	TestTrue(TEXT("an undrawn rig that still moves sends nothing"), State.bPoseSendDropped);
+	ApplyRaw(6);
+	SendToRenderer();
+	TestFalse(TEXT("the resting pose is sent once"), State.bPoseSendDropped);
+	if (bRenders)
+	{
+		TestTrue(TEXT("the renderer has the resting pose"), RendererHasPartAt(4.0f));
+	}
+	else
+	{
+		AddInfo(TEXT("no renderer: the sent pose itself was not checked"));
+	}
+#if WITH_EDITOR
+	AsGame.Reset();
+#endif
+	ApplyRaw(21);
 
 	FAcActorMirrorState FreshState;
 	TestTrue(TEXT("first sight uses a fixed initial pose"), Domain->HoldRuntimeRig(0x02000001, Actor, FreshState));

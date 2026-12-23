@@ -8,8 +8,29 @@ import authored_roof_weather as weather
 from import_cragstone_structures import ROOT, SOURCE, payload, save_mesh
 from import_cottage_props import promote
 from manifest_io import write_json_atomic
+from material_weather_intent import exempt
 from material_graph_edit import model_normal, quiet
 from preview_holtburg_tavern_patch import material
+
+
+def shaft():
+    """The stair shafts' dark mossy rock. Only the shafts' own room shapes wear it."""
+    rock = {channel: unreal.load_asset('/Game/Mattekar/Rendition/WorldArt/Dungeons/SanctuaryEarthen/'+name)
+            for channel, name in (('base', 'T_CeilingBase'), ('normal', 'T_CeilingNormal'))}
+    if not all(rock.values()):
+        raise RuntimeError('Missing shared bedrock textures')
+
+    def matte(candidate):
+        # The portal's light grazes these walls: at the usual specular its reflection hides the rock.
+        specular = unreal.MaterialEditingLibrary.get_material_property_input_node(candidate, unreal.MaterialProperty.MP_SPECULAR)
+        quiet(specular, 'r', .02)
+
+    candidate = material({'rock': rock}, SOURCE/'Shelter/shaft.hlsl', 1, model_space=True, extend=matte)
+    saved = promote(exempt(candidate, 'interior'), ROOT+'Shelter/M_Shaft')
+    errors = unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(saved)
+    if errors:
+        raise RuntimeError(saved.get_path_name()+': '+str(errors))
+    return saved
 
 
 def build():
@@ -50,6 +71,8 @@ def build():
         if errors:
             raise RuntimeError(saved.get_path_name()+': '+str(errors))
         report['materials'][saved.get_path_name()] = str(unreal.MaterialEditingLibrary.get_statistics(saved))
+    rock = shaft()
+    report['materials'][rock.get_path_name()] = str(unreal.MaterialEditingLibrary.get_statistics(rock))
     for name, data in parts.items():
         finish = unreal.load_asset(data['material'])
         if not finish:

@@ -131,7 +131,7 @@ def material(textures, grid):
         specular = node(unreal.MaterialExpressionConstant)
         quiet(specular, 'r', .25)
         editing.connect_material_property(specular, '', unreal.MaterialProperty.MP_SPECULAR)
-        compose_exterior(candidate, dict(response=OAK))
+        compose_exterior(candidate, dict(response=OAK, allow_snow=True))
     problems = unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(candidate)
     if problems:
         raise RuntimeError(str(problems))

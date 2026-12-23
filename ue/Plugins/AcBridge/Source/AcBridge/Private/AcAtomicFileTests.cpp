@@ -1,4 +1,5 @@
 #include "Util/AcAtomicFile.h"
+#include "AcTestScratch.h"
 
 #include "AcJournalPageStore.h"
 #include "AcMapMarker.h"
@@ -149,7 +150,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcAtomicFileRelativePathTest,
 bool FAcAtomicFileRelativePathTest::RunTest(const FString&)
 {
 	const FString Directory = FPaths::ConvertRelativePathToFull(FPaths::Combine(
-		FPaths::AutomationTransientDir(), TEXT("AtomicRelative"), FGuid::NewGuid().ToString(EGuidFormats::Digits)));
+		AcTestScratch::Dir(), TEXT("AtomicRelative"), FGuid::NewGuid().ToString(EGuidFormats::Digits)));
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Directory, false, true); };
 	const FString Destination = FPaths::Combine(Directory, TEXT("document.json"));
 	FString Relative = Destination;

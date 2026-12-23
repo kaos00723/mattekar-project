@@ -1,4 +1,5 @@
 #include "AcEditHudDomain.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -49,7 +50,7 @@ namespace AcEditHudSnapTests
 	struct FSnapMode
 	{
 		FHudLayoutTestViewport Viewport;
-		FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("EditHudSnap"),
+		FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("EditHudSnap"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		UAcUiWindowManager* WindowManager = NewObject<UAcUiWindowManager>();
 		UAcEditHudDomain* Domain = NewObject<UAcEditHudDomain>();

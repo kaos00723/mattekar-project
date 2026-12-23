@@ -68,7 +68,7 @@ def build():
     mesh.set_editor_property('positive_bounds_extension',unreal.Vector(padding,padding,padding))
     mesh.set_editor_property('negative_bounds_extension',unreal.Vector(padding,padding,padding))
     counts=[]
-    for level in range(4):
+    for level in range(len(record['lod']['screen_sizes'])):
         lod_name=ASSET+('-lod'+str(level) if level else '')
         expected=json.loads((SOURCE/(lod_name+'.provenance.json')).read_bytes())['geometry']['triangles']
         count=mesh.get_num_triangles(level)

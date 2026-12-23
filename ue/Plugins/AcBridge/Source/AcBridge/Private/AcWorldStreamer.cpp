@@ -109,16 +109,6 @@ namespace
 		return true;
 	}
 
-	bool AreLandblockSetsEqual(const TSet<uint32>& A, const TSet<uint32>& B)
-	{
-		if (A.Num() != B.Num()) { return false; }
-		for (const uint32 Word : A)
-		{
-			if (!B.Contains(Word)) { return false; }
-		}
-		return true;
-	}
-
 	// The (2*Radius+1)^2 ground window (AcGroundWindow) around the player's landblock, or the seen landblocks when
 	// the player is not placed; empty while the overworld is suppressed. Terrain, scene and scenery
 	// share the window and differ only in which blocks they want.
@@ -264,6 +254,9 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	Tick.ProfileStart = Tick.bProfile ? FPlatformTime::Seconds() : 0.0;
 	Tick.StageStart = Tick.ProfileStart;
 	Tick.Assets = Assets;
+	const FAcPlacementHold SceneObjectsHold(State().SceneObjectsBin);
+	const FAcPlacementHold SceneryHold(State().SceneryBin);
+	const FAcPlacementHold EnvCellsHold(State().EnvCellsBin);
 	// While a loading hold covers the world, every per-frame slice below is scaled by the Frame Rate
 	// Limit, so a limited frame rate does not stretch the hold (#4480).
 	State().HoldBudgetScale = TeleportGate ? TeleportGate->GetHoldBudgetScale() : 1.0;
@@ -362,6 +355,7 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	// it runs ahead of the steady-state skip below (a stationary player still needs its in-flight
 	// blocks to finish) and outside the shared spawn budget.
 	TickRoadPaving(Tick.bHavePlayerLandblock, Tick.PlayerLandblock, Tick.bIndoors);
+	PrefetchApproachingBlocks(Tick); // ahead of the steady-state skip too: it is for the next window
 	const float EffectiveBudgetMs = Tick.bPortalBulk
 		? AcWorldStreamerPrivate::PortalSpawnBudgetMs(CVarStreamPortalBudgetMs.GetValueOnGameThread(), TeleportGate ? TeleportGate->GetHoldSeconds(FPlatformTime::Seconds()) : 0.0)
 		: CVarStreamBudgetMs.GetValueOnGameThread();
@@ -411,32 +405,19 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	TickEnvCellSystem(Tick);
 	// Generated Holtburg building details attach after scene retirement, so a finished detail
 	// for a shell that left the window this tick is dropped rather than built and then hidden.
+	FAcStreamSplit FinishSplit(Tick.bProfile);
 	TickPlacementDressing(Presentation.PlayerUeLocation);
+	FinishSplit.Mark(TEXT("dressing"));
 	// After every system has retired this frame's departures, so a set held only by them is seen as unused.
 	ReleaseUnusedTownDecorationSets(FPlatformTime::Seconds());
+	FinishSplit.Mark(TEXT("town sets"));
 
-	// Streamed-mesh keep-alive: skipped while the desired windows repeat (the stationary case), so
-	// the resolver retains last pass's keys; otherwise touch every desired block's distinct models.
-	const bool bRetainStreamedTouch = State().bLastTouchPassComplete &&
-		State().StreamedTouchRetainedFrames < StreamedTouchRetainLimit &&
-		AreLandblockSetsEqual(Tick.DesiredScene, State().LastTouchedSceneWindow) &&
-		AreLandblockSetsEqual(Tick.DesiredScenery, State().LastTouchedSceneryWindow) &&
-		AreLandblockSetsEqual(Tick.DesiredEnvCells, State().LastTouchedEnvCellWindow);
-	if (bRetainStreamedTouch)
-	{
-		++State().StreamedTouchRetainedFrames;
-	}
-	else
-	{
-		State().StreamedTouchRetainedFrames = 0;
-		State().bLastTouchPassComplete = TouchStreamedResidencyWindow(
-			Tick.DesiredScene, Tick.OrderedDesiredScenery, Tick.DesiredEnvCells);
-		State().LastTouchedSceneWindow = Tick.DesiredScene;
-		State().LastTouchedSceneryWindow = Tick.DesiredScenery;
-		State().LastTouchedEnvCellWindow = Tick.DesiredEnvCells;
-	}
+	const bool bRetainStreamedTouch = KeepStreamedWindowResident(Tick);
+	FinishSplit.Mark(TEXT("touch"));
 	Assets->EndStreamedSetupMeshResidencyFrame(bRetainStreamedTouch);
+	FinishSplit.Mark(TEXT("setup residency"));
 	Assets->EndContextualMeshResidencyFrame();
+	FinishSplit.Mark(TEXT("contextual residency"));
 
 	// The portal cover stays up while the required streaming window loads. Terrain and
 	// scene must complete their destination window; scenery must complete the near three-block
@@ -461,6 +442,11 @@ void UAcWorldStreamer::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 		Tick.bPortalBulk, SteadyKey.bTeleportActive);
 	State().StreamSteadyKey.bValid = IsStreamRealizationSettled(State().StreamSteadyKey, Tick.bHavePlayerLandblock,
 		Tick.DesiredTerrain, Tick.DesiredScene, Tick.DesiredScenery, Tick.DesiredEnvCells);
+	FinishSplit.Mark(TEXT("settle"));
+	if (FinishSplit.GetTotalMs() >= 1.0)
+	{
+		UE_LOG(LogAcWorldStream, Log, TEXT("[stream-finish] %.2fms%s"), FinishSplit.GetTotalMs(), *FinishSplit.GetParts());
+	}
 	Tick.EndStage(EStg::Finish);
 
 	// Cold-stream profiler: fold this tick's per-system costs into the cumulative totals and, when any
@@ -547,6 +533,7 @@ void UAcWorldStreamer::TickTerrainSystem(FAcWorldStreamerTickState& Tick)
 		RemoveResidencyEntry(It);
 	}
 	Tick.EndStage(EStg::TerrainPrepare);
+	PrefetchMissingTerrainControl(Tick);
 	const auto TerrainSnap = Tick.ProfBegin(State().TerrainActors.Num());
 	// Player destination first, then the rest of the window under the current movement/portal budget.
 	{
@@ -555,7 +542,7 @@ void UAcWorldStreamer::TickTerrainSystem(FAcWorldStreamerTickState& Tick)
 		auto TrySpawnTerrain = [&](uint32 Word)
 		{
 			bool bDefinitiveAssetFailure = false;
-			if (AActor* Terrain = SpawnTerrain(Word, &bDefinitiveAssetFailure))
+			if (AActor* Terrain = SpawnTerrain(Word, &bDefinitiveAssetFailure, Tick.bHavePlayerLandblock ? static_cast<int32>(Tick.PlayerLandblock) : -1))
 			{
 				State().UnresolvableTerrain.Remove(Word);
 				AddTerrainActorEntry(Word, Terrain);
@@ -989,13 +976,10 @@ void UAcWorldStreamer::TickEnvCellSystem(FAcWorldStreamerTickState& Tick)
 				}
 				EnsureEnvCellBlockLoaded(Word); // bin mode: parse this block's cells so we can enumerate them
 				KeepEnvCellBlocks.Add(Word); // parsed + in range -> hold resident (no re-parse next tick)
-				if (const TArray<uint16>* Cells = State().BuildingCellsByBlock.Find(Word))
+				const bool bNearArrival = FMath::Max(FMath::Abs(dx), FMath::Abs(dy)) <= PortalEnvCellReadyRadius;
+				for (const uint16 CellIdx : FindRoomsSeenFromOutside(Word))
 				{
-					const bool bNearArrival = FMath::Max(FMath::Abs(dx), FMath::Abs(dy)) <= PortalEnvCellReadyRadius;
-					for (const uint16 CellIdx : *Cells)
-					{
-						AddDesiredCell((Word << 16) | CellIdx, bNearArrival); // the SeenOutside room only -- no PVS (see above)
-					}
+					AddDesiredCell((Word << 16) | CellIdx, bNearArrival); // the SeenOutside room only -- no PVS (see above)
 				}
 			}
 		}
@@ -1165,6 +1149,7 @@ void UAcWorldStreamer::TickEnvCellSystem(FAcWorldStreamerTickState& Tick)
 				if ((C.Key() >> 16) == Word) { C.RemoveCurrent(); }
 			}
 			State().BuildingCellsByBlock.Remove(Word);
+			State().RoomsSeenFromOutside.Remove(Word);
 			It.RemoveCurrent();
 		}
 	}

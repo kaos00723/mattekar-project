@@ -176,6 +176,28 @@ static bool PlanSides(const FAcEnvCell& Cell, const AcDungeonSpaces::FCellEdges&
 	return true;
 }
 
+/** A hanging pinned beside a corner keeps its whole picture: the posts are the kit's, not retail's. */
+static void ClearHangingCorners(const FAcEnvCell& Cell, TArray<float>& InOutCornerYawDegrees)
+{
+	constexpr uint32 ScarletHanging = 0x01000EBAu;
+	constexpr double PostMeters = 4.8;
+	constexpr double ReachMeters = 1.3; // half the 2 m cloth and half the post
+	for (const FAcScenePlacement& Static : Cell.Statics)
+	{
+		if (Static.ModelId != ScarletHanging)
+		{
+			continue;
+		}
+		const FVector Hanging = Cell.AcRot.UnrotateVector(Static.AcPos - Cell.AcPos);
+		InOutCornerYawDegrees.RemoveAll([&Hanging](float YawDegrees)
+		{
+			// The module frame's Y is flipped against the cell's.
+			const FVector Post = FRotator(0.0, YawDegrees, 0.0).RotateVector(FVector(-PostMeters, -PostMeters, 0.0));
+			return FVector2D::Distance(FVector2D(Hanging), FVector2D(Post.X, -Post.Y)) < ReachMeters;
+		});
+	}
+}
+
 // This timber surface is shared across dungeons. Only the two Academy hall layouts
 // below it take the starting room's boards and beams.
 static bool IsAcademyHallCap(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvCell*(uint16)> FindCell)
@@ -249,8 +271,13 @@ bool AcFurnishedChamber::Plan(const FAcEnvCell& Cell, TFunctionRef<const FAcEnvC
 		{
 			OutPlan.CornerModule = ChamberTallCornerPost;
 		}
-		return PlanSides(Cell, Edges, TEXT("Side"), true, FindCell,
-			[](const FAcEnvCell& Neighbour) { return IsPlasterRoom(Neighbour.Surfaces); }, OutPlan);
+		if (!PlanSides(Cell, Edges, TEXT("Side"), true, FindCell,
+			[](const FAcEnvCell& Neighbour) { return IsPlasterRoom(Neighbour.Surfaces); }, OutPlan))
+		{
+			return false;
+		}
+		ClearHangingCorners(Cell, OutPlan.CornerYawDegrees);
+		return true;
 	}
 	// An upper storey over a dressed room: plaster walls with the oak plate on the storey line, the
 	// kit ceiling under its own top, no floor of its own.

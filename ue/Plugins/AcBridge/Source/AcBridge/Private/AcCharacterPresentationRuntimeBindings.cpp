@@ -1,5 +1,6 @@
 #include "AcCharacterPresentationDomain.h"
 
+#include "AcDomainProfile.h"
 #include "AcRuntimeAnimSequence.h"
 #include "AcRetainedPartAnimInstance.h"
 #include "AcRuntimeSkeletalCacheDomain.h"
@@ -91,6 +92,7 @@ bool UAcCharacterPresentationDomain::BindRuntimeSkeletalAnimation(
 	// Mirrored actors wait for retail phase; local scenery owns its default animation clock.
 	Component.AnimationData.SavedPlayRate = bMirroredActor ? 0.0f : 1.0f;
 	Component.AnimationData.SavedPosition = 0.0f;
+	AcDomainProfile::FStep Step(TEXT("bind mesh"));
 	Component.SetSkeletalMesh(Mesh);
 	Component.SetAnimInstanceClass(UAcRetainedPartAnimInstance::StaticClass());
 	if (Component.IsRegistered())

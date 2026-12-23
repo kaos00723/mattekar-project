@@ -224,12 +224,22 @@ bool AcCreaturePilotPayload::Read(const FString& Directory, FAcCreaturePilotPayl
 	return true;
 }
 
+bool AcCreaturePilotPayload::Prepare(FAcCreaturePilotPayloadRead& Read, FString& OutError)
+{
+	if (Read.Mesh) { return true; }
+	if (!AcPrepareCreaturePilotMaterialMaps(Read.Maps,OutError)) { return false; }
+	const FAcCreaturePilotSplit& Split = Read.Authored.Split;
+	Read.Mesh = AcCharacterLod::PrepareMesh(Split.Render,Split.Coarser,Split.Lods,OutError);
+	return Read.Mesh.IsValid();
+}
+
 USkeletalMesh* AcCreaturePilotPayload::Build(FAcCreaturePilotPayloadRead& Read, FString& OutError)
 {
 	check(IsInGameThread());
+	if (!Prepare(Read,OutError)) { return nullptr; }
 	UMaterialInstanceDynamic* Material = AcCreateCreaturePilotMaterial(Read.Maps,OutError,Read.Translucency);
 	if (!Material) { return nullptr; }
-	// The maps are uploaded; their file bytes go with the read.
+	// The textures have the baked maps' pixels; what is left of the maps goes with the read.
 	Read.Maps = FAcCreaturePilotMaterialMaps();
 	if (Read.bFx)
 	{
@@ -269,9 +279,9 @@ USkeletalMesh* AcCreaturePilotPayload::Build(FAcCreaturePilotPayloadRead& Read, 
 			Material->SetScalarParameterValue(TEXT("WetDarkening"),Read.WetDarkening);
 		}
 	}
-	const FAcCreaturePilotSplit& Split = Read.Authored.Split;
 	TArray<UMaterialInterface*> Materials = {Material};
-	return AcCharacterLod::BuildMesh(Split.Render,Split.Coarser,Split.Lods,Materials,nullptr,OutError);
+	const TSharedPtr<FAcRuntimeSkeletalPrepared> Prepared = MoveTemp(Read.Mesh);
+	return AcCharacterLod::BuildPreparedMesh(Read.Authored.Split.Render,*Prepared,Materials,nullptr,OutError);
 }
 
 FAcCreaturePilotPayloadLoads::FReadResult FAcCreaturePilotPayloadLoads::ReadDirectory(const FString& Directory,
@@ -280,7 +290,8 @@ FAcCreaturePilotPayloadLoads::FReadResult FAcCreaturePilotPayloadLoads::ReadDire
 	FReadResult Result;
 	const double Start = FPlatformTime::Seconds();
 	TSharedRef<FAcCreaturePilotPayloadRead> Read = MakeShared<FAcCreaturePilotPayloadRead>();
-	if (AcCreaturePilotPayload::Read(Directory,*Read,Result.Error,Tier)) { Result.Read = Read; }
+	if (AcCreaturePilotPayload::Read(Directory,*Read,Result.Error,Tier) &&
+		AcCreaturePilotPayload::Prepare(*Read,Result.Error)) { Result.Read = Read; }
 	Result.Milliseconds = (FPlatformTime::Seconds() - Start) * 1000.0;
 	return Result;
 }
@@ -388,7 +399,7 @@ TSharedPtr<const FAcCreaturePilotAuthored> FAcCreaturePilotPayloadLoads::Request
 		bOutPending = true;
 		return nullptr;
 	}
-	// Building uploads the maps and the mesh on the game thread: one a frame keeps a crowd's first sighting from
+	// Building makes the textures and the mesh on the game thread: one a frame keeps a crowd's first sighting from
 	// stacking every build into one hitch. A read that failed has nothing to build.
 	if (Running->Task.GetResult().Read)
 	{

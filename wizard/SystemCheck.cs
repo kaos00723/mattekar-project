@@ -25,7 +25,6 @@ internal static class GpuRequirements
     public const uint MinIntelDriverMajor = 101;        // 101.5989 (Arc and 11th gen and later)
     public const uint MinIntelDriverMinor = 5989;
     public const int MinMemoryGigabytes = 8;
-    public const int MinFreeDiskGigabytes = 25;
     public const int MinWindowsBuild = 18363;           // Windows 10 1909, the Agility SDK's floor for SM 6.6
 
     /// <summary>Bump when a requirement changes, so a cached result is checked again.</summary>
@@ -287,9 +286,9 @@ internal static class SystemCheck
         if (facts.FreeDiskBytes is long free)
         {
             found.Add($"Free disk space on {facts.DiskName}: {Gigabytes(free)}");
-            if (free < (long)GpuRequirements.MinFreeDiskGigabytes << 30)
+            if (free < (long)DiskSpace.InstallGigabytes << 30)
             {
-                problems.Add(new($"Free disk space on {facts.DiskName}", Gigabytes(free), $"about {GpuRequirements.MinFreeDiskGigabytes} GB"));
+                problems.Add(new($"Free disk space on {facts.DiskName}", Gigabytes(free), $"about {DiskSpace.InstallGigabytes} GB"));
             }
         }
         else
@@ -317,7 +316,7 @@ internal static class SystemCheck
         try
         {
             DriveInfo drive = new(Path.GetPathRoot(Path.GetFullPath(root))!);
-            diskName = $"drive {drive.Name.TrimEnd('\\').TrimEnd(':')}";
+            diskName = DiskSpace.DriveLabel(drive);
             free = drive.AvailableFreeSpace;
         }
         catch (Exception exception) when (exception is IOException or ArgumentException or UnauthorizedAccessException)

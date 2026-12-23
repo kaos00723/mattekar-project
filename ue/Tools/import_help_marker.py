@@ -131,7 +131,7 @@ def material(textures):
             if not editing.connect_material_property(expression, '', prop):
                 raise RuntimeError('Cannot connect help-marker material ' + str(prop))
         editing.connect_material_property(constant(.20), '', unreal.MaterialProperty.MP_SPECULAR)
-        compose_exterior(candidate, dict(response=STONE))
+        compose_exterior(candidate, dict(response=STONE, allow_snow=True))
     problems = unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(candidate)
     if problems:
         raise RuntimeError(str(problems))

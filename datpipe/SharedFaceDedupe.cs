@@ -273,7 +273,8 @@ internal static class SharedFaceDedupe
     ///
     /// The runtime streams (UAcWorldStreamer::TickEnvCellSystem):
     ///   (b) indoors: the player's cell PLUS its precomputed VisibleCells PVS; and
-    ///   (a) outdoors: every SeenOutside cell of each in-range landblock, WITHOUT their PVS.
+    ///   (a) outdoors: every SeenOutside cell of each in-range landblock that one of its buildings shows
+    ///       (EnvCells.RoomsBuildingsShow), WITHOUT their PVS.
     /// Each of those is one "render set" here. Two adjacent cells separated by a solid wall need not
     /// see each other, so co-residency is emphatically not implied by adjacency.
     /// </summary>
@@ -718,10 +719,11 @@ internal static class SharedFaceDedupe
             shrink[cellIdx] = new CellShrink(
                 Vector3.Transform(local0, c.Position.Orientation) + c.Position.Origin, radius);
         }
+        var shown = cells.Select(c => c.Id >> 16).Distinct().ToDictionary(word => word, EnvCells.RoomsBuildingsShow);
         var residency = CellResidency.FromPvs(cells.ToDictionary(
             c => (ushort)(c.Id & 0xFFFF),
             c => ((IReadOnlyCollection<ushort>)c.VisibleCells.Select(v => (ushort)v).ToList(),
-                  c.SeenOutside)));
+                  c.SeenOutside && shown[c.Id >> 16].Contains((ushort)c.Id))));
         return PlanDrops(placed, residency, shrink, insetGain);
     }
 

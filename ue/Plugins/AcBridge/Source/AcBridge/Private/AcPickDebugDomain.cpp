@@ -20,6 +20,7 @@
 #include "Rendering/SlateRenderer.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/SLeafWidget.h"
+#include "Widgets/SViewport.h"
 
 using AcWorldPick::EVerdict;
 
@@ -117,6 +118,34 @@ static FAutoConsoleCommandWithWorldAndArgs GPickDebugDumpCommand(
 		}
 	}));
 
+static FAutoConsoleCommandWithWorldAndArgs GPickDebugAtCommand(
+	TEXT("ac.PickDebug.At"),
+	TEXT("Log what a click at a viewport position picks, as AC_PICK lines, without the mouse. ")
+	TEXT("Args: X and Y as fractions of the viewport (0.5 0.5 is its centre), then an optional nonce."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const UAcPickDebugDomain* Domain = FindPickDebugDomain(World);
+		if (!Domain || Args.Num() < 2)
+		{
+			UE_LOG(LogAcBridge, Display, TEXT("ac.PickDebug.At: needs a play session and X Y in 0..1"));
+			return;
+		}
+		Domain->DumpAt(FVector2D(FCString::Atod(*Args[0]), FCString::Atod(*Args[1])), Args.Num() > 2 ? Args[2] : TEXT("0"));
+	}));
+
+static FAutoConsoleCommandWithWorldAndArgs GPickDebugGridCommand(
+	TEXT("ac.PickDebug.Grid"),
+	TEXT("Pick at every cell of a grid over the viewport and log the map (one letter per object, '.' for none) ")
+	TEXT("with the mean and worst pick time. Args: columns, rows (default 48 27), then an optional nonce."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		if (const UAcPickDebugDomain* Domain = FindPickDebugDomain(World))
+		{
+			Domain->DumpGrid(Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 48, Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 27,
+				Args.Num() > 2 ? Args[2] : TEXT("0"));
+		}
+	}));
+
 /** Hit-test-invisible overlay; all the drawing is the domain's PaintOverlay. */
 class SAcPickDebugOverlay final : public SLeafWidget
 {
@@ -179,6 +208,7 @@ bool UAcPickDebugDomain::IsEnabled()
 
 void UAcPickDebugDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
+	PlayerObjectId = Ctx.bInWorld ? Ctx.PlayerGuid : 0;
 	if (!IsEnabled())
 	{
 		TeardownOverlay();
@@ -238,6 +268,91 @@ void UAcPickDebugDomain::Dump(const FString& Nonce) const
 	for (const FString& Line : Lines)
 	{
 		UE_LOG(LogAcBridge, Display, TEXT("%s"), *Line);
+	}
+}
+
+bool UAcPickDebugDomain::FindScreenPosition(const FVector2D& ViewportFraction, FVector2D& OutPosition) const
+{
+	const UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
+	const UGameViewportClient* Viewport = World ? World->GetGameViewport() : nullptr;
+	const TSharedPtr<SViewport> Widget = Viewport ? Viewport->GetGameViewportWidget() : nullptr;
+	if (!Widget || PlayerObjectId == 0)
+	{
+		return false;
+	}
+	const FGeometry& Geometry = Widget->GetCachedGeometry();
+	OutPosition = FVector2D(Geometry.LocalToAbsolute(FVector2D(Geometry.GetLocalSize()) * ViewportFraction));
+	return true;
+}
+
+void UAcPickDebugDomain::DumpAt(const FVector2D& ViewportFraction, const FString& Nonce) const
+{
+	FVector2D Position = FVector2D::ZeroVector;
+	const bool bReady = FindScreenPosition(ViewportFraction, Position);
+	UE_LOG(LogAcBridge, Display, TEXT("AC_PICK_AT nonce=%s ok=%d x=%.4f y=%.4f"), *Nonce, bReady ? 1 : 0,
+		ViewportFraction.X, ViewportFraction.Y);
+	if (!bReady)
+	{
+		return;
+	}
+	FAcWorldPickReport Report;
+	Subsystem->PickUseTargetAtScreenPosition(PlayerObjectId, Position, &Report);
+	TArray<FString> Lines;
+	Report.Describe(Lines);
+	for (const FString& Line : Lines)
+	{
+		UE_LOG(LogAcBridge, Display, TEXT("%s"), *Line);
+	}
+}
+
+void UAcPickDebugDomain::DumpGrid(int32 Columns, int32 Rows, const FString& Nonce) const
+{
+	Columns = FMath::Clamp(Columns, 1, 160);
+	Rows = FMath::Clamp(Rows, 1, 90);
+	static const FString Letters = TEXT("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789");
+	TArray<uint32> Ids;
+	TArray<int32> Counts;
+	TArray<FString> Map;
+	double TotalSeconds = 0.0;
+	double WorstSeconds = 0.0;
+	for (int32 Row = 0; Row < Rows; ++Row)
+	{
+		FString& Line = Map.AddDefaulted_GetRef();
+		for (int32 Column = 0; Column < Columns; ++Column)
+		{
+			FVector2D Position = FVector2D::ZeroVector;
+			if (!FindScreenPosition(FVector2D((Column + 0.5) / Columns, (Row + 0.5) / Rows), Position))
+			{
+				UE_LOG(LogAcBridge, Display, TEXT("AC_PICK_GRID nonce=%s ok=0 reason=not-in-world"), *Nonce);
+				return;
+			}
+			const double StartSeconds = FPlatformTime::Seconds();
+			const uint32 Id = Subsystem->PickUseTargetAtScreenPosition(PlayerObjectId, Position);
+			const double Seconds = FPlatformTime::Seconds() - StartSeconds;
+			TotalSeconds += Seconds;
+			WorstSeconds = FMath::Max(WorstSeconds, Seconds);
+			if (Id == 0)
+			{
+				Line.AppendChar(TEXT('.'));
+				continue;
+			}
+			const int32 Index = Ids.AddUnique(Id);
+			Counts.SetNumZeroed(Ids.Num());
+			++Counts[Index];
+			Line.AppendChar(Index < Letters.Len() ? Letters[Index] : TEXT('?'));
+		}
+	}
+	UE_LOG(LogAcBridge, Display, TEXT("AC_PICK_GRID nonce=%s ok=1 cols=%d rows=%d meanMs=%.4f worstMs=%.4f"),
+		*Nonce, Columns, Rows, TotalSeconds * 1000.0 / (Columns * Rows), WorstSeconds * 1000.0);
+	for (const FString& Line : Map)
+	{
+		UE_LOG(LogAcBridge, Display, TEXT("AC_PICK_GRID |%s|"), *Line);
+	}
+	for (int32 Index = 0; Index < Ids.Num(); ++Index)
+	{
+		UE_LOG(LogAcBridge, Display, TEXT("AC_PICK_GRID %s = 0x%08X%s cells=%d"),
+			Index < Letters.Len() ? *Letters.Mid(Index, 1) : TEXT("?"), Ids[Index],
+			Ids[Index] == PlayerObjectId ? TEXT(" (you)") : TEXT(""), Counts[Index]);
 	}
 }
 

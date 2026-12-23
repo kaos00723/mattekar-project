@@ -13,6 +13,7 @@
 #include "AcSeasonCollisionGuard.h"
 #include "AcInstancedLod.h"
 #include "AcWorldStreamer.h"
+#include "AcGroundWindow.h"
 #include "AcBridgeSubsystem.h"
 #include "AcVegetationWindDomain.h"
 #include "AcWaterDomain.h"
@@ -24,10 +25,19 @@
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "HAL/PlatformTime.h"
+#include "LocalVertexFactory.h"
+#include "MaterialShared.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/PackageName.h"
+#include "PSOPrecache.h"
+#include "PSOPrecacheComponent.h"
+#include "PipelineStateCache.h"
 
 static FLinearColor RegionFrameOffset(const FIntVector& WorldOrigin, const FVector& RegionOrigin)
 {
@@ -112,6 +122,9 @@ void UAcRegionalScenerySubsystem::Initialize(FSubsystemCollectionBase& Collectio
 	Super::Initialize(Collection);
 	if (GetWorld()->IsGameWorld())
 	{
+#if WITH_EDITOR
+		RequestProceduralSurfacesEarly();
+#endif
 		Obsidian = MakeShared<FAcObsidianStream>();
 		BarrenMountains = MakeShared<FAcBarrenMountainStream>();
 		if (!BarrenMountains->Open())
@@ -274,6 +287,123 @@ bool UAcRegionalScenerySubsystem::IsPagePending(uint32 Landblock) const
 		(DesertCoast && DesertCoast->IsPending(Landblock)) || (BarrenMountains && BarrenMountains->IsPending(Landblock));
 }
 
+bool UAcRegionalScenerySubsystem::IsAnyGroundStreamPending(uint32 Landblock) const
+{
+	return IsPagePending(Landblock) || (Tundra && Tundra->IsPending(Landblock));
+}
+
+bool UAcRegionalScenerySubsystem::IsGroundBindingPending(uint32 Landblock) const
+{
+	if (IsAnyGroundStreamPending(Landblock))
+	{
+		return true;
+	}
+	UAcRegionalSceneryData* Region = RegionByWord.FindRef(Landblock);
+	if (!Region)
+	{
+		return false;
+	}
+	const bool bIsTundra = Region->TundraContactMask || Region->TundraSlatePaint;
+	const bool bIsCoast = !Region->CoastFields.IsEmpty();
+	UAcRegionalSceneryData* Secondary = (bIsTundra || bIsCoast) ? MountainByWord.FindRef(Landblock) : nullptr;
+	if (Secondary == Region)
+	{
+		Secondary = nullptr;
+	}
+	const bool bHasGroundVariant = !Region->TerrainVariants.IsEmpty() ||
+		(Secondary && (bIsTundra ? !Secondary->TundraTerrainVariants.IsEmpty() : !Region->MountainTerrainVariants.IsEmpty()));
+	if (!bHasGroundVariant)
+	{
+		return false;
+	}
+	const FGroundBinding* Existing = Ground.Find(Landblock);
+	return !Existing || Existing->Region.Get() != Region || Existing->SecondaryRegion.Get() != Secondary;
+}
+
+bool UAcRegionalScenerySubsystem::DeferTerrainVisibilityIfPending(uint32 Landblock, AActor& TerrainActor)
+{
+	if (!IsGroundBindingPending(Landblock))
+	{
+		return false;
+	}
+	UStaticMeshComponent* Surface = TerrainActor.FindComponentByClass<UStaticMeshComponent>();
+	if (!Surface)
+	{
+		return false;
+	}
+	Surface->SetVisibility(false);
+	DeferredTerrainVisibility.Add(Landblock, {Surface, FPlatformTime::Seconds()});
+	++GroundVisibilityRevision;
+	return true;
+}
+
+bool UAcRegionalScenerySubsystem::DeferOuterTerrainVisibilityIfPending(
+	uint32 Landblock, AActor& TerrainActor, uint32 PlayerLandblock)
+{
+	const int32 DeferMinDist = FMath::Max(AcGroundWindow::GetRadius() - 1, 2);
+	const int32 Dx = FMath::Abs(static_cast<int32>((Landblock >> 8) & 0xFFu) - static_cast<int32>((PlayerLandblock >> 8) & 0xFFu));
+	const int32 Dy = FMath::Abs(static_cast<int32>(Landblock & 0xFFu) - static_cast<int32>(PlayerLandblock & 0xFFu));
+	if (FMath::Max(Dx, Dy) < DeferMinDist)
+	{
+		return false;
+	}
+	return DeferTerrainVisibilityIfPending(Landblock, TerrainActor);
+}
+
+void UAcRegionalScenerySubsystem::FlushDeferredTerrainVisibility(const UAcWorldStreamer& Streamer,
+	const TSet<uint32>& Resident, uint32 PlayerWord, int32 RevealBelowDistance)
+{
+	if (DeferredTerrainVisibility.IsEmpty())
+	{
+		return;
+	}
+	const double NowSeconds = FPlatformTime::Seconds();
+	const int32 PlayerX = static_cast<int32>((PlayerWord >> 8) & 0xFFu);
+	const int32 PlayerY = static_cast<int32>(PlayerWord & 0xFFu);
+	constexpr double MaxDeferSeconds = 4.0;
+	for (auto It = DeferredTerrainVisibility.CreateIterator(); It; ++It)
+	{
+		const uint32 Word = It.Key();
+		UStaticMeshComponent* Surface = It.Value().Component.Get();
+		if (!Surface || !Streamer.HasRealizedTerrainBlock(Word))
+		{
+			It.RemoveCurrent();
+			++GroundVisibilityRevision;
+			continue;
+		}
+		const int32 BlockX = static_cast<int32>((Word >> 8) & 0xFFu);
+		const int32 BlockY = static_cast<int32>(Word & 0xFFu);
+		const int32 Dist = FMath::Max(FMath::Abs(BlockX - PlayerX), FMath::Abs(BlockY - PlayerY));
+		// Wait until the block enters Resident (scene/scenery realized), every regional ground stream
+		// covering it finishes, and UpdateGround has bound its regional material on this frame.
+		const bool bReady = Resident.Contains(Word) && !IsAnyGroundStreamPending(Word);
+		const bool bSafetyReveal = Dist < RevealBelowDistance || (NowSeconds - It.Value().DeferredAtSeconds) > MaxDeferSeconds;
+		if (bReady || bSafetyReveal)
+		{
+			Surface->SetVisibility(true);
+			It.RemoveCurrent();
+			++GroundVisibilityRevision;
+		}
+	}
+}
+
+void UAcRegionalScenerySubsystem::RevealAllDeferredTerrain()
+{
+	if (DeferredTerrainVisibility.IsEmpty())
+	{
+		return;
+	}
+	for (const TPair<uint32, FDeferredTerrainVisibility>& Pair : DeferredTerrainVisibility)
+	{
+		if (UStaticMeshComponent* Surface = Pair.Value.Component.Get())
+		{
+			Surface->SetVisibility(true);
+		}
+	}
+	DeferredTerrainVisibility.Reset();
+	++GroundVisibilityRevision;
+}
+
 TArray<uint8> UAcRegionalScenerySubsystem::CopyGrassExclusion(uint32 Landblock) const
 {
 	TArray<uint8> Combined;
@@ -399,10 +529,144 @@ void UAcRegionalScenerySubsystem::ClearVisible()
 	}
 	Ground.Reset();
 	OriginalGround.Reset();
+	RevealAllDeferredTerrain();
 }
+
+#if WITH_EDITOR
+// Returns what is still compiling. The first request also asks for the shaders the material is missing.
+static FGraphEventArray RequestSurfacePipelines(UMaterialInterface& Material, FPSOPrecacheParams Params, EPSOPrecachePriority Priority)
+{
+	Params.bStaticLighting = false;
+	FPSOPrecacheVertexFactoryDataList VertexFactories;
+	VertexFactories.Add(FPSOPrecacheVertexFactoryData(&FLocalVertexFactory::StaticType));
+	TArray<FMaterialPSOPrecacheRequestID> RequestIDs;
+	return Material.PrecachePSOs(VertexFactories, Params, Priority, RequestIDs);
+}
+
+static FGraphEventArray RequestGroundPipelines(UMaterialInterface& Material, const UStaticMeshComponent& Surface, EPSOPrecachePriority Priority)
+{
+	FPSOPrecacheParams Params;
+	Params.bCastShadow = Surface.CastShadow;
+	Params.bCastShadowAsTwoSided = Surface.bCastShadowAsTwoSided;
+	Params.bAffectDynamicIndirectLighting = Surface.bAffectDynamicIndirectLighting;
+	Params.SetMobility(Surface.Mobility);
+	return RequestSurfacePipelines(Material, Params, Priority);
+}
+#endif
+
+// A region's terrain pipeline can take seconds to compile the first time. In the editor a block keeps the ground it
+// already shows until the region's own is ready, so it neither stops the frame nor leaves a hole.
+static bool IsGroundMaterialReady(UMaterialInterface& Material, const UStaticMeshComponent& Surface)
+{
+#if WITH_EDITOR
+	if (!PipelineStateCache::IsPSOPrecachingEnabled() ||
+		GetPSOPrecacheProxyCreationStrategy() == EPSOPrecacheProxyCreationStrategy::AlwaysCreate)
+	{
+		return true;
+	}
+	const FGraphEventArray Compiling = RequestGroundPipelines(Material, Surface, EPSOPrecachePriority::High);
+	const FMaterialResource* Resource = Material.GetMaterialResource(GMaxRHIShaderPlatform);
+	return Compiling.IsEmpty() && (!Resource || Resource->IsCompilationFinished());
+#else
+	return true;
+#endif
+}
+
+#if WITH_EDITOR
+void UAcRegionalScenerySubsystem::RequestProceduralSurfacesEarly()
+{
+	if (!PipelineStateCache::IsPSOPrecachingEnabled())
+	{
+		return;
+	}
+	const TArray<FSoftObjectPath> Paths = {
+		FSoftObjectPath(TEXT("/Game/Mattekar/RuntimeContent/Water/M_AcWaterSurface.M_AcWaterSurface")),
+		FSoftObjectPath(TEXT("/Game/Mattekar/RuntimeContent/Water/MI_AcWaterSurface_Far.MI_AcWaterSurface_Far")),
+		FSoftObjectPath(TEXT("/Game/Mattekar/Rendition/Sky/M_AcFarTerrain.M_AcFarTerrain"))};
+	UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths, FStreamableDelegate::CreateWeakLambda(this, [this, Paths]()
+	{
+		FPSOPrecacheParams Params;
+		Params.bCastShadow = false;
+		Params.SetMobility(EComponentMobility::Movable);
+		for (const FSoftObjectPath& Path : Paths)
+		{
+			if (UMaterialInterface* Material = Cast<UMaterialInterface>(Path.ResolveObject()))
+			{
+				RequestSurfacePipelines(*Material, Params, EPSOPrecachePriority::High);
+				EarlySurfaces.Add(Material);
+			}
+		}
+	}));
+}
+
+void UAcRegionalScenerySubsystem::RequestGroundEarly(const UAcWorldStreamer& Streamer, const TSet<uint32>& Resident)
+{
+	if (!PipelineStateCache::IsPSOPrecachingEnabled())
+	{
+		return;
+	}
+	const UStaticMeshComponent* Surface = nullptr;
+	FString Tier;
+	for (const uint32 Word : Resident)
+	{
+		const AActor* Terrain = Streamer.GetTerrainActorForBiome(Word);
+		Surface = Terrain ? Terrain->FindComponentByClass<UStaticMeshComponent>() : nullptr;
+		const UMaterialInstanceDynamic* Material = Surface ? Cast<UMaterialInstanceDynamic>(Surface->GetMaterial(0)) : nullptr;
+		// The variant's name ends in its quality tier (MI_AcSurfaceTerrain_Common_High).
+		if (Material && Material->Parent && Material->Parent->GetName().Split(TEXT("_"), nullptr, &Tier, ESearchCase::CaseSensitive, ESearchDir::FromEnd))
+		{
+			break;
+		}
+	}
+	if (Tier.IsEmpty() || Tier == EarlyGroundTier)
+	{
+		return;
+	}
+	EarlyGroundTier = Tier;
+	// No volcanic variants: few blocks use them, and a block whose pipeline was not asked for early only keeps the common ground longer.
+	// The native NoVolcanic ground is what a block near obsidian plains spawns with, so it has nothing to show until that is ready (#9352).
+	static const TCHAR* const Families[] = {
+		TEXT("RuntimeContent/SurfaceShaderVariants/MI_AcSurfaceTerrain_NoVolcanic"),
+		TEXT("Rendition/WorldArt/BarrenMountains/Shared/MI_BarrenMountains_Common"), TEXT("Rendition/WorldArt/BarrenMountains/Shared/MI_BarrenMountains_NoVolcanic"),
+		TEXT("Rendition/WorldArt/DesertCoast/Shared/MI_DesertCoast_Common"), TEXT("Rendition/WorldArt/DesertCoast/Shared/MI_DesertCoast_NoVolcanic"),
+		TEXT("Rendition/WorldArt/DesertCoast/Shared/MI_DesertCoastBarren_Common"), TEXT("Rendition/WorldArt/DesertCoast/Shared/MI_DesertCoastBarren_NoVolcanic"),
+		TEXT("Rendition/WorldArt/Wetland/Shared/MI_WetlandMarsh_Common"), TEXT("Rendition/WorldArt/Wetland/Shared/MI_WetlandMarsh_NoVolcanic"),
+		TEXT("Rendition/WorldArt/Wetland/Shared/MI_WetlandGrass_Common"), TEXT("Rendition/WorldArt/Wetland/Shared/MI_WetlandGrass_NoVolcanic"),
+		TEXT("Rendition/WorldArt/Tundra/Shared/MI_TundraTerrain_Common"), TEXT("Rendition/WorldArt/Tundra/Shared/MI_TundraTerrain_NoVolcanic"),
+		TEXT("Rendition/WorldArt/Tundra/Shared/MI_TundraPaint_Common"), TEXT("Rendition/WorldArt/Tundra/Shared/MI_TundraPaint_NoVolcanic"),
+		TEXT("Rendition/WorldArt/NorthernDirelands/Shared/MI_Terrain"), TEXT("Rendition/WorldArt/NorthernDirelands/Shared/MI_Terrain_NoVolcanic")};
+	TArray<FSoftObjectPath> Paths;
+	for (const TCHAR* Family : Families)
+	{
+		const FString Package = FString::Printf(TEXT("/Game/Mattekar/%s_%s"), Family, *Tier);
+		Paths.Emplace(Package + TEXT(".") + FPackageName::GetShortName(Package));
+	}
+	UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths, FStreamableDelegate::CreateWeakLambda(this,
+		[this, Paths, WeakSurface = TWeakObjectPtr<const UStaticMeshComponent>(Surface)]()
+	{
+		EarlyGround.Reset();
+		for (const FSoftObjectPath& Path : Paths)
+		{
+			UMaterialInterface* Material = Cast<UMaterialInterface>(Path.ResolveObject());
+			if (Material && WeakSurface.IsValid())
+			{
+				RequestGroundPipelines(*Material, *WeakSurface, EPSOPrecachePriority::Medium);
+				EarlyGround.Add(Material);
+			}
+		}
+		if (EarlyGround.IsEmpty())
+		{
+			EarlyGroundTier.Reset(); // The block left before the load finished: ask again with another.
+		}
+	}));
+}
+#endif
 
 void UAcRegionalScenerySubsystem::UpdateGround(UAcWorldStreamer& Streamer, const TSet<uint32>& Resident)
 {
+#if WITH_EDITOR
+	RequestGroundEarly(Streamer, Resident);
+#endif
 	const FIntVector Origin = GetWorld()->OriginLocation;
 	const bool bRebased = Origin != LastOrigin;
 	for (auto It = Ground.CreateIterator(); It; ++It)
@@ -467,7 +731,7 @@ void UAcRegionalScenerySubsystem::UpdateGround(UAcWorldStreamer& Streamer, const
 		{
 			Parent = Region->TerrainVariants.FindRef(Current->Parent);
 		}
-		if (Parent)
+		if (Parent && IsGroundMaterialReady(*Parent, *Surface))
 		{
 			UMaterialInstanceDynamic* Applied = UMaterialInstanceDynamic::Create(Parent, Surface);
 			Applied->CopyInterpParameters(Current);
@@ -504,10 +768,9 @@ void UAcRegionalScenerySubsystem::UpdateGround(UAcWorldStreamer& Streamer, const
 				Applied->SetTextureParameterValue(TEXT("SlatePaintMask"), Region->TundraSlatePaint);
 				Applied->SetScalarParameterValue(TEXT("TundraBedrockStrength"), 0.88f);
 			}
-			if (bHasOverlapMountain && bIsTundra && Current->Parent)
+			if (bHasOverlapMountain && bIsTundra)
 			{
-				const bool bCommonParent = Current->Parent->GetName().Contains(TEXT("_Common_"));
-				Applied->SetScalarParameterValue(TEXT("TundraContactDetailUvScale"), bCommonParent ? (1.0f / 145.0f) : 0.0f);
+				Applied->SetScalarParameterValue(TEXT("TundraContactDetailUvScale"), 1.0f / 145.0f);
 			}
 			Applied->SetVectorParameterValue(TEXT("FrameOffset"), RegionFrameOffset(Origin, Region->MaterialOriginCm));
 			// The mountain material offsets only the shadow caster, by a fixed
@@ -765,11 +1028,14 @@ void UAcRegionalScenerySubsystem::Update(UAcWorldStreamer& Streamer, const TSet<
 	{
 		BarrenMountains->Update(*this, Resident);
 	}
+	const int32 RevealBelowDistance = FMath::Max(AcGroundWindow::GetRadius() - 1, 2);
 	if (Regions.IsEmpty() && Ground.IsEmpty())
 	{
+		FlushDeferredTerrainVisibility(Streamer, Resident, PlayerWord, RevealBelowDistance);
 		return;
 	}
 	UpdateGround(Streamer, Resident);
+	FlushDeferredTerrainVisibility(Streamer, Resident, PlayerWord, RevealBelowDistance);
 	int32 Budget = 6;
 	for (FCellState& Cell : Cells)
 	{

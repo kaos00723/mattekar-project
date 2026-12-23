@@ -25,7 +25,6 @@ struct FAcNativeAppraisal
 	AcCore::FAppraisalProfile Profile;
 
 	bool IsCreature() const { return Profile.Creature.has_value() || (ItemType.Get(0u) & 0x10u) != 0; }
-	bool HasItemSpells() const { return Profile.WireSuccess && !IsCreature() && !Profile.Spells.empty(); }
 };
 using FAcNativeComponentRestockRef = TSharedRef<const AcCore::FComponentRestockRequest, ESPMode::ThreadSafe>;
 
@@ -79,4 +78,8 @@ struct FAcNativeUiEvent
 	// A published appraisal owns property tables. Share it with readers of the retained ring.
 	std::variant<FAcNativeGameplayText, FAcNativeAppraisalRef, FAcNativeComponentRestockRef, FAcNativeCombatFeedback,
 		FAcNativeFrameRateToggle, FAcNativeChatFileRequest, FAcNativeDecalRestart> Payload;
+	/** A line a plugin printed: the first to go when the game falls behind (#9330). */
+	bool bPluginLine = false;
+	/** Its place in the session's events, set as it is added. */
+	uint32 Sequence = 0;
 };

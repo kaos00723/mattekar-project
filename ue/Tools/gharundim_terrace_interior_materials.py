@@ -81,7 +81,7 @@ def basin():
     for channel in ('base','normal','roughness'):
         name='basin_mineral_'+channel
         compression={'base':unreal.TextureCompressionSettings.TC_DEFAULT,
-            'normal':unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP,
+            'normal':unreal.TextureCompressionSettings.TC_BC7,
             'roughness':unreal.TextureCompressionSettings.TC_GRAYSCALE}[channel]
         path=import_texture(unreal.AssetToolsHelpers.get_asset_tools(),str(SOURCE/(name+'.png')),
             ROOT+'Textures',channel=='base',compression,save=False,strict=True)

@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import sys
 import unreal
+from material_graph_edit import pivot_position
 
 PLINTH_SLOTS=['surface_0x08000725','surface_0x0800073B']
 ENVELOPE=((-330,330),(-440,440),(-12,692))
@@ -20,8 +21,8 @@ def valid(obj):
 
 
 def material(code):
-    """World-space bronze material: base colour, normal, roughness and metallic from
-    the authored shader."""
+    """Bronze material anchored to the mesh's pivot: base colour, normal, roughness and
+    metallic from the authored shader."""
     m=unreal.new_object(unreal.Material)
     m.set_editor_property('two_sided',True)
     m.set_editor_property('used_with_instanced_static_meshes',True)
@@ -49,6 +50,7 @@ def material(code):
     node.set_editor_property('additional_outputs',outputs)
     for name,cls,pin in bindings:
         source=mel.create_material_expression(m,cls)
+        if name=='World': source=pivot_position(m,source)
         if not mel.connect_material_expressions(source,pin,node,name):
             raise RuntimeError('Material input failed: '+name)
     mel.connect_material_property(node,'',unreal.MaterialProperty.MP_BASE_COLOR)

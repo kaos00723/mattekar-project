@@ -68,13 +68,15 @@ bool FAcRuntimeContentPipelineTest::RunTest(const FString&)
 	// item is prepared before the game thread pumps again. (With one start per slot per tick, at most
 	// two could be.)
 	Cache->Pump();
+	// A lane publishes its item before it returns, so wait for the lanes as well as the items (#9348).
 	const double PrepareDeadline = FPlatformTime::Seconds() + 10.0;
-	while (Cache->GetStats().PreparedCount + static_cast<int32>(AcHandledCount(*Cache)) < 3 &&
+	FAcRuntimeContentCacheStats Prepared = Cache->GetStats();
+	while ((Prepared.PreparedCount + static_cast<int32>(AcHandledCount(*Cache)) < 3 || Prepared.ActiveTasks > 0) &&
 		FPlatformTime::Seconds() < PrepareDeadline)
 	{
 		FPlatformProcess::SleepNoStats(0.001f);
+		Prepared = Cache->GetStats();
 	}
-	const FAcRuntimeContentCacheStats Prepared = Cache->GetStats();
 	TestEqual(TEXT("all three items prepare between ticks"),
 		Prepared.PreparedCount + static_cast<int32>(AcHandledCount(*Cache)), 3);
 	TestEqual(TEXT("the lanes have returned with nothing left to prepare"), Prepared.ActiveTasks, 0);

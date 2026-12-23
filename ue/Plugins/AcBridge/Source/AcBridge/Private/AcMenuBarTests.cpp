@@ -1,5 +1,6 @@
 #include "AcMenuBarDomain.h"
 #include "AcMenuBarWidget.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -795,7 +796,7 @@ bool FAcMenuBarEditHudTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("MenuBarEditHud"),
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("MenuBarEditHud"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	FAcLocalAccountScope Scope;
 	Scope.Token = TEXT("v1-00000000000000eb");

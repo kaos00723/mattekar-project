@@ -10,6 +10,8 @@ ART = Path(__file__).resolve().parents[1] / "SourceArt/Mattekar/Rendition/WorldA
 PACKAGE = "/Game/Mattekar/Rendition/WorldArt/ObsidianPlains"
 EDIT = u.MaterialEditingLibrary
 CALDERA = "Shared exposed caldera obsidian"
+# A static 0 here compiles the plains out of the variants for blocks that never show them (#9352).
+LAYER_INPUT = "ObsidianLayer"
 FINISH = (("Color", 3), ("Normal", 3), ("Finish", 3), ("Reflectance", 1))
 
 
@@ -26,7 +28,7 @@ def ground_code(caldera=False):
                 "MkOutNormal=IncomingNormal; MkOutRoughness=IncomingRoughness; MkOutCoverage=IncomingCoverage;"
                 "MkOutNormalCoverage=IncomingNormalCoverage; MkOutReflectance=0;")
     ready = ("uint atlasWidth, atlasHeight; FragmentMap.GetDimensions(atlasWidth,atlasHeight);"
-             "if(atlasWidth!=1024){" + fallback + "return IncomingColor;}")
+             "if(" + ("" if caldera else LAYER_INPUT + "<.5||") + "atlasWidth!=1024){" + fallback + "return IncomingColor;}")
     common = "\n".join((ready, source("obsidian_field"), identity, source("pixel_footprint"),
                         "float3 geometric=" + slope + ";", source("fractured_glass"),
                         "float2 fieldP=WSDemote(WSSubtract(LWCWorldCm,WSPromote(float3(900000,-850000,0)))).xy*.01;",

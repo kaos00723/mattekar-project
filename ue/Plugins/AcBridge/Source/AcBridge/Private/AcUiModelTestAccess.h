@@ -139,6 +139,11 @@ struct FAcUiModelTestAccess
 	}
 
 	/** Mark the model unavailable with the player-facing reason. */
+	static void SetSpellSource(UAcMagicModel& Model, TFunction<bool(int64, FAcMagicSpellValue&)> Source)
+	{
+		Model.SetSpellSource(MoveTemp(Source));
+	}
+
 	static void SetMagicUnavailable(UAcMagicModel& Model, const FString& Message)
 	{
 		Model.SetUnavailable(Message);

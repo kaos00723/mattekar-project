@@ -1,7 +1,8 @@
 """Hang a textile in the shared cloth wind: tied along its rod, and kept out of the wall behind it.
 
 UV1.x of the mesh is how far each vertex swings, as a share of 100 cm, and UV1.y is
-1 for a cloth against a wall and 0 for one that hangs clear on a post.
+1 for a cloth against a wall, 0 for one that hangs clear on a post, and 2 for one of a pair that hang back to back
+with a pole between them.
 """
 from pathlib import Path
 
@@ -27,18 +28,21 @@ return Position + float3(700*Turn, 430*Turn, 0);
 # The pavilion's canvas is pinned all round and moves 40 cm at most. A cloth on a rod swings farther: this much
 # for a weight of one. It swings across its own face and hardly in its own plane, where it is stiff and where a
 # post's pole stands. Whatever the wind's heading, a wall turns it out into the room, so the cloth only ever
-# leaves the wall. A breeze stirs hanging cloth more than its share of a storm would. The hem rises as it swings:
+# leaves the wall. Of a pair, the cloth on the lee side blows out and the other only stirs, clear of the pole
+# between them. A breeze stirs hanging cloth more than its share of a storm would. The hem rises as it swings:
 # the cloth does not stretch.
 SWING = """
 if (dot(Wind, Wind) < 1e-8) return float3(0, 0, 0);
 float Roll = 1 + .32*sin(6*UV.y + 2.5*UV.x - 2.1*Time + .004*Shifted.x);
-float2 Room = normalize(Axis.xy)*(Side < 0 ? -1 : 1);
+bool Pair = Hung.y > 1.5;
+float2 Room = normalize(Axis.xy)*((Pair ? Model.y : Side) < 0 ? -1 : 1);
 float2 Along = float2(-Room.y, Room.x);
 float Face = dot(Wind.xy, Room);
 float Edge = dot(Wind.xy, Along);
-float Out = Hung.y < .5 ? Face + 1.1*Edge*sin(2.3*Time - 5*UV.y + .004*Shifted.x) : abs(Face) + .5*abs(Edge);
+float Out = Pair ? max(Face, -.2*Face) + .45*abs(Edge) :
+    Hung.y < .5 ? Face + 1.1*Edge*sin(2.3*Time - 5*UV.y + .004*Shifted.x) : abs(Face) + .5*abs(Edge);
 float Stir = pow(clamp(length(Weather.xy), .3, 1), -.35);
-float2 Swung = 2.5*Stir*(Room*Out*Roll + Along*(Hung.y < .5 ? .1 : .2)*Edge);
+float2 Swung = 2.5*Stir*(Room*Out*Roll + Along*(Hung.y < .5 || Pair ? .1 : .2)*Edge);
 return float3(Swung, .5*Wind.z + dot(Swung, Swung)/600);
 """
 
@@ -51,8 +55,11 @@ return clamp(normalize(Blown) - normalize(Still), -.5, .5);
 """
 
 
-def hang(material, bindings):
-    """Drive the material's world position offset, and make the surface normal in `bindings` follow it."""
+def hang(material, bindings, side=None):
+    """Drive the material's world position offset, and make the surface normal in `bindings` follow it.
+
+    `side` is a node for a mesh whose cloths face opposite ways; without it the side is the placement's own.
+    """
     editing = unreal.MaterialEditingLibrary
 
     def node(kind, **settings):
@@ -88,13 +95,14 @@ return float4(R, 0, 0, .1);""", [('Hung', hung, '')], unreal.CustomMaterialOutpu
                   sources.TRANSFORMSOURCE_INSTANCE, targets.TRANSFORM_WORLD)
     add_cloth_motion(material, tint, dict(UV=place, P=shifted, NormalWS=axis), Path(unreal.Paths.project_dir())/WIND)
     wind = editing.get_material_property_input_node(material, unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
-    side = node(unreal.MaterialExpressionScalarParameter, parameter_name='WallSide', default_value=0.,
-                use_custom_primitive_data=True, primitive_data_index=WALL_SIDE_DATA)
+    side = side or node(unreal.MaterialExpressionScalarParameter, parameter_name='WallSide', default_value=0.,
+                        use_custom_primitive_data=True, primitive_data_index=WALL_SIDE_DATA)
     weather = node(unreal.MaterialExpressionCollectionParameter)
     weather.set_editor_property('collection', unreal.load_asset('/Game/Mattekar/RuntimeContent/MPC_AcWeather'))
     weather.set_editor_property('parameter_name', 'BiomeWind')
     swing = custom(material, 'Cloth swings out of its wall', SWING, [
         ('Wind', wind, ''), ('Hung', hung, ''), ('UV', place, ''), ('Axis', axis, ''), ('Side', side, ''),
+        ('Model', mesh_position(material, position), ''),
         ('Shifted', shifted, ''), ('Weather', weather, ''), ('Time', node(unreal.MaterialExpressionTime), '')])
     if not editing.connect_material_property(swing, '', unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET):
         raise RuntimeError('Cannot hang the cloth in the wind')

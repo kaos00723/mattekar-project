@@ -1,4 +1,5 @@
 #include "AcFindTargetSound.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -120,7 +121,7 @@ bool FAcFindTargetSoundFileTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("an odd chunk missing its padding is refused"), ReadWave(Unpadded, Data) == EWaveResult::NotPcmWave);
 	TArray<uint8> Bytes;
 	TestTrue(TEXT("a missing file is unreadable"),
-		ReadWaveFile(FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("no-such-sound.wav")), Data, Bytes) ==
+		ReadWaveFile(FPaths::Combine(AcTestScratch::Dir(), TEXT("no-such-sound.wav")), Data, Bytes) ==
 		EWaveResult::Unreadable);
 	for (const EWaveResult Result : {EWaveResult::Unreadable, EWaveResult::TooLarge, EWaveResult::NotPcmWave,
 		EWaveResult::TooLong})
@@ -159,7 +160,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcFindTargetSoundStoreTest,
 bool FAcFindTargetSoundStoreTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	const FString Directory = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("FindTargetSound"),
+	const FString Directory = FPaths::Combine(AcTestScratch::Dir(), TEXT("FindTargetSound"),
 		FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT
 	{

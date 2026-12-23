@@ -568,8 +568,8 @@ void UAcSettingsWidget::RefreshAccessibleText()
 	{
 		SetSettingsAccessibleText(FrameRateSlider, FText::Format(
 			NSLOCTEXT("MattekarSettings", "FrameRateAccessible",
-				"Frame Rate Limit, current {0} frames per second{1}. Zero means unlimited."),
-			FText::AsNumber(DraftEngine.FrameRateLimit, &WholeNumberFormat),
+				"Frame Rate Limit, current {0}{1}. The lowest position matches your display, the highest is unlimited."),
+			GetDraftFrameRateLimitText(),
 			ChangedText(!FMath::IsNearlyEqual(
 				DraftEngine.FrameRateLimit, CommittedEngine.FrameRateLimit))));
 	}

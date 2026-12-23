@@ -1,8 +1,12 @@
 #include "AcUpscalerDebugViewGuard.h"
 
 #include "AcBridgeLog.h"
+#include "Engine/Engine.h"
 #include "Features/IModularFeatures.h"
 #include "IUpscalerModularFeature.h"
+#include "Misc/CoreDelegates.h"
+#include "SceneView.h"
+#include "SceneViewExtension.h"
 #include "SceneViewExtensionContext.h"
 #include "ShowFlags.h"
 #include "UnrealClient.h"
@@ -10,6 +14,27 @@
 
 using FUpscalerFeature = UE::VirtualProduction::IUpscalerModularFeature;
 
+namespace
+{
+class FAcDebugViewExtension final : public FSceneViewExtensionBase
+{
+public:
+	FAcDebugViewExtension(const FAutoRegister& AutoRegister)
+		: FSceneViewExtensionBase(AutoRegister)
+	{
+	}
+
+	// Game thread, with the frame's final show flags and before any BeginRenderViewFamily, where
+	// upscalers attach.
+	void SetupView(FSceneViewFamily& ViewFamily, FSceneView& View) override
+	{
+		AcUpscalerDebugViewGuard::ApplySpatialFallback(ViewFamily, View);
+	}
+};
+}
+
+static TSharedPtr<FAcDebugViewExtension, ESPMode::ThreadSafe> DebugViewExtension;
+static FDelegateHandle PostEngineInitHandle;
 static TOptional<FSceneViewExtensionIsActiveFunctor> DebugViewFunctor;
 static TArray<FUpscalerFeature*> GuardedUpscalers;
 static FDelegateHandle RegisteredHandle;
@@ -56,6 +81,11 @@ static void OnFeatureRegistered(const FName& Type, IModularFeature* Feature)
 	}
 }
 
+static void CreateDebugViewExtension()
+{
+	DebugViewExtension = FSceneViewExtensions::NewExtension<FAcDebugViewExtension>();
+}
+
 static void OnFeatureUnregistered(const FName& Type, IModularFeature* Feature)
 {
 	// The upscaler's functors go with it; only forget it.
@@ -70,6 +100,15 @@ namespace AcUpscalerDebugViewGuard
 	bool RequiresSpatialUpscale(const FEngineShowFlags& ShowFlags)
 	{
 		return ShowFlags.VisualizeBuffer || ShowFlags.VisualizeSSS;
+	}
+
+	void ApplySpatialFallback(const FSceneViewFamily& ViewFamily, FSceneView& View)
+	{
+		if (View.PrimaryScreenPercentageMethod == EPrimaryScreenPercentageMethod::TemporalUpscale &&
+			RequiresSpatialUpscale(ViewFamily.EngineShowFlags))
+		{
+			View.PrimaryScreenPercentageMethod = EPrimaryScreenPercentageMethod::SpatialUpscale;
+		}
 	}
 
 	void Startup()
@@ -91,6 +130,15 @@ namespace AcUpscalerDebugViewGuard
 				Guard(*Upscaler);
 			}
 		}
+		// View extensions register with the engine object, which a module's startup can precede.
+		if (GEngine && GEngine->IsInitialized())
+		{
+			CreateDebugViewExtension();
+		}
+		else
+		{
+			PostEngineInitHandle = FCoreDelegates::GetOnPostEngineInit().AddStatic(&CreateDebugViewExtension);
+		}
 	}
 
 	void Shutdown()
@@ -107,6 +155,9 @@ namespace AcUpscalerDebugViewGuard
 			Upscaler->RemoveSceneViewExtensionIsActiveFunctor(DebugViewFunctor->GetGuid());
 		}
 		GuardedUpscalers.Reset();
+		FCoreDelegates::GetOnPostEngineInit().Remove(PostEngineInitHandle);
+		PostEngineInitHandle.Reset();
+		DebugViewExtension.Reset();
 		DebugViewFunctor.Reset();
 		bStandingAside = false;
 	}

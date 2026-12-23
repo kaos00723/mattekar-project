@@ -55,13 +55,12 @@ def build_non_volcanic_variants(tools, parent, root, verify):
     switches = {str(n) for n in mel.get_static_switch_parameter_names(parent)}
     if 'VolcanicLayerEnabled' not in switches:
         return 0  # A terrain build without the optional volcanic layer needs no specialization.
-    _build_region(tools, parent, root, verify, 'NoVolcanic', True,
-                  'TundraCompositionEnabled' in switches)
-    if 'TundraCompositionEnabled' in switches:
-        _build_region(tools, parent, root, verify, 'Common', False, True)
+    _build_region(tools, parent, root, verify, 'NoVolcanic', True, switches)
+    if switches & {'TundraCompositionEnabled', 'ObsidianLayerEnabled'}:
+        _build_region(tools, parent, root, verify, 'Common', False, switches)
 
 
-def _build_region(tools, parent, root, verify, region, tundra_enabled, has_tundra):
+def _build_region(tools, parent, root, verify, region, regional_layers, switches):
     mel = unreal.MaterialEditingLibrary
     for tier_index, tier in enumerate(('Off', 'Low', 'High', 'Ultra')):
         name = 'MI_AcSurfaceTerrain_' + region + '_' + tier
@@ -74,9 +73,10 @@ def _build_region(tools, parent, root, verify, region, tundra_enabled, has_tundr
             raise RuntimeError('Invalid regional terrain material: ' + path)
         instance.set_editor_property('parent', parent)
         mel.set_material_instance_static_switch_parameter_value(instance, 'VolcanicLayerEnabled', False)
-        if has_tundra:
-            mel.set_material_instance_static_switch_parameter_value(
-                instance, 'TundraCompositionEnabled', tundra_enabled)
+        # Blocks near obsidian plains ground take NoVolcanic; Common compiles the plains out (#9352).
+        for switch in ('TundraCompositionEnabled', 'ObsidianLayerEnabled'):
+            if switch in switches:
+                mel.set_material_instance_static_switch_parameter_value(instance, switch, regional_layers)
         mel.set_material_instance_static_switch_parameter_value(instance, 'SurfaceTierEnabled', tier_index > 0)
         mel.set_material_instance_static_switch_parameter_value(instance, 'SurfaceTierHigh', tier_index >= 2)
         mel.update_material_instance(instance)

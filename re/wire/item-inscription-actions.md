@@ -44,7 +44,8 @@ Native item-detail projection supplies inscription string property 7 and scribe
 name property 8, together with the inscribable and scribe-is-player flags.
 Projection is bounded by the existing detail capacities. Truncated source text
 or scribe information prevents destructive editing. Failed or stale appraisals
-cannot authorize a write. The retained appraisal set is bounded to 256 items.
+cannot authorize a write. The retained appraisal set keeps the
+player's own items for as long as they are owned, and at most 256 others (#9325).
 A stale refusal, including eviction from that set, requests a fresh appraisal
 so the UI and worker regain current authority. It never retries the write
 automatically; the player can review the returned text and explicitly retry.

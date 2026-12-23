@@ -22,6 +22,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "MattekarRenditionSubsystem.h"
 #include "MattekarRenditionCatalog.h"
 #include "MattekarPlayerSettings.h"
@@ -39,6 +40,8 @@
 #include "AcDomainProfile.h"
 
 static constexpr uint64 LocalBindingSweepFrames = 32;
+// Under ac.domains.Profile, an object costing more than this in one frame is logged with its steps (#9372).
+static constexpr double SlowObjectMilliseconds = 4.0;
 
 namespace
 {
@@ -252,7 +255,12 @@ void UAcCharacterPresentationDomain::OnBridgeLost()
 	{
 		Mirror->AcknowledgeAllActorRetires(
 			EAcActorRetireOwnerV1::CharacterPresentation);
+		for (const uint32 ObjectId : HiddenForOutfit)
+		{
+			Mirror->ShowMirroredActor(ObjectId);
+		}
 	}
+	HiddenForOutfit.Reset();
 	PresentationStates.Reset();
 	StaticSurfaceWeatherStates.Reset();
 	ActiveObjects.Reset();
@@ -298,6 +306,7 @@ void UAcCharacterPresentationDomain::TickDomain(const FAcFrameContextV2& Ctx, fl
 		}
 		if (!bCreatureReplacementsLoaded) { LoadCreatureReplacements(); }
 		UpdateCreaturePayloads();
+		UpdateCreatureReplacementTicks(Ctx.PresentationFrame());
 		// Mirrored actors and destroyed scenery every frame; the full check of the thousands of
 		// live scenery bindings every 32nd (#3816).
 		ReconcileRuntimeSkeletalBindings((GFrameCounter % LocalBindingSweepFrames) == 0);
@@ -322,6 +331,7 @@ void UAcCharacterPresentationDomain::TickDomain(const FAcFrameContextV2& Ctx, fl
 	// Re-evaluated only on a complete frame: an incomplete one keeps the last answer, so portal
 	// space never reads an unevaluated (empty) set as every outfit ready.
 	PendingRestoredLandblocks.Reset();
+	HoldComposeSpentSeconds = 0.0;
 
 	const AcBridgeFrame* Frame = Ctx.Frame;
 	RefreshPoseView(Ctx);
@@ -434,10 +444,13 @@ void UAcCharacterPresentationDomain::TickDomain(const FAcFrameContextV2& Ctx, fl
 			ApplyCommittedCharacterRigSteady(Object, *SkeletalActor, State, PartTextureChanges);
 			if (State.bRuntimeSkeletalRig)
 			{
-				MaintainRuntimeRigComposition(State, Actor, Object.setup_id,
+				if (!MaintainRuntimeRigComposition(State, Actor, Object.setup_id,
 					PartSwapsByObject.Find(Object.object_id),
 					OverridesByObject.Find(Object.object_id),
-					PalShiftsByObject.Find(Object.object_id), Frame, PalHashes, bNoDraw, PartTextureChanges, bNativeSource);
+					PalShiftsByObject.Find(Object.object_id), Frame, PalHashes, bNoDraw, PartTextureChanges, bNativeSource))
+				{
+					PendingRestoredLandblocks.Add(static_cast<uint16>(Object.cell_id >> 16));
+				}
 				ApplyNoDrawVisibility(
 					Actor, SkeletalActor->GetSkeletalMeshComponent(), bNoDraw, State);
 				RebuildEffectBinding(Published, HostGeneration, *Actor);
@@ -449,6 +462,23 @@ void UAcCharacterPresentationDomain::TickDomain(const FAcFrameContextV2& Ctx, fl
 		}
 		// Apply the resident rig before rebuilding its per-instance composition.
 		++ProfiledObjects;
+		const double ObjectStartSeconds = bProfile ? FPlatformTime::Seconds() : 0.0;
+		if (bProfile)
+		{
+			AcDomainProfile::Steps().Reset();
+		}
+		ON_SCOPE_EXIT
+		{
+			if (bProfile)
+			{
+				const double ObjectMs = (FPlatformTime::Seconds() - ObjectStartSeconds) * 1000.0;
+				if (ObjectMs > SlowObjectMilliseconds)
+				{
+					UE_LOG(LogAcCharacter, Log, TEXT("[char-prof] slow object 0x%08X setup 0x%08X %.2fms%s"),
+						Object.object_id, Object.setup_id, ObjectMs, *AcDomainProfile::TakeSteps());
+				}
+			}
+		};
 		{
 			FAcScopedMs Scope(bProfile, MsRig);
 			ApplyCommittedCharacterRigSteady(Object, *SkeletalActor, State, PartTextureChanges);
@@ -462,8 +492,11 @@ void UAcCharacterPresentationDomain::TickDomain(const FAcFrameContextV2& Ctx, fl
 			// Composition uses the same complete-channel rules as the truncated-frame path.
 			{
 				FAcScopedMs Scope(bProfile, MsCompose);
-				MaintainRuntimeRigComposition(State, Actor, Object.setup_id,
-				SwapIndices, OverrideIndices, ShiftIndices, Frame, PalHashes, bNoDraw, PartTextureChanges, bNativeSource);
+				if (!MaintainRuntimeRigComposition(State, Actor, Object.setup_id,
+					SwapIndices, OverrideIndices, ShiftIndices, Frame, PalHashes, bNoDraw, PartTextureChanges, bNativeSource))
+				{
+					PendingRestoredLandblocks.Add(static_cast<uint16>(Object.cell_id >> 16));
+				}
 			}
 			ApplyNoDrawVisibility(Actor, SkeletalActor->GetSkeletalMeshComponent(), bNoDraw, State);
 			{
@@ -504,6 +537,7 @@ void UAcCharacterPresentationDomain::TickDomain(const FAcFrameContextV2& Ctx, fl
 			Iterator.RemoveCurrent();
 		}
 	}
+	HideCharactersAwaitingOutfits(Presentation);
 	ActiveObjects = MoveTemp(NextActiveObjects);
 	ActiveHostGenerations = MoveTemp(NextHostGenerations);
 	double MsWeather = 0.0;

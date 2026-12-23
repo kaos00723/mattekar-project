@@ -188,6 +188,8 @@ bool FAcFloatingTowerRoomRetryTest::RunTest(const FString& Parameters)
 		int32 Ticks = 0;
 		while (CountPieces(*Source) == 0 && Ticks < 2000)
 		{
+			// As the streamer's tick holds it. The next pass deletes the file, so no hold may outlive its tick.
+			const FAcPlacementHold Hold(Bin);
 			Streamer->TickHoltburgDetail();
 			++Ticks;
 		}

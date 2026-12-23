@@ -7,9 +7,11 @@
 
 using AcWorldStreamerPrivate::VolcanicIslandLandblockCount;
 using AcWorldStreamerPrivate::IsVolcanicStudyLandblock;
+using AcWorldStreamerPrivate::ShowsObsidianGround;
 using AcWorldStreamerPrivate::IsVolcanicThermalCandidateEligible;
 using AcWorldStreamerPrivate::ClampVolcanicThermalVisibleCount;
 using AcWorldStreamerPrivate::IsVolcanicThermalShadowKey;
+using AcWorldStreamerPrivate::AssignVolcanicThermalSlots;
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FAcVolcanicTerrainPolicyTest,
@@ -31,6 +33,14 @@ bool FAcVolcanicTerrainPolicyTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("sea east of the island is rejected"), IsVolcanicStudyLandblock(0xC0EEu));
 	TestFalse(TEXT("sea south of the island is rejected"), IsVolcanicStudyLandblock(0xB9E7u));
 	TestFalse(TEXT("sea north of the island is rejected"), IsVolcanicStudyLandblock(0xB9F5u));
+	const TArray<uint8> Grass = {1, 3, 1, 3};
+	const TArray<uint8> GrassBesideObsidian = {1, 3, 1, 6};
+	TestFalse(TEXT("ordinary ground needs no obsidian layer"), ShowsObsidianGround(0xA9B4u, Grass));
+	TestTrue(TEXT("obsidian in the block or its gutter needs the layer"), ShowsObsidianGround(0xA9B4u, GrassBesideObsidian));
+	TestTrue(TEXT("the rim dresses any ground type"), ShowsObsidianGround(0x273Du, Grass));
+	TestTrue(TEXT("the rim reaches its last block"), ShowsObsidianGround(0x213Du, Grass));
+	TestFalse(TEXT("ground past the rim needs no layer"), ShowsObsidianGround(0x203Du, Grass));
+
 	int32 Admitted = 0;
 	for (uint32 X = 0xB0u; X <= 0xC2u; ++X)
 	{
@@ -103,6 +113,24 @@ bool FAcVolcanicTerrainPolicyTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("first two lights cast shadows"),
 		IsVolcanicThermalShadowKey(0) && IsVolcanicThermalShadowKey(1));
 	TestFalse(TEXT("fills do not cast shadows"), IsVolcanicThermalShadowKey(2));
+
+	// Pool slots (#9007): Previous and Chosen are candidate keys, Expected is the key each slot then shows.
+	const auto TestSlots = [this](const TCHAR* What, const TArray<uint64>& Previous,
+		const TArray<uint64>& Chosen, const TArray<uint64>& Expected)
+	{
+		TArray<uint64> Shown;
+		for (const int32 Slot : AssignVolcanicThermalSlots(Previous, Chosen))
+		{
+			Shown.Add(Chosen[Slot]);
+		}
+		TestEqual(What, Shown, Expected);
+	};
+	TestSlots(TEXT("an empty pool fills nearest first"), {}, {1, 2, 3, 4}, {1, 2, 3, 4});
+	TestSlots(TEXT("a new order within the tiers moves no light"), {1, 2, 3, 4}, {2, 1, 4, 3}, {1, 2, 3, 4});
+	TestSlots(TEXT("a promoted fill replaces only the demoted key"), {1, 2, 3, 4}, {3, 2, 1, 4}, {3, 2, 1, 4});
+	TestSlots(TEXT("a newcomer takes the slot of the one that left"), {1, 2, 3, 4}, {2, 1, 5, 4}, {1, 2, 5, 4});
+	TestSlots(TEXT("a shrinking pool stays packed"), {1, 2, 3, 4}, {4, 2}, {4, 2});
+	TestSlots(TEXT("no candidates empties the pool"), {1, 2, 3, 4}, {}, {});
 
 	// Volcanic ash ground clutter eligibility (#7356): low-profile scree, scoria, and crust slabs.
 	TestEqual(TEXT("flat pure ash admits scree patch"),

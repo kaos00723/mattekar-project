@@ -6,6 +6,7 @@
 #include "AcCharacterTextureRemaps.h"
 
 #include "AcBridgeLog.h"
+#include "AcDomainProfile.h"
 #include "AcPartFollowerComponent.h"
 #include "AcItemRecolor.h"
 #include "AcItemReplacement.h"
@@ -81,6 +82,7 @@ bool UAcCharacterPresentationDomain::ApplyRestoredOutfitComposition(USkeletalMes
 	{
 		Component.UnHideBoneByName(Component.GetBoneName(Bone));
 	}
+	AcDomainProfile::FStep Step(TEXT("outfit compose"));
 	bool bComplete = ApplyRuntimeTextureOverrides(&Component, Outfit.Slots, Remaps);
 	if (ShiftIdx != nullptr)
 	{
@@ -114,6 +116,7 @@ bool UAcCharacterPresentationDomain::ApplyRestoredOutfitComposition(USkeletalMes
 	}
 	if (ShiftIdx != nullptr && !Outfit.WornRecolors.IsEmpty())
 	{
+		AcDomainProfile::FStep PieceStep(TEXT("worn recolours"));
 		bComplete &= ApplyWornRecolors(Component, Outfit, *ShiftIdx, Remaps, Frame, PalHashes);
 	}
 	return bComplete;
@@ -162,6 +165,7 @@ bool UAcCharacterPresentationDomain::ApplyWornRecolors(USkeletalMeshComponent& C
 		{
 			const FAcRuntimeStaticMeshCompose* PieceCompose = RuntimeContentCache->FindBoundStaticMeshCompose(Recolor.GfxObj);
 			bool bPending = false;
+			AcDomainProfile::FStep Step(TEXT("piece materials"));
 			const TArray<UMaterialInterface*> Materials = PieceCompose ? AcItemReplacement::FindRecoloredMaterials(Component,
 				Recolor.Directory, Recolor.GfxObj, *PieceCompose, Remaps.BuildPartTargets(Recolor.Part),
 				LiveColors, PaletteHash, *RuntimeContentCache,
@@ -234,6 +238,7 @@ UMaterialInstanceDynamic* UAcCharacterPresentationDomain::FindWornGarmentMateria
 	}
 	if (!RegionsTexture)
 	{
+		AcDomainProfile::FStep Step(TEXT("regions texture"));
 		RegionsTexture = AcItemRecolor::CreateRegionsTexture(*Regions, IndexScale);
 	}
 	UTexture2D* Palette = AcItemRecolor::CreatePaletteTexture(

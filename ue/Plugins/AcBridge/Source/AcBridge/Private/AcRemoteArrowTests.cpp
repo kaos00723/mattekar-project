@@ -1,4 +1,5 @@
 #include "AcRemoteArrowDomain.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -144,7 +145,7 @@ bool FAcRemoteArrowOptionTest::RunTest(const FString& Parameters)
 	// On, as Edit HUD records it: kept in the character's layout profile.
 	const TCHAR* const Token = TEXT("v1-00000000000000a7");
 	constexpr uint32 Gid = 0x50000043u;
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("RemoteArrow"),
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("RemoteArrow"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root, false, true); };
 	FAcLayoutProfileStore Store;

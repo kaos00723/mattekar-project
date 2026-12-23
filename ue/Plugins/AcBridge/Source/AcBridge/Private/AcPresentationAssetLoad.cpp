@@ -20,9 +20,19 @@ static FActivePresentationAssetRegistry& ActivePresentationAssetRegistry()
 
 void FAcPresentationAssetLoad::Request(const TArray<FSoftObjectPath>& Paths)
 {
+	RequestAt(Paths, FStreamableManager::DefaultAsyncLoadPriority);
+}
+
+void FAcPresentationAssetLoad::RequestFirst(const TArray<FSoftObjectPath>& Paths)
+{
+	RequestAt(Paths, FStreamableManager::AsyncLoadHighPriority);
+}
+
+void FAcPresentationAssetLoad::RequestAt(const TArray<FSoftObjectPath>& Paths, int32 Priority)
+{
 	if (bRequested) { return; }
 	bRequested = true;
-	Handle = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths, FStreamableDelegate());
+	Handle = UAssetManager::GetStreamableManager().RequestAsyncLoad(Paths, FStreamableDelegate(), Priority);
 	if (Handle.IsValid() && !Handle->HasLoadCompleted() && !Handle->WasCanceled() && IsInGameThread())
 	{
 		FActivePresentationAssetRegistry& Registry = ActivePresentationAssetRegistry();

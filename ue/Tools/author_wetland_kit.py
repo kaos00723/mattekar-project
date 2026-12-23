@@ -168,7 +168,7 @@ def terrain(folder, site, maps, images):
             save(variant)
 
 
-def save_mesh(source, name):
+def save_mesh(source, name, far_screen=0.032):
     path = ROOT + "/Kit/" + name
     mesh = (
         u.load_asset(path)
@@ -179,7 +179,7 @@ def save_mesh(source, name):
     editor = u.get_editor_subsystem(u.StaticMeshEditorSubsystem)
     if editor.set_lod_from_static_mesh(mesh, 0, source, 0, True) != 0:
         raise RuntimeError("Could not build " + path)
-    section_preserving_lods.build(mesh, [(1.0, 1.0), (0.47, 0.11), (0.18, 0.032)], weighted=True)
+    section_preserving_lods.build(mesh, [(1.0, 1.0), (0.47, 0.11), (0.18, far_screen)], weighted=True)
     save(mesh)
 
 
@@ -312,7 +312,8 @@ def author_kit(folder, maps, flood, images):
                 source = kit["wood"]()
             else:
                 source = kit["cast_leaf" if kind == "leaf" else kind](style, material)
-            save_mesh(source, f"SM_Wetland{kind.title()}{style}")
+            # The tall sedge thins visibly at its last level, so it swaps farther out (docs/lod-audit.md).
+            save_mesh(source, f"SM_Wetland{kind.title()}{style}", 0.0175 if kind == "sedge" else 0.032)
     terrain(folder, "Marsh", maps, images)
     terrain(folder, "Grass", flood, images)
     print("Wetland kit saved")

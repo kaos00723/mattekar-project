@@ -1,4 +1,5 @@
 #include "AcFeedbackWidget.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -363,7 +364,7 @@ bool FAcFeedbackWidgetFallbackTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("with no usable issue page, Save stays"), Fixture.Window->GetSaveReportButton()->IsVisible());
 	TestFalse(TEXT("and GitHub goes"), Fixture.Window->GetPostIssueButton()->IsVisible());
 
-	const FString Folder = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("FeedbackUnsent"), FGuid::NewGuid().ToString());
+	const FString Folder = FPaths::Combine(AcTestScratch::Dir(), TEXT("FeedbackUnsent"), FGuid::NewGuid().ToString());
 	FString Text;
 	TestTrue(TEXT("the report writes"), Fixture.Feedback->WriteUnsentReport(Folder, Text));
 	FString Saved;

@@ -56,6 +56,11 @@ bool FAcNativeSessionWorker::CanSendRoomChat(EAcNativeChatRoom Room) const
 EAcNativeGameplayResult FAcNativeSessionWorker::SubmitChatCommand(const FString& Command, uint32 RecipientId,
 	bool bFromPlugin)
 {
+	TOptional<FAcNativePluginCommandScope> PluginCommands;
+	if (bFromPlugin)
+	{
+		PluginCommands.Emplace(UpdateMutex, GameplayCommands);
+	}
 	if (const TOptional<EAcNativeClientQuestionAction> Question = AcParseNativeClientQuestion(Command))
 	{
 		FScopeLock Lock(&UpdateMutex);

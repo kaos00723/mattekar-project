@@ -1,5 +1,6 @@
 #include "AcEffectPinsWidget.h"
 #include "AcMagicEffectPins.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -81,7 +82,7 @@ namespace AcEffectPinsTests
 	/** A window manager with a writable profile active under its own transient folder. */
 	struct FProfile
 	{
-		FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("EffectPins"),
+		FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("EffectPins"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		UAcUiWindowManager* WindowManager = NewObject<UAcUiWindowManager>();
 
@@ -145,7 +146,11 @@ bool FAcEffectPinsResolveTest::RunTest(const FString& Parameters)
 	const TArray<FAcMagicSpellValue> Spells = {Spell(0x0101, TEXT("Heal Self I")), Spell(0x0102, TEXT("Hidden"), false)};
 	TArray<AcMagicEffectPins::FResolvedPin> Resolved = AcMagicEffectPins::Resolve(
 		{Pin(1, 0x0002, TEXT("Strength Self I")), Pin(7, 0x0601), Pin(0, 0x0700), Pin(9, 0x0101, TEXT("Cached Heal")),
-			Pin(11, 0x0999, TEXT("Long Gone"))}, Effects, Spells, 300.0f);
+			Pin(11, 0x0999, TEXT("Long Gone"))}, Effects,
+		[&Spells](int64 SpellId)
+		{
+			return Spells.FindByPredicate([SpellId](const FAcMagicSpellValue& Each) { return Each.SpellId == SpellId; });
+		}, 300.0f);
 	if (!TestEqual(TEXT("one resolved pin per pin"), Resolved.Num(), 5))
 	{
 		return false;

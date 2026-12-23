@@ -206,6 +206,8 @@ void UAcCreaturePilotSetComponent::TickComponent(float DeltaTime, ELevelTick Tic
 {
 	Super::TickComponent(DeltaTime,TickType,ThisTickFunction);
 	const double Now = FPlatformTime::Seconds();
+	// Before any way out of this tick, so a body waits on only while the loop below still asks for it.
+	AwaitedBodies.ShowAll(Mirror.Get());
 	// A payload nothing has drawn for a while goes, so creatures out of the window cost no memory (#4776).
 	const auto ReleaseWhenIdle = [this,Now]()
 	{
@@ -247,10 +249,16 @@ void UAcCreaturePilotSetComponent::TickComponent(float DeltaTime, ELevelTick Tic
 		if (Instances.Contains(Id) || !MatchesTarget(Object.Object,Frame->PlayerGuid)) { continue; }
 		bNeeded = true;
 		ASkeletalMeshActor* Host = Cast<ASkeletalMeshActor>(Mirror->FindMirroredActor(Id));
-		if (!Host || !Host->GetSkeletalMeshComponent()->GetSkeletalMeshAsset() ||
-			!AllowsWornClothing(Id,Host->GetSkeletalMeshComponent())) { continue; }
-		// The creature keeps its Local rendition while the payload loads, and for good when it failed.
-		if (!EnsurePayload()) { continue; }
+		if (!Host || !AllowsWornClothing(Id,Host->GetSkeletalMeshComponent())) { continue; }
+		// Asked for as soon as the creature has an actor, so the payload is mostly in by the time its Local body is.
+		const bool bLoaded = EnsurePayload();
+		if (!Host->GetSkeletalMeshComponent()->GetSkeletalMeshAsset()) { continue; }
+		// A creature already seen keeps its Local rendition while the payload loads, and any does for good when it failed.
+		if (!bLoaded)
+		{
+			AwaitPayload(*Frame,Id,*Host->GetSkeletalMeshComponent(),Now);
+			continue;
+		}
 		FString Error;
 		UAcCreaturePilotComponent* Pilot = CreatePilot(*Host->GetSkeletalMeshComponent(),Id,Error);
 		if (!Pilot)
@@ -268,6 +276,25 @@ void UAcCreaturePilotSetComponent::TickComponent(float DeltaTime, ELevelTick Tic
 	if (bNeeded) { LastNeededSeconds = Now; }
 	else { ReleaseWhenIdle(); }
 	UpdateResidency(Now);
+}
+
+void UAcCreaturePilotSetComponent::AwaitPayload(const FAcCoherentPresentationFrameV1& Frame, uint32 ObjectId,
+	USkeletalMeshComponent& Driver, double NowSeconds)
+{
+	const FAcActorMirrorState* State = Characters.IsValid() ? Characters->GetPresentationStates().Find(ObjectId) : nullptr;
+	if (bPayloadFailed || !PayloadLoads || !State)
+	{
+		return;
+	}
+	TArray<uint32> HeldItems;
+	for (const FAcObjectAttachmentV1& Attachment : Frame.Attachments)
+	{
+		if (Attachment.ParentId == ObjectId)
+		{
+			HeldItems.Add(Attachment.ObjectId);
+		}
+	}
+	AwaitedBodies.Wait(ObjectId, Driver, State->BodyPresentedFrame == GFrameCounter, HeldItems, Mirror.Get(), NowSeconds);
 }
 
 void UAcCreaturePilotSetComponent::UpdateResidency(double NowSeconds)
@@ -359,6 +386,7 @@ void UAcCreaturePilotSetComponent::ReleasePayload()
 
 void UAcCreaturePilotSetComponent::OnComponentDestroyed(bool bDestroyingHierarchy)
 {
+	AwaitedBodies.ShowAll(Mirror.Get());
 	ClearInstances();
 	Authored.Reset();
 	AuthoredMesh = nullptr;

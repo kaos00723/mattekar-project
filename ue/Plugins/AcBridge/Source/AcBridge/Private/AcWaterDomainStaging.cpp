@@ -46,6 +46,7 @@
 #include "Misc/ScopeLock.h"
 #include "UObject/SoftObjectPath.h"
 
+#include "AcWaterBuild.h"
 #include "AcWaterDomainInternal.h"
 #include "AcWaterTerrainGrid.h"
 #include "Misc/ScopeExit.h"
@@ -55,6 +56,10 @@ DEFINE_LOG_CATEGORY(LogAcWaterDomain);
 namespace
 {
 	constexpr int32 MaximumConcurrentWaterStages = 4;
+	// Built meshes waiting for the game thread hold up to about 15 MB each.
+	constexpr int32 MaximumPendingWaterStages = 8;
+	// Game-thread time one pump spends installing built blocks, past the first (#9361).
+	constexpr double MaximumInstallSecondsPerPump = 0.002;
 
 	bool CopyWaterSpan(
 		TConstArrayView<uint8> Source, uint64 Offset, uint64 Count,
@@ -69,41 +74,6 @@ namespace
 		}
 		OutBytes.Append(Source.GetData() + static_cast<int32>(Offset), static_cast<int32>(Count));
 		return true;
-	}
-
-	uint32 ReadWaterU32(const uint8* Bytes)
-	{
-		uint32 Value = 0;
-		FMemory::Memcpy(&Value, Bytes, sizeof(Value));
-		return Value;
-	}
-
-	int32 ReadWaterI32(const uint8* Bytes)
-	{
-		int32 Value = 0;
-		FMemory::Memcpy(&Value, Bytes, sizeof(Value));
-		return Value;
-	}
-
-	int16 ReadWaterI16(const uint8* Bytes)
-	{
-		int16 Value = 0;
-		FMemory::Memcpy(&Value, Bytes, sizeof(Value));
-		return Value;
-	}
-
-	FVector DecodeWaterNormal(int16 OctX, int16 OctY)
-	{
-		const float X = static_cast<float>(OctX) / 32767.0f;
-		const float Y = static_cast<float>(OctY) / 32767.0f;
-		FVector Normal(X, -Y, 1.0f - FMath::Abs(X) - FMath::Abs(Y));
-		if (Normal.Z < 0.0f)
-		{
-			const float OldX = Normal.X;
-			Normal.X = (1.0f - FMath::Abs(Normal.Y)) * FMath::Sign(OldX);
-			Normal.Y = (1.0f - FMath::Abs(OldX)) * FMath::Sign(Normal.Y);
-		}
-		return Normal.GetSafeNormal(SMALL_NUMBER, FVector::UpVector);
 	}
 }
 
@@ -135,7 +105,7 @@ namespace
 	}
 }
 
-void UAcWaterDomain::PumpStaging(const TSet<uint32>& InResidentLandblocks, bool bHolding, uint32 HoldFocusLandblock)
+void UAcWaterDomain::PumpStaging(const TSet<uint32>& InResidentLandblocks, uint32 HoldFocusLandblock)
 {
 	PruneWorkerTasks();
 	// Issue #1269: a stationary frame pumps the same resident set against the same streamer,
@@ -244,185 +214,189 @@ void UAcWaterDomain::PumpStaging(const TSet<uint32>& InResidentLandblocks, bool 
 	AcWaterDomainInternal::SortNearestFirst(OrderedResident, HoldFocusLandblock);
 	for (uint32 Landblock : OrderedResident)
 	{
-		if (WorkerTasks.Num() >= MaximumConcurrentWaterStages)
+		if (WorkerTasks.Num() >= MaximumConcurrentWaterStages ||
+			PendingLandblocks.Num() >= MaximumPendingWaterStages)
 		{
 			break;
 		}
 		if (StagedLandblocks.Contains(Landblock) || PendingLandblocks.Contains(Landblock) ||
 			BudgetDeferredLandblocks.Contains(Landblock) || FailedLandblocks.Contains(Landblock) ||
-			OwnershipBindingDeferredLandblocks.Contains(Landblock) ||
-			!Candidate->TilesByLandblock.Contains(Landblock))
+			OwnershipBindingDeferredLandblocks.Contains(Landblock))
+		{
+			continue;
+		}
+		// Issue #1164: a resident landblock the candidate has no ACWM region for still takes a
+		// dedicated surface when its terrain record carries water (the open sea, standing fresh
+		// water). Same visible transaction as an ACWT region; the producer is the terrain record.
+		if (!Candidate->TilesByLandblock.Contains(Landblock) &&
+			(!Streamer || !RuntimeWorld || !Streamer->HasTerrainDerivedWater(Landblock)))
 		{
 			continue;
 		}
 		bDidWork = true;
 		DispatchLandblock(Landblock);
 	}
-	// Issue #1164: terrain-derived water regions -- resident landblocks the candidate has no
-	// ACWM region for, whose terrain record carries water (the open sea, standing fresh water).
-	// Same visible transaction as an ACWT region; the producer is the terrain record, staged
-	// synchronously (nothing to read asynchronously), a bounded few per pump.
-	if (!Streamer || !RuntimeWorld)
+}
+
+// Hover guard input (ADR 0041 s5): AC water rests ON the terrain -- classic water
+// IS terrain lying at the water plane, and real depressions run at most ~2 m deep,
+// so a water vertex more than 4 m ABOVE the authored heightfield can only be a
+// reconstruction artifact (an upstream tile meshed out over a bank, whose underside
+// then juts from the hillside as black sawtooth ledges). Fail-open when the terrain
+// record is unavailable.
+static TArray<bool> FindHoverVertices(
+	const UAcWorldStreamer& Streamer, const FAcWaterTileStagePlan& Plan, TConstArrayView<uint8> Acwt)
+{
+	TArray<bool> Hover;
+	for (const FAcWaterTilePayload& Tile : Plan.Tiles)
 	{
-		return;
+		for (uint32 Index = 0; Index < Tile.VertexCount; ++Index)
+		{
+			int32 PositionCm[4] = {}; // x, y, bed z, water z
+			const uint64 Offset = Tile.VertexOffset + Index * 32ull + 8ull;
+			if (Offset + sizeof(PositionCm) <= static_cast<uint64>(Acwt.Num()))
+			{
+				FMemory::Memcpy(PositionCm, Acwt.GetData() + Offset, sizeof(PositionCm));
+			}
+			float TerrainHeightCm = 0.0f;
+			Hover.Add(Streamer.GetTerrainHeightAtAcCm(PositionCm[0], PositionCm[1], TerrainHeightCm) &&
+				static_cast<float>(PositionCm[3]) > TerrainHeightCm + 400.0f);
+		}
 	}
-	// Behind a portal tunnel one a pump (each costs ~12 ms) keeps the tunnel's frame rate (#8607).
-	const int32 MaximumDerivedStages = bHolding ? 1 : AcWaterDomainInternal::MaximumTerrainDerivedStagesPerPump;
-	int32 DerivedStages = 0;
-	for (uint32 Landblock : OrderedResident)
+	return Hover;
+}
+
+// Body class of a region (ADR 0031 section 6). Issue #1164: a terrain-derived region has no ACWB
+// body; it takes the runtime sea class.
+static uint8 FindBodyClass(const FAcWaterArtifactGroup& Artifacts, const FAcWaterTerrainOwnershipBindingV1& Binding)
+{
+	if (Binding.bTerrainDerived)
 	{
-		if (DerivedStages >= MaximumDerivedStages)
+		return AcWaterDomainInternal::TerrainDerivedSeaBodyClass;
+	}
+	const FAcWaterOwnershipRegionV1* Region = Artifacts.GetIndexAndTiles().FindOwnershipRegion(Binding.RegionId);
+	return Region ? Region->BodyClass : uint8{255};
+}
+
+void UAcWaterDomain::CopyWaterPayload(
+	TConstArrayView<uint8> Acwt, const TAtomic<bool>& Cancelled, FCompletion& Completion)
+{
+	Completion.PayloadBytes.Reserve(static_cast<int32>(Completion.Plan.AsyncBytes));
+	for (const FAcWaterTilePayload& Tile : Completion.Plan.Tiles)
+	{
+		if (Cancelled.Load())
 		{
-			break;
+			Completion.bCancelled = true;
+			Completion.PayloadBytes.Reset();
+			return;
 		}
-		if (StagedLandblocks.Contains(Landblock) || PendingLandblocks.Contains(Landblock) ||
-			FailedLandblocks.Contains(Landblock) ||
-			OwnershipBindingDeferredLandblocks.Contains(Landblock) ||
-			Candidate->TilesByLandblock.Contains(Landblock) ||
-			!Streamer->HasTerrainDerivedWater(Landblock))
+		if (!CopyWaterSpan(Acwt, Tile.VertexOffset, Tile.VertexBytes, Completion.PayloadBytes, Completion.Error) ||
+			!CopyWaterSpan(Acwt, Tile.TriangleOffset, Tile.TriangleBytes, Completion.PayloadBytes, Completion.Error) ||
+			!CopyWaterSpan(Acwt, Tile.SeamOffset, Tile.SeamBytes, Completion.PayloadBytes, Completion.Error) ||
+			!CopyWaterSpan(Acwt, Tile.FlowOffset, Tile.FlowBytes, Completion.PayloadBytes, Completion.Error))
 		{
-			continue;
+			Completion.PayloadBytes.Reset();
+			return;
 		}
-		// Every ATTEMPT counts against the pump budget, not just a success: a failing block still
-		// paid for its planes/sheet, and a failure storm must not sweep every resident landblock
-		// through one pump.
-		++DerivedStages;
-		bDidWork = true;
-		FString StageError;
-		StageTerrainDerivedLandblock(Landblock, StageError);
+	}
+	if (static_cast<uint64>(Completion.PayloadBytes.Num()) != Completion.Plan.AsyncBytes)
+	{
+		Completion.Error = TEXT("staged water payload byte count does not match its plan");
+		Completion.PayloadBytes.Reset();
 	}
 }
 
-bool UAcWaterDomain::StageTerrainDerivedLandblock(uint32 Landblock, FString& OutError)
+void UAcWaterDomain::BuildWaterBlock(const FAcWaterArtifactGroup& Artifacts,
+	const AcWaterBuild::FTerrain& Terrain, TConstArrayView<bool> HoverVertices, FCompletion& Completion)
 {
-	check(Candidate && Streamer && RuntimeWorld);
-	OutError.Reset();
-	FAcWaterTerrainOwnershipBindingV1 Binding;
-	if (!Streamer->PrepareTerrainDerivedWaterBinding(
-			*Candidate->Artifacts, Landblock, CandidateGeneration, Binding, OutError))
+	FAcWaterTerrainOwnershipBindingV1& Binding = Completion.OwnershipBinding;
+	FString PlaneError;
+	Completion.bHasPlanes =
+		(!Binding.bTerrainDerived || AcWaterBuild::FillTerrainDerivedCoverage(Terrain.View(), Binding)) &&
+		AcWaterBuild::BuildPlanes(Terrain, Binding, Artifacts, Completion.Planes, PlaneError);
+	if (!Completion.bHasPlanes)
 	{
-		// Not realized yet (retry next pump) or genuinely not a derived region; the latter is
-		// filtered by HasTerrainDerivedWater/TilesByLandblock before we get here.
-		OwnershipBindingDeferredLandblocks.Add(Landblock);
-		return false;
+		return;
 	}
-	if (!Streamer->StageWaterOwnershipResources(
-			Binding, *Candidate->Artifacts, CandidateGeneration, OutError))
+	if (Binding.bTerrainDerived)
 	{
-		OwnershipBindingDeferredLandblocks.Add(Landblock);
-		return false;
+		AcWaterBuild::BuildTerrainDerivedSurface(Terrain.View(), Binding, Completion.bSeaMesh,
+			Completion.Planes.SurfProximity, Completion.Surface, Completion.SurfaceError);
 	}
-	TSharedRef<FStagedLandblock> Staged = MakeShared<FStagedLandblock>();
-	Staged->OwnershipBinding = MoveTemp(Binding);
-	Staged->bHasOwnershipBinding = true;
-	Staged->bTerrainDerived = true;
-	Staged->Generation = CandidateGeneration;
-	Staged->ProviderCandidateIdentity = Candidate->ProviderCandidateIdentity;
-	if (!PrepareDedicatedSurface(*Staged, OutError))
+	else
 	{
-		if (!Streamer->ReleaseWaterOwnershipResources(Staged->OwnershipBinding))
-		{
-			StagedLandblocks.Add(Landblock, Staged); // retain for a later release retry
-		}
-		FailedLandblocks.Add(Landblock, OutError);
-		UE_LOG(LogAcWaterDomain, Warning,
-			TEXT("Terrain-derived water staging failed landblock=0x%08X: %s"), Landblock, *OutError);
-		return false;
+		AcWaterBuild::BuildTiledSurface(Completion.Plan, Completion.PayloadBytes, HoverVertices, Binding,
+			Completion.bSeaMesh, Completion.Planes.SurfProximity, Completion.Surface, Completion.SurfaceError);
 	}
-	StagedLandblocks.Add(Landblock, Staged);
-	return true;
 }
 
 void UAcWaterDomain::DispatchLandblock(uint32 Landblock)
 {
 	check(Candidate && Cancellation && AsyncState);
+	TUniquePtr<FCompletion> Completion = MakeUnique<FCompletion>();
+	Completion->Generation = CandidateGeneration;
+	Completion->Landblock = Landblock;
+	Completion->ProviderCandidateIdentity = Candidate->ProviderCandidateIdentity;
 	const TArray<FAcWaterDigest>* Requested = Candidate->TilesByLandblock.Find(Landblock);
-	if (!Requested || Requested->IsEmpty())
+	if (Requested)
 	{
-		return;
+		FString PlanError;
+		if (!FAcWaterTileStagePlanner::Build(
+				*Candidate->Artifacts, *Requested, Completion->Plan, PlanError))
+		{
+			FailedLandblocks.Add(Landblock, PlanError);
+			UE_LOG(LogAcWaterDomain, Warning,
+				TEXT("Water staging plan rejected landblock=0x%08X candidate=%s: %s"),
+				Landblock, *Candidate->ProviderCandidateIdentity, *PlanError);
+			return;
+		}
+		const uint64 AsyncBytes = Completion->Plan.AsyncBytes;
+		if (AsyncBytes > MaximumPayloadBytes ||
+			ResidentBytes > MaximumPayloadBytes - AsyncBytes ||
+			ReservedAsyncBytes > MaximumPayloadBytes - AsyncBytes - ResidentBytes)
+		{
+			BudgetDeferredLandblocks.Add(Landblock);
+			return;
+		}
 	}
-	FAcWaterTileStagePlan StagePlan;
-	FString PlanError;
-	if (!FAcWaterTileStagePlanner::Build(
-			*Candidate->Artifacts, *Requested, StagePlan, PlanError))
-	{
-		FailedLandblocks.Add(Landblock, PlanError);
-		UE_LOG(LogAcWaterDomain, Warning,
-			TEXT("Water staging plan rejected landblock=0x%08X candidate=%s: %s"),
-			Landblock, *Candidate->ProviderCandidateIdentity, *PlanError);
-		return;
-	}
-	if (StagePlan.AsyncBytes > MaximumPayloadBytes ||
-		ResidentBytes > MaximumPayloadBytes - StagePlan.AsyncBytes ||
-		ReservedAsyncBytes > MaximumPayloadBytes - StagePlan.AsyncBytes - ResidentBytes)
-	{
-		BudgetDeferredLandblocks.Add(Landblock);
-		return;
-	}
-	FAcWaterTerrainOwnershipBindingV1 OwnershipBinding;
-	bool bHasOwnershipBinding = false;
+	AcWaterBuild::FTerrain Terrain;
+	TArray<bool> HoverVertices;
 	if (Streamer)
 	{
+		FAcWaterTerrainOwnershipBindingV1& Binding = Completion->OwnershipBinding;
 		FString BindingError;
-		if (!Streamer->PrepareWaterOwnershipBinding(
-				*Candidate->Artifacts, Landblock, CandidateGeneration,
-				OwnershipBinding, BindingError))
+		const bool bPrepared = Requested
+			? Streamer->PrepareWaterOwnershipBinding(
+				*Candidate->Artifacts, Landblock, CandidateGeneration, Binding, BindingError)
+			: Streamer->PrepareTerrainDerivedWaterBinding(
+				*Candidate->Artifacts, Landblock, CandidateGeneration, Binding, BindingError);
+		if (!bPrepared)
 		{
 			OwnershipBindingDeferredLandblocks.Add(Landblock);
 			return;
 		}
-		bHasOwnershipBinding = true;
+		Completion->bHasOwnershipBinding = true;
+		Completion->bSeaMesh = FindBodyClass(*Candidate->Artifacts, Binding) == 1 || Streamer->HasSeaWater(Landblock);
+		Terrain = Streamer->CaptureWaterTerrain(Landblock);
+		HoverVertices = FindHoverVertices(*Streamer, Completion->Plan, *Candidate->AcwtBytes);
 	}
 	PendingLandblocks.Add(Landblock);
-	ReservedAsyncBytes += StagePlan.AsyncBytes;
+	ReservedAsyncBytes += Completion->Plan.AsyncBytes;
 	TSharedRef<const FCandidate, ESPMode::ThreadSafe> CurrentCandidate = Candidate.ToSharedRef();
 	TSharedRef<FAsyncState, ESPMode::ThreadSafe> State = AsyncState.ToSharedRef();
 	TSharedRef<TAtomic<bool>, ESPMode::ThreadSafe> CurrentCancellation = Cancellation.ToSharedRef();
-	const uint64 Generation = CandidateGeneration;
 	WorkerTasks.Add(Async(EAsyncExecution::ThreadPool,
-		[CurrentCandidate, State, CurrentCancellation, Generation, Landblock,
-			StagePlan = MoveTemp(StagePlan), OwnershipBinding = MoveTemp(OwnershipBinding),
-			bHasOwnershipBinding]() mutable
+		[CurrentCandidate, State, CurrentCancellation, Completion = MoveTemp(Completion),
+			Terrain = MoveTemp(Terrain), HoverVertices = MoveTemp(HoverVertices)]() mutable
 	{
-		TUniquePtr<FCompletion> Completion = MakeUnique<FCompletion>();
-		Completion->Generation = Generation;
-		Completion->Landblock = Landblock;
-		Completion->ProviderCandidateIdentity = CurrentCandidate->ProviderCandidateIdentity;
 		Completion->bCancelled = CurrentCancellation->Load();
-		Completion->Plan = MoveTemp(StagePlan);
-		Completion->OwnershipBinding = MoveTemp(OwnershipBinding);
-		Completion->bHasOwnershipBinding = bHasOwnershipBinding;
-		if (!Completion->bCancelled)
+		if (!Completion->bCancelled && !Completion->Plan.Tiles.IsEmpty())
 		{
-			const TConstArrayView<uint8> Source(*CurrentCandidate->AcwtBytes);
-			Completion->PayloadBytes.Reserve(static_cast<int32>(Completion->Plan.AsyncBytes));
-			for (const FAcWaterTilePayload& Tile : Completion->Plan.Tiles)
-			{
-				if (CurrentCancellation->Load())
-				{
-					Completion->bCancelled = true;
-					Completion->PayloadBytes.Reset();
-					break;
-				}
-				if (!CopyWaterSpan(Source, Tile.VertexOffset, Tile.VertexBytes,
-						Completion->PayloadBytes, Completion->Error) ||
-					!CopyWaterSpan(Source, Tile.TriangleOffset, Tile.TriangleBytes,
-						Completion->PayloadBytes, Completion->Error) ||
-					!CopyWaterSpan(Source, Tile.SeamOffset, Tile.SeamBytes,
-						Completion->PayloadBytes, Completion->Error) ||
-					!CopyWaterSpan(Source, Tile.FlowOffset, Tile.FlowBytes,
-						Completion->PayloadBytes, Completion->Error))
-				{
-					Completion->PayloadBytes.Reset();
-					break;
-				}
-			}
-			if (Completion->Error.IsEmpty() &&
-				static_cast<uint64>(Completion->PayloadBytes.Num()) != Completion->Plan.AsyncBytes)
-			{
-				Completion->Error = TEXT("staged water payload byte count does not match its plan");
-				Completion->PayloadBytes.Reset();
-			}
+			CopyWaterPayload(*CurrentCandidate->AcwtBytes, *CurrentCancellation, *Completion);
+		}
+		if (!Completion->bCancelled && Completion->Error.IsEmpty() && Completion->bHasOwnershipBinding)
+		{
+			BuildWaterBlock(*CurrentCandidate->Artifacts, Terrain, HoverVertices, *Completion);
 		}
 		Completion->bCancelled |= CurrentCancellation->Load();
 		FScopeLock Lock(&State->Mutex);
@@ -436,7 +410,8 @@ void UAcWaterDomain::DrainCompletions()
 	{
 		return;
 	}
-	for (;;)
+	double InstallStart = 0.0;
+	while (InstallStart == 0.0 || FPlatformTime::Seconds() - InstallStart < MaximumInstallSecondsPerPump)
 	{
 		TUniquePtr<FCompletion> Completion;
 		{
@@ -489,9 +464,13 @@ void UAcWaterDomain::DrainCompletions()
 		}
 		if (Completion->bHasOwnershipBinding)
 		{
+			if (InstallStart == 0.0)
+			{
+				InstallStart = FPlatformTime::Seconds();
+			}
 			FString ResourceError;
-			if (!Streamer || !Candidate || !Streamer->StageWaterOwnershipResources(
-					Completion->OwnershipBinding, *Candidate->Artifacts,
+			if (!Completion->bHasPlanes || !Streamer || !Candidate || !Streamer->InstallWaterOwnershipPlanes(
+					Completion->OwnershipBinding, Completion->Planes, *Candidate->Artifacts,
 					CandidateGeneration, ResourceError))
 			{
 				OwnershipBindingDeferredLandblocks.Add(Completion->Landblock);
@@ -502,13 +481,16 @@ void UAcWaterDomain::DrainCompletions()
 		Staged->Plan = MoveTemp(Completion->Plan);
 		Staged->OwnershipBinding = MoveTemp(Completion->OwnershipBinding);
 		Staged->bHasOwnershipBinding = Completion->bHasOwnershipBinding;
+		Staged->bTerrainDerived = Staged->OwnershipBinding.bTerrainDerived;
+		Staged->bSeaMesh = Completion->bSeaMesh;
 		Staged->PayloadBytes = MoveTemp(Completion->PayloadBytes);
 		Staged->Generation = Completion->Generation;
 		Staged->ProviderCandidateIdentity = Completion->ProviderCandidateIdentity;
 		if (Staged->bHasOwnershipBinding && Streamer && RuntimeWorld)
 		{
-			FString SurfaceError;
-			if (!PrepareDedicatedSurface(*Staged, SurfaceError))
+			FString SurfaceError = Completion->SurfaceError;
+			if (!SurfaceError.IsEmpty() ||
+				!PrepareDedicatedSurface(*Staged, MoveTemp(Completion->Surface), SurfaceError))
 			{
 				if (!Streamer->ReleaseWaterOwnershipResources(Staged->OwnershipBinding))
 				{
@@ -565,75 +547,8 @@ bool UAcWaterDomain::BeginNewStagingGeneration(bool bWorldGone)
 	return ClearStagedLandblocks(bWorldGone);
 }
 
-// Filters one ACWT tile's triangles through the cascade-bridge and hover guards, emitting the
-// kept triangles tile-local and marking the vertices they reference. Returns false (with
-// OutError) when a triangle escapes the validated tile span.
-static bool FilterAcWaterDedicatedTileTriangles(
-	const FAcWaterTilePayload& Tile, const uint8* TriangleRows, const TArray<FVector>& Positions,
-	const TArray<bool>& HoverVertices, TArray<int32>& OutTriangles, TArray<bool>& OutKeptVertices,
-	int32& OutDroppedSteepTriangles, FString& OutError)
-{
-	for (uint32 TriangleIndex = 0; TriangleIndex < Tile.TriangleCount; ++TriangleIndex)
-	{
-		const uint8* Row = TriangleRows + static_cast<uint64>(TriangleIndex) * 16ull;
-		const uint32 A = ReadWaterU32(Row);
-		const uint32 B = ReadWaterU32(Row + 4);
-		const uint32 C = ReadWaterU32(Row + 8);
-		if (A < Tile.FirstVertex || B < Tile.FirstVertex || C < Tile.FirstVertex ||
-			A >= Tile.FirstVertex + Tile.VertexCount ||
-			B >= Tile.FirstVertex + Tile.VertexCount ||
-			C >= Tile.FirstVertex + Tile.VertexCount)
-		{
-			OutError = TEXT("dedicated water triangle escaped its validated tile span");
-			return false;
-		}
-		// ACWT cascade-bridge guard (ADR 0041 s5, user-flagged at the 0x1CBB/0x1DBA canyon):
-		// the offline mesher triangulates a body across elevation discontinuities, emitting
-		// near-vertical 'water wall' triangles between an upstream section and the valley
-		// below (worst observed: 38 m of rise in one 24 m triangle). The ACWM mask agrees
-		// with retail that the bank between them is NOT water (coverage 0), so dropping the
-		// bridge leaves exactly retail's read -- grass bank, flat water below -- with no
-		// hole (terrain only relinquishes texels the mask claims). Real bodies are flat per
-		// section (waves displace centimeters), so a generous per-triangle rise threshold
-		// only ever removes bridges. Proper fix is offline in the reconstruction; this
-		// guard keeps the corpus presentable until that lands.
-		const float TriangleZSpanCm =
-			FMath::Max3(Positions[static_cast<int32>(A - Tile.FirstVertex)].Z,
-				Positions[static_cast<int32>(B - Tile.FirstVertex)].Z,
-				Positions[static_cast<int32>(C - Tile.FirstVertex)].Z) -
-			FMath::Min3(Positions[static_cast<int32>(A - Tile.FirstVertex)].Z,
-				Positions[static_cast<int32>(B - Tile.FirstVertex)].Z,
-				Positions[static_cast<int32>(C - Tile.FirstVertex)].Z);
-		// Hover guard: any vertex more than 4 m above the authored heightfield marks the
-		// triangle a reconstruction artifact (see the vertex loop). The z-span guard stays
-		// as the terrain-record-unavailable fallback for the cascade walls themselves.
-		const bool bHoverTriangle =
-			HoverVertices[static_cast<int32>(A - Tile.FirstVertex)] ||
-			HoverVertices[static_cast<int32>(B - Tile.FirstVertex)] ||
-			HoverVertices[static_cast<int32>(C - Tile.FirstVertex)];
-		if (bHoverTriangle || TriangleZSpanCm > 300.0f)
-		{
-			++OutDroppedSteepTriangles;
-			continue;
-		}
-		// Emit A,B,C UNswapped: with the y-negation above this lands the FRONT face pointing
-		// up. The old A,C,B swap left the visible top surface a backface (proven live: the
-		// material flipped single-sided culled the whole surface from above), which broke
-		// Lumen reflections -- Lumen biases its ray origins along the geometric facing, so
-		// every reflection ray started below the plane and self-occluded into the sky
-		// fallback (the ADR 0041 s5 milky-water finding). SSR was blind to it (reflect() is
-		// sign-invariant); the material stays two-sided for the underwater view.
-		OutTriangles.Add(static_cast<int32>(A - Tile.FirstVertex));
-		OutTriangles.Add(static_cast<int32>(B - Tile.FirstVertex));
-		OutTriangles.Add(static_cast<int32>(C - Tile.FirstVertex));
-		OutKeptVertices[static_cast<int32>(A - Tile.FirstVertex)] = true;
-		OutKeptVertices[static_cast<int32>(B - Tile.FirstVertex)] = true;
-		OutKeptVertices[static_cast<int32>(C - Tile.FirstVertex)] = true;
-	}
-	return true;
-}
-
-bool UAcWaterDomain::PrepareDedicatedSurface(FStagedLandblock& Staged, FString& OutError)
+bool UAcWaterDomain::PrepareDedicatedSurface(
+	FStagedLandblock& Staged, AcWaterBuild::FSurface&& Surface, FString& OutError)
 {
 	OutError.Reset();
 	UWorld* World = RuntimeWorld;
@@ -646,9 +561,8 @@ bool UAcWaterDomain::PrepareDedicatedSurface(FStagedLandblock& Staged, FString& 
 	UTexture2D* CoverageValidity = nullptr;
 	UTexture2D* RouteBoundary = nullptr;
 	UTexture2D* ShoreDistance = nullptr;
-	TConstArrayView<uint8> SurfProximity;
 	if (!Streamer->GetWaterOwnershipTextures(
-			Staged.OwnershipBinding, CoverageValidity, RouteBoundary, ShoreDistance, SurfProximity))
+			Staged.OwnershipBinding, CoverageValidity, RouteBoundary, ShoreDistance))
 	{
 		OutError = TEXT("dedicated water surface lost its exact ownership textures");
 		return false;
@@ -683,15 +597,10 @@ bool UAcWaterDomain::PrepareDedicatedSurface(FStagedLandblock& Staged, FString& 
 		return false;
 	}
 	// Body-class wave recipe (static per body) and per-body phase seed (ADR 0031 section 6).
-	// Issue #1164: a terrain-derived region has no ACWB body; it takes the runtime sea class.
-	const FAcWaterOwnershipRegionV1* Region = Staged.bTerrainDerived ? nullptr :
-		Candidate->Artifacts->GetIndexAndTiles().FindOwnershipRegion(Binding.RegionId);
-	const uint8 BodyClass = Staged.bTerrainDerived
-		? AcWaterDomainInternal::TerrainDerivedSeaBodyClass
-		: (Region ? Region->BodyClass : uint8{255});
-	const AcWaterDomainInternal::FAcWaterWaveRecipeV1 WaveRecipe = AcWaterDomainInternal::SelectWaterWaveRecipe(BodyClass);
+	const AcWaterDomainInternal::FAcWaterWaveRecipeV1 WaveRecipe = AcWaterDomainInternal::SelectWaterWaveRecipe(
+		FindBodyClass(*Candidate->Artifacts, Binding));
 	const float BodyPhaseSeed = AcWaterDomainInternal::ComputeBodyPhaseSeed(Binding.BodyId);
-	const bool bSeaMesh = BodyClass == 1 || Streamer->HasSeaWater(Binding.BoundLandblock);
+	const bool bSeaMesh = Staged.bSeaMesh;
 	const FVector ActorLocation = AcUtil::AcWorldToUe(FVector(
 		static_cast<double>(Binding.MinimumXcm) / 100.0,
 		static_cast<double>(Binding.MinimumYcm) / 100.0, 0.0), World);
@@ -771,24 +680,50 @@ bool UAcWaterDomain::PrepareDedicatedSurface(FStagedLandblock& Staged, FString& 
 	};
 	UMaterialInterface* FarSurfaceMaterial = bSeaMesh
 		? LoadObject<UMaterialInterface>(nullptr, AcWaterDomainInternal::FarSeaSurfaceMaterialPath) : nullptr;
-	Staged.bSeaMesh = bSeaMesh;
 	Staged.bUsingFarSeaLod = false;
 	Staged.NearComponents.Reset();
 	Staged.FarComponents.Reset();
-	bool bPrepared = false;
-	if (Staged.bTerrainDerived)
+	int32 ComponentCount = 0;
+	for (AcWaterBuild::FMesh& Built : Surface.Meshes)
 	{
-		bPrepared = PrepareTerrainDerivedDedicatedSurface(
-			Staged, *Actor, *Root, *SurfaceMaterial, FarSurfaceMaterial, Width, Height,
-			bSeaMesh, SurfProximity, ConfigureSurfaceMid, OutError);
+		UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(SurfaceMaterial, Actor);
+		UMaterialInstanceDynamic* FarMid = FarSurfaceMaterial
+			? UMaterialInstanceDynamic::Create(FarSurfaceMaterial, Actor) : nullptr;
+		if (!Mid || (FarSurfaceMaterial && !FarMid))
+		{
+			OutError = TEXT("dedicated water material instance allocation failed");
+			Actor->Destroy();
+			return false;
+		}
+		ConfigureSurfaceMid(Mid);
+		UProceduralMeshComponent& Mesh = AcWaterDomainInternal::AddWaterMesh(*Actor, *Root, *Mid, MoveTemp(Built.Near));
+		++ComponentCount;
+		if (bSeaMesh)
+		{
+			Mesh.SetBoundsScale(1.08f);
+			AcSeaSurfaceMesh::AddSpray(Mesh, *Mid, MoveTemp(Built.Spray));
+		}
+		if (FarMid)
+		{
+			ConfigureSurfaceMid(FarMid);
+			Staged.NearComponents.Add(&Mesh);
+			Staged.FarComponents.Add(
+				&AcWaterDomainInternal::AddWaterMesh(*Actor, *Root, *FarMid, MoveTemp(Built.Far)));
+			++ComponentCount;
+		}
 	}
-	else
-	{
-		bPrepared = PrepareTiledDedicatedSurface(
-			Staged, *Actor, *Root, *SurfaceMaterial, FarSurfaceMaterial, Width, Height,
-			bSeaMesh, SurfProximity, ConfigureSurfaceMid, OutError);
-	}
-	if (bPrepared && bSeaMesh && !Staged.FarComponents.IsEmpty())
+	Staged.SurfaceActor = Actor;
+	Staged.ComponentCount = ComponentCount;
+	// Fresh components carry fresh MIDs: forget the previous actor's applied binding so the
+	// binding pass gathers and writes the new ones instead of reusing stale-but-live pointers.
+	// The surface revision moves too, so the binding pass's stationary fast path (which no
+	// longer re-validates every region's MIDs per frame) takes the full pass.
+	Staged.AppliedBinding = FAcWaterAppliedSurfaceBinding();
+	++StagedSurfaceRevision;
+	Staged.RegionBaseZcm = Surface.BaseZcm;
+	Staged.RegionBaseZMinCm = Surface.BaseZMinCm;
+	Staged.RegionBaseZMaxCm = Surface.BaseZMaxCm;
+	if (bSeaMesh && !Staged.FarComponents.IsEmpty())
 	{
 		FVector AbsoluteCameraCm = FVector::ZeroVector;
 		bool bInitialFar = false;
@@ -804,334 +739,7 @@ bool UAcWaterDomain::PrepareDedicatedSurface(FStagedLandblock& Staged, FString& 
 		Staged.bUsingFarSeaLod = bInitialFar;
 		AcWaterDomainInternal::ApplySeaLodVisibility(Staged.NearComponents, Staged.FarComponents, bInitialFar);
 	}
-	return bPrepared;
-}
-
-bool UAcWaterDomain::PrepareTerrainDerivedDedicatedSurface(
-	FStagedLandblock& Staged, AActor& Actor, USceneComponent& Root,
-	UMaterialInterface& SurfaceMaterial, UMaterialInterface* FarSurfaceMaterial,
-	float Width, float Height, bool bSeaMesh, TConstArrayView<uint8> SurfProximity,
-	TFunctionRef<void(UMaterialInstanceDynamic*)> ConfigureSurfaceMid, FString& OutError)
-{
-	const FAcWaterTerrainOwnershipBindingV1& Binding = Staged.OwnershipBinding;
-	int32 ComponentCount = 0;
-	double BaseZSumCm = 0.0;
-	int64 BaseZCount = 0;
-	int32 BaseZMinCm = MAX_int32;
-	int32 BaseZMaxCm = MIN_int32;
-	// Issue #1164: the flat terrain-derived sheet. Positions arrive in absolute AC cm and
-	// map into the actor frame exactly as an ACWT tile does (x - MinX, -(y - MinY), z).
-	TArray<FVector> SheetAcCm;
-	TArray<int32> Triangles;
-	if (!Streamer->BuildTerrainDerivedWaterSheet(Binding.BoundLandblock, SheetAcCm, Triangles))
-	{
-		OutError = TEXT("terrain-derived water sheet has no renderable geometry");
-		Actor.Destroy();
-		return false;
-	}
-	TArray<FVector> Positions;
-	TArray<FVector> Normals;
-	TArray<FVector2D> UVs;
-	Positions.Reserve(SheetAcCm.Num());
-	Normals.Reserve(SheetAcCm.Num());
-	UVs.Reserve(SheetAcCm.Num());
-	for (const FVector& P : SheetAcCm)
-	{
-		Positions.Add(FVector(
-			P.X - static_cast<double>(Binding.MinimumXcm),
-			-(P.Y - static_cast<double>(Binding.MinimumYcm)), P.Z));
-		Normals.Add(FVector::UpVector);
-		UVs.Add(FVector2D(
-			(P.X - static_cast<double>(Binding.MinimumXcm)) / Width,
-			(P.Y - static_cast<double>(Binding.MinimumYcm)) / Height));
-		const int32 Zcm = FMath::RoundToInt(static_cast<float>(P.Z));
-		BaseZSumCm += static_cast<double>(Zcm);
-		++BaseZCount;
-		BaseZMinCm = FMath::Min(BaseZMinCm, Zcm);
-		BaseZMaxCm = FMath::Max(BaseZMaxCm, Zcm);
-	}
-	TArray<FVector> CoarsePositions;
-	TArray<FVector> CoarseNormals;
-	TArray<FVector2D> CoarseUVs;
-	TArray<int32> CoarseTriangles;
-	if (bSeaMesh)
-	{
-		if (FarSurfaceMaterial)
-		{
-			CoarsePositions = Positions;
-			CoarseNormals = Normals;
-			CoarseUVs = UVs;
-			CoarseTriangles = Triangles;
-		}
-		AcSeaSurfaceMesh::Subdivide(Positions, Normals, UVs, Triangles, SurfProximity);
-	}
-	UProceduralMeshComponent* Mesh = NewObject<UProceduralMeshComponent>(&Actor);
-	Mesh->SetupAttachment(&Root);
-	Mesh->SetMobility(EComponentMobility::Static);
-	Mesh->RegisterComponent();
-	const TArray<FLinearColor> Colors;
-	const TArray<FProcMeshTangent> Tangents;
-	Mesh->CreateMeshSection_LinearColor(
-		0, Positions, Triangles, Normals, UVs, Colors, Tangents, false, false);
-	AcSeaSurfaceMesh::PadWaveBounds(*Mesh);
-	if (bSeaMesh)
-	{
-		Mesh->SetBoundsScale(1.08f);
-	}
-	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Mesh->SetGenerateOverlapEvents(false);
-	Mesh->SetCanEverAffectNavigation(false);
-	Mesh->SetCastShadow(false);
-	Mesh->bAffectDistanceFieldLighting = false;
-	UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(&SurfaceMaterial, &Actor);
-	if (!Mid)
-	{
-		OutError = TEXT("terrain-derived water material instance allocation failed");
-		Actor.Destroy();
-		return false;
-	}
-	ConfigureSurfaceMid(Mid);
-	Mesh->SetMaterial(0, Mid);
-	if (bSeaMesh)
-	{
-		AcSeaSurfaceMesh::AddSpray(*Mesh, *Mid, SurfProximity);
-	}
-	ComponentCount = 1;
-	if (bSeaMesh && FarSurfaceMaterial)
-	{
-		UProceduralMeshComponent* FarMesh = AcWaterDomainInternal::BuildCoarseFarSeaComponent(
-			Actor, Root, *FarSurfaceMaterial, CoarsePositions, CoarseTriangles,
-			CoarseNormals, CoarseUVs, ConfigureSurfaceMid, OutError);
-		if (!FarMesh)
-		{
-			Actor.Destroy();
-			return false;
-		}
-		Staged.NearComponents.Add(Mesh);
-		Staged.FarComponents.Add(FarMesh);
-		++ComponentCount;
-	}
-	Staged.SurfaceActor = &Actor;
-	Staged.ComponentCount = ComponentCount;
-	// Fresh components carry fresh MIDs: forget the previous actor's applied binding so the
-	// binding pass gathers and writes the new ones instead of reusing stale-but-live pointers.
-	// The surface revision moves too, so the binding pass's stationary fast path (which no
-	// longer re-validates every region's MIDs per frame) takes the full pass.
-	Staged.AppliedBinding = FAcWaterAppliedSurfaceBinding();
-	++StagedSurfaceRevision;
-	Staged.RegionBaseZcm = static_cast<float>(BaseZSumCm / static_cast<double>(BaseZCount));
-	Staged.RegionBaseZMinCm = static_cast<float>(BaseZMinCm);
-	Staged.RegionBaseZMaxCm = static_cast<float>(BaseZMaxCm);
-	UE_LOG(LogAcWaterDomain, Verbose,
-		TEXT("terrain-derived water landblock=0x%08X vertices=%d triangles=%d base_z=[%d..%d]cm"),
-		Binding.BoundLandblock, Positions.Num(), Triangles.Num() / 3, BaseZMinCm, BaseZMaxCm);
 	return true;
-}
-
-bool UAcWaterDomain::PrepareTiledDedicatedSurface(
-	FStagedLandblock& Staged, AActor& Actor, USceneComponent& Root,
-	UMaterialInterface& SurfaceMaterial, UMaterialInterface* FarSurfaceMaterial,
-	float Width, float Height, bool bSeaMesh, TConstArrayView<uint8> SurfProximity,
-	TFunctionRef<void(UMaterialInstanceDynamic*)> ConfigureSurfaceMid, FString& OutError)
-{
-	const FAcWaterTerrainOwnershipBindingV1& Binding = Staged.OwnershipBinding;
-	int64 Cursor = 0;
-	int32 ComponentCount = 0;
-	double BaseZSumCm = 0.0;
-	int64 BaseZCount = 0;
-	int32 BaseZMinCm = MAX_int32;
-	int32 BaseZMaxCm = MIN_int32;
-	for (const FAcWaterTilePayload& Tile : Staged.Plan.Tiles)
-	{
-		const uint64 TileBytes = Tile.TotalBytes();
-		if (Tile.VertexBytes != static_cast<uint64>(Tile.VertexCount) * 32ull ||
-			Tile.TriangleBytes != static_cast<uint64>(Tile.TriangleCount) * 16ull ||
-			Cursor < 0 || static_cast<uint64>(Cursor) > static_cast<uint64>(Staged.PayloadBytes.Num()) ||
-			TileBytes > static_cast<uint64>(Staged.PayloadBytes.Num()) - static_cast<uint64>(Cursor))
-		{
-			OutError = TEXT("dedicated water staged tile layout is inconsistent");
-			Actor.Destroy();
-			return false;
-		}
-		const uint8* VertexRows = Staged.PayloadBytes.GetData() + Cursor;
-		const uint8* TriangleRows = VertexRows + Tile.VertexBytes;
-		TArray<FVector> Positions;
-		TArray<FVector> Normals;
-		TArray<FVector2D> UVs;
-		TArray<bool> HoverVertices;
-		TArray<int32> VertexBaseZcm;
-		Positions.Reserve(static_cast<int32>(Tile.VertexCount));
-		Normals.Reserve(static_cast<int32>(Tile.VertexCount));
-		UVs.Reserve(static_cast<int32>(Tile.VertexCount));
-		HoverVertices.Reserve(static_cast<int32>(Tile.VertexCount));
-		VertexBaseZcm.Reserve(static_cast<int32>(Tile.VertexCount));
-		DecodeDedicatedTileVertices(Tile, VertexRows, Binding, Width, Height,
-			Positions, Normals, UVs, HoverVertices, VertexBaseZcm);
-		TArray<int32> Triangles;
-		Triangles.Reserve(static_cast<int32>(Tile.TriangleCount) * 3);
-		// The RegionBaseZ stats gate underwater admission (spread <= 2 m) and the wake/rain
-		// surface bands (mean +- 4 m), so they must describe the geometry that actually
-		// RENDERS: a vertex referenced only by dropped cascade-bridge/hover triangles (worst
-		// observed 38 m up a canyon wall) would otherwise inflate the spread and silently
-		// disqualify a body whose rendered surface is now flat.
-		TArray<bool> KeptVertices;
-		KeptVertices.SetNumZeroed(static_cast<int32>(Tile.VertexCount));
-		int32 DroppedSteepTriangles = 0;
-		if (!FilterAcWaterDedicatedTileTriangles(Tile, TriangleRows, Positions, HoverVertices,
-				Triangles, KeptVertices, DroppedSteepTriangles, OutError))
-		{
-			Actor.Destroy();
-			return false;
-		}
-		for (int32 VertexIndex = 0; VertexIndex < KeptVertices.Num(); ++VertexIndex)
-		{
-			if (!KeptVertices[VertexIndex])
-			{
-				continue;
-			}
-			const int32 BaseZcm = VertexBaseZcm[VertexIndex];
-			BaseZSumCm += static_cast<double>(BaseZcm);
-			++BaseZCount;
-			BaseZMinCm = FMath::Min(BaseZMinCm, BaseZcm);
-			BaseZMaxCm = FMath::Max(BaseZMaxCm, BaseZcm);
-		}
-		if (DroppedSteepTriangles > 0)
-		{
-			UE_LOG(LogAcWaterDomain, Log,
-				TEXT("dedicated water landblock=0x%08X dropped %d cascade-bridge/hover ")
-				TEXT("triangle(s) (z-span > 3 m or vertex > 4 m above terrain; offline ")
-				TEXT("mesher item)"),
-				Binding.BoundLandblock, DroppedSteepTriangles);
-		}
-		if (Positions.IsEmpty() || (Triangles.IsEmpty() && DroppedSteepTriangles == 0))
-		{
-			OutError = TEXT("dedicated water tile contains no renderable geometry");
-			Actor.Destroy();
-			return false;
-		}
-		if (Triangles.IsEmpty())
-		{
-			// Every triangle in this tile was a cascade bridge; the mask claims no flat water
-			// here, so there is nothing to present. Skip the component, keep the commit.
-			Cursor += static_cast<int64>(TileBytes);
-			continue;
-		}
-		TArray<FVector> CoarsePositions;
-		TArray<FVector> CoarseNormals;
-		TArray<FVector2D> CoarseUVs;
-		TArray<int32> CoarseTriangles;
-		if (bSeaMesh)
-		{
-			if (FarSurfaceMaterial)
-			{
-				CoarsePositions = Positions;
-				CoarseNormals = Normals;
-				CoarseUVs = UVs;
-				CoarseTriangles = Triangles;
-			}
-			AcSeaSurfaceMesh::Subdivide(Positions, Normals, UVs, Triangles, SurfProximity);
-		}
-		UProceduralMeshComponent* Mesh = NewObject<UProceduralMeshComponent>(&Actor);
-		Mesh->SetupAttachment(&Root);
-		Mesh->SetMobility(EComponentMobility::Static);
-		Mesh->RegisterComponent();
-		const TArray<FLinearColor> Colors;
-		const TArray<FProcMeshTangent> Tangents;
-		Mesh->CreateMeshSection_LinearColor(
-			0, Positions, Triangles, Normals, UVs, Colors, Tangents,
-			false, false);
-		AcSeaSurfaceMesh::PadWaveBounds(*Mesh);
-		if (bSeaMesh)
-		{
-			Mesh->SetBoundsScale(1.08f);
-		}
-		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Mesh->SetGenerateOverlapEvents(false);
-		Mesh->SetCanEverAffectNavigation(false);
-		Mesh->SetCastShadow(false);
-		Mesh->bAffectDistanceFieldLighting = false;
-		UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(&SurfaceMaterial, &Actor);
-		if (!Mid)
-		{
-			OutError = TEXT("dedicated water material instance allocation failed");
-			Actor.Destroy();
-			return false;
-		}
-		ConfigureSurfaceMid(Mid);
-		Mesh->SetMaterial(0, Mid);
-		if (bSeaMesh)
-		{
-			AcSeaSurfaceMesh::AddSpray(*Mesh, *Mid, SurfProximity);
-		}
-		++ComponentCount;
-		if (bSeaMesh && FarSurfaceMaterial)
-		{
-			UProceduralMeshComponent* FarMesh = AcWaterDomainInternal::BuildCoarseFarSeaComponent(
-				Actor, Root, *FarSurfaceMaterial, CoarsePositions, CoarseTriangles,
-				CoarseNormals, CoarseUVs, ConfigureSurfaceMid, OutError);
-			if (!FarMesh)
-			{
-				Actor.Destroy();
-				return false;
-			}
-			Staged.NearComponents.Add(Mesh);
-			Staged.FarComponents.Add(FarMesh);
-			++ComponentCount;
-		}
-		Cursor += static_cast<int64>(TileBytes);
-	}
-	if (Cursor != Staged.PayloadBytes.Num())
-	{
-		OutError = TEXT("dedicated water payload has trailing bytes after tile decode");
-		Actor.Destroy();
-		return false;
-	}
-	Staged.SurfaceActor = &Actor;
-	Staged.ComponentCount = ComponentCount;
-	// Fresh components carry fresh MIDs (see the terrain-derived branch above).
-	Staged.AppliedBinding = FAcWaterAppliedSurfaceBinding();
-	++StagedSurfaceRevision;
-	Staged.RegionBaseZcm = BaseZCount > 0
-		? static_cast<float>(BaseZSumCm / static_cast<double>(BaseZCount)) : 0.0f;
-	Staged.RegionBaseZMinCm = BaseZCount > 0 ? static_cast<float>(BaseZMinCm) : 0.0f;
-	Staged.RegionBaseZMaxCm = BaseZCount > 0 ? static_cast<float>(BaseZMaxCm) : 0.0f;
-	return true;
-}
-
-void UAcWaterDomain::DecodeDedicatedTileVertices(
-	const FAcWaterTilePayload& Tile, const uint8* VertexRows,
-	const FAcWaterTerrainOwnershipBindingV1& Binding, float Width, float Height,
-	TArray<FVector>& OutPositions, TArray<FVector>& OutNormals, TArray<FVector2D>& OutUVs,
-	TArray<bool>& OutHoverVertices, TArray<int32>& OutVertexBaseZcm) const
-{
-	for (uint32 VertexIndex = 0; VertexIndex < Tile.VertexCount; ++VertexIndex)
-	{
-		const uint8* Row = VertexRows + static_cast<uint64>(VertexIndex) * 32ull;
-		const int32 Xcm = ReadWaterI32(Row + 8);
-		const int32 Ycm = ReadWaterI32(Row + 12);
-		const int32 BaseZcm = ReadWaterI32(Row + 20);
-		OutVertexBaseZcm.Add(BaseZcm);
-		OutPositions.Add(FVector(
-			static_cast<float>(Xcm - Binding.MinimumXcm),
-			-static_cast<float>(Ycm - Binding.MinimumYcm),
-			static_cast<float>(BaseZcm)));
-		OutNormals.Add(DecodeWaterNormal(ReadWaterI16(Row + 24), ReadWaterI16(Row + 26)));
-		OutUVs.Add(FVector2D(
-			static_cast<float>(Xcm - Binding.MinimumXcm) / Width,
-			static_cast<float>(Ycm - Binding.MinimumYcm) / Height));
-		// Hover guard input (ADR 0041 s5): AC water rests ON the terrain -- classic water
-		// IS terrain lying at the water plane, and real depressions run at most ~2 m deep,
-		// so a water vertex more than 4 m ABOVE the authored heightfield can only be a
-		// reconstruction artifact (an upstream tile meshed out over a bank, whose underside
-		// then juts from the hillside as black sawtooth ledges). Fail-open when the terrain
-		// record is unavailable.
-		float TerrainHeightCm = 0.0f;
-		OutHoverVertices.Add(
-			Streamer &&
-			Streamer->GetTerrainHeightAtAcCm(
-				static_cast<double>(Xcm), static_cast<double>(Ycm), TerrainHeightCm) &&
-			static_cast<float>(BaseZcm) > TerrainHeightCm + 400.0f);
-	}
 }
 
 bool UAcWaterDomain::CommitDedicatedSurface(FStagedLandblock& Staged, FString& OutError)

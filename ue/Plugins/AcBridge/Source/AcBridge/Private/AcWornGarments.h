@@ -15,6 +15,7 @@
 class UMaterialInterface;
 class USkeletalMesh;
 class UStaticMesh;
+struct FAcCreaturePilotSurface;
 struct FAcWornPartWidths;
 
 /** One registered garment (ADR 0056): the part swaps it replaces, keyed by (part index, drawn GfxObj),
@@ -285,6 +286,8 @@ private:
 		FAcRuntimeSkeletalMeshData Mesh;
 		TOptional<FAcRuntimeSkeletalMeshData> Coarse;
 		TArray<FTransform> Rest;
+		/** What every body's fit measures on Mesh, taken once with the read. */
+		TSharedPtr<const FAcCreaturePilotSurface> Surface;
 		TArray<FAcWornPartWidths> ReferenceWidths;
 		UMaterialInterface* Material = nullptr;
 	};

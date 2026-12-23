@@ -20,7 +20,8 @@ public partial class MainWindow
     /// <summary>The welcome page's needs, from the same figures the check uses.</summary>
     private void ShowRequirementsNeeds()
     {
-        NeedsList.Items[DiskNeedIndex] = $"About {GpuRequirements.MinFreeDiskGigabytes} GB of free disk space";
+        NeedsList.Items[DiskNeedIndex] = $"About {DiskSpace.InstallGigabytes} GB of free disk space to install, "
+                                       + $"{DiskSpace.UpdateGigabytes} GB to update";
         NeedsList.Items.Add($"A DirectX 12 graphics card with a current driver: {GpuRequirements.MinimumCard}");
         NeedsList.Items.Add($"{GpuRequirements.MinMemoryGigabytes} GB of memory and 64-bit Windows 10 or 11");
     }

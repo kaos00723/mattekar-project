@@ -98,7 +98,8 @@ bool UAcWallMountClearanceComponent::IsRodHungCloth(const UStaticMesh& Mesh)
 {
 	const FString Path = Mesh.GetPathName();
 	// A banner post carries its own pole and stands away from any wall.
-	return (Path.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/TornHangings/")) && !Path.Contains(TEXT("-post/"))) ||
+	return (Path.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/TornHangings/")) && !Path.Contains(TEXT("-post/")) &&
+		!Path.Contains(TEXT("/great-")) && !Path.Contains(TEXT("/blight-"))) ||
 		Path.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Coverings/scarlet-panel/")) ||
 		Path.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/AcademyBanner/"));
 }

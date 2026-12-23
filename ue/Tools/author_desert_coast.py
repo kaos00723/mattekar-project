@@ -302,7 +302,7 @@ def author(folder):
     frond = u.load_asset("/Game/Mattekar/Rendition/Biome/P2/SM_DesertPalmFrondLitter")
     mesh(folder, "Frond", frond.static_materials[0].material_interface, [1.0, 0.027])
     mesh(folder, "Bush", foliage(True), [1.0, 0.028])
-    mesh(folder, "Grass", foliage(False), [1.0, 0.028])
+    mesh(folder, "Grass", foliage(False), [1.0, 0.0165])
     edge_kit(folder)
     terrain(folder)
     print("DESERT_COAST_KIT_SAVED")

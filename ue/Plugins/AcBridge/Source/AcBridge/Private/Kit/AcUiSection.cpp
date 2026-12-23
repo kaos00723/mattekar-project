@@ -6,6 +6,7 @@
 #include "Kit/AcUiButton.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
+#include "Kit/SAcUiKitRoot.h"
 #include "Kit/SAcUiSkinPaint.h"
 
 #include "Brushes/SlateImageBrush.h"
@@ -132,7 +133,7 @@ TSharedRef<SWidget> UAcUiSection::RebuildWidget()
 {
 	EnsureHeader();
 	const UPanelSlot* ContentSlot = GetContentSlot();
-	TSharedRef<SVerticalBox> Root = SNew(SVerticalBox);
+	TSharedRef<SAcUiKitRoot> Root = SNew(SAcUiKitRoot).Owner(this);
 	if (HeaderButton != nullptr)
 	{
 		TWeakObjectPtr<UAcUiSection> WeakSelf(this);
@@ -342,7 +343,7 @@ void UAcUiSection::ReleaseSlateResources(bool bReleaseChildren)
 		// while the click's widget path still holds the tree, then adds it back, and TakeWidget reuses
 		// that tree without rebuilding it. Dropping the handles into it here (the content box, the
 		// content's own panel) would leave the reused section unable to show its content again, so
-		// keep them; the tree is released when it is really gone.
+		// keep them; SAcUiKitRoot releases us again when the tree is really gone.
 		return;
 	}
 	Super::ReleaseSlateResources(bReleaseChildren);

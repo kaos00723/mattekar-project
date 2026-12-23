@@ -156,6 +156,10 @@ void UAcMagicDomain::Initialize(UAcBridgeSubsystem& Owner)
 {
 	Subsystem = &Owner;
 	Model = NewObject<UAcMagicModel>(this);
+	Model->SetSpellSource([this](int64 SpellId, FAcMagicSpellValue& Out)
+	{
+		return FindSpellDefinition(SpellId, Out);
+	});
 	if (UAcUiWindowManager* WindowManager = Owner.GetDomain<UAcUiWindowManager>())
 	{
 		RegisterWindowHooks(*WindowManager);
@@ -325,6 +329,41 @@ void UAcMagicDomain::OnBridgeLost()
 	TeardownMagicWidget();
 }
 
+static FAcMagicSpellValue MakeSpellValue(const FAcMagicSpellState& Source)
+{
+	FAcMagicSpellValue Value;
+	Value.SpellId = static_cast<int64>(Source.SpellId);
+	Value.IconId = static_cast<int64>(Source.IconId);
+	Value.Category = static_cast<int64>(Source.Category);
+	Value.Level = static_cast<int32>(Source.IconPowerLevel);
+	Value.School = static_cast<int32>(Source.School);
+	Value.Power = Source.Power;
+	Value.BaseMana = Source.BaseMana;
+	Value.BaseRange = Source.BaseRange;
+	Value.RangePerSkill = Source.RangePerSkill;
+	Value.DurationSeconds = static_cast<float>(Source.DurationSeconds);
+	Value.DisplayOrder = Source.DisplayOrder;
+	Value.bLearned = Source.bLearned;
+	Value.bHelpful = (Source.Bitfield & 0x04u) != 0u;
+	Value.Name = Source.Name;
+	Value.Description = Source.Description;
+	Value.Bitfield = static_cast<int32>(Source.Bitfield);
+	Value.ScarabLevel = static_cast<int32>(Source.ScarabLevel);
+	return Value;
+}
+
+bool UAcMagicDomain::FindSpellDefinition(int64 SpellId, FAcMagicSpellValue& Out) const
+{
+	const FAcBridgeReader* Reader = Subsystem ? Subsystem->GetReader() : nullptr;
+	FAcMagicSpellState Definition;
+	if (!Reader || SpellId <= 0 || SpellId > MAX_uint32 || !Reader->FindSpellDefinition(static_cast<uint32>(SpellId), Definition))
+	{
+		return false;
+	}
+	Out = MakeSpellValue(Definition);
+	return true;
+}
+
 void UAcMagicDomain::ApplySnapshot(const FAcMagicSnapshotState& Snapshot, TOptional<double> ClientNowSeconds)
 {
 	TArray<FAcMagicSpellValue> Spells;
@@ -333,25 +372,7 @@ void UAcMagicDomain::ApplySnapshot(const FAcMagicSnapshotState& Snapshot, TOptio
 	for (const FAcMagicSpellState& Source : Snapshot.Spells)
 	{
 		Definitions.Add(Source.SpellId, &Source);
-		FAcMagicSpellValue Value;
-		Value.SpellId = static_cast<int64>(Source.SpellId);
-		Value.IconId = static_cast<int64>(Source.IconId);
-		Value.Category = static_cast<int64>(Source.Category);
-		Value.Level = static_cast<int32>(Source.IconPowerLevel);
-		Value.School = static_cast<int32>(Source.School);
-		Value.Power = Source.Power;
-		Value.BaseMana = Source.BaseMana;
-		Value.BaseRange = Source.BaseRange;
-		Value.RangePerSkill = Source.RangePerSkill;
-		Value.DurationSeconds = static_cast<float>(Source.DurationSeconds);
-		Value.DisplayOrder = Source.DisplayOrder;
-		Value.bLearned = Source.bLearned;
-		Value.bHelpful = (Source.Bitfield & 0x04u) != 0u;
-		Value.Name = Source.Name;
-		Value.Description = Source.Description;
-		Value.Bitfield = static_cast<int32>(Source.Bitfield);
-		Value.ScarabLevel = static_cast<int32>(Source.ScarabLevel);
-		Spells.Add(MoveTemp(Value));
+		Spells.Add(MakeSpellValue(Source));
 	}
 	TArray<FAcMagicEffectValue> Effects;
 	Effects.Reserve(Snapshot.Effects.Num());

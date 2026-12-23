@@ -57,6 +57,8 @@ namespace AcWinterRoofSnowMesh
 		int32 MeshStep = 4;
 		/** Sho gates and tiers carry snow right over their narrow, upturned fascia. */
 		bool bSweptEaves = false;
+		/** The finish shows this placement's own settled snow, so a round pole stays white without a slab. */
+		bool bFinishWearsSnow = true;
 		/** A low rawhide canopy scoured back from its strained edges. */
 		bool bStretchedHide = false;
 		/** Selected runoff points on this kit's lower cornice, in local cm. Backed by static data. */

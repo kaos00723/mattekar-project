@@ -87,6 +87,22 @@ namespace
 
 }
 
+bool AcWorldStreamerPrivate::ShowsObsidianGround(uint32 LandblockWord, const TArray<uint8>& TypePlane)
+{
+	// regional_exposures.hlsl dresses every ground type inside this circle (metres east, metres south);
+	// everywhere else the plains draw only on their own terrain type.
+	constexpr double RimEast = 7520.0;
+	constexpr double RimSouth = 11760.0;
+	constexpr double RimRadius = 1130.0;
+	constexpr double BlockSize = 192.0;
+	constexpr uint8 ObsidianPlainsType = 6;
+	const double West = ((LandblockWord >> 8) & 0xFFu) * BlockSize;
+	const double North = (LandblockWord & 0xFFu) * BlockSize;
+	const double East = FMath::Clamp(RimEast, West, West + BlockSize) - RimEast;
+	const double South = FMath::Clamp(RimSouth, North, North + BlockSize) - RimSouth;
+	return East * East + South * South < RimRadius * RimRadius || TypePlane.Contains(ObsidianPlainsType);
+}
+
 static FAcVolcanicGroundEnvelope MakeStudyIslandEnvelope()
 {
 	FAcVolcanicGroundEnvelope Envelope;
@@ -570,6 +586,37 @@ void UAcWorldStreamer::NominateVolcanicThermalLightCandidates(uint32 LandblockWo
 	}
 }
 
+TArray<int32> AcWorldStreamerPrivate::AssignVolcanicThermalSlots(
+	TConstArrayView<uint64> PreviousKeys, TConstArrayView<uint64> ChosenKeys)
+{
+	TArray<int32> Slots;
+	Slots.Init(INDEX_NONE, ChosenKeys.Num());
+	TArray<int32> Unplaced;
+	for (int32 Chosen = 0; Chosen < ChosenKeys.Num(); ++Chosen)
+	{
+		const int32 Previous = PreviousKeys.IndexOfByKey(ChosenKeys[Chosen]);
+		if (Slots.IsValidIndex(Previous) &&
+			IsVolcanicThermalShadowKey(Previous) == IsVolcanicThermalShadowKey(Chosen))
+		{
+			Slots[Previous] = Chosen;
+		}
+		else
+		{
+			Unplaced.Add(Chosen);
+		}
+	}
+	// Both lists run in tier order and each tier has as many free slots as unplaced candidates.
+	int32 NextUnplaced = 0;
+	for (int32& Slot : Slots)
+	{
+		if (Slot == INDEX_NONE)
+		{
+			Slot = Unplaced[NextUnplaced++];
+		}
+	}
+	return Slots;
+}
+
 void UAcWorldStreamer::RefreshVolcanicThermalLights(
 	const FVector& PlayerUeLocation, bool bHavePlayerPose)
 {
@@ -686,16 +733,25 @@ void UAcWorldStreamer::RefreshVolcanicThermalLights(
 		Light->RegisterComponent();
 		VolcanicThermalLightPool.Add(Light);
 	}
+	TArray<uint64> ChosenKeys;
+	ChosenKeys.Reserve(Nearest.Num());
+	for (const FVisibleCandidate& Chosen : Nearest)
+	{
+		ChosenKeys.Add(Chosen.Key);
+	}
+	const TArray<int32> Slots =
+		AcWorldStreamerPrivate::AssignVolcanicThermalSlots(State().VolcanicThermalPoolKeys, ChosenKeys);
 	State().VolcanicThermalPoolKeys.Reset();
 	for (int32 Index = 0; Index < VolcanicThermalLightPool.Num(); ++Index)
 	{
 		UPointLightComponent* Light = VolcanicThermalLightPool[Index];
 		if (!IsValid(Light)) { continue; }
-		const bool bVisible = Index < Nearest.Num();
+		const bool bVisible = Index < Slots.Num();
 		if (bVisible)
 		{
-			Light->SetWorldLocation(Nearest[Index].WorldLocation);
-			State().VolcanicThermalPoolKeys.Add(Nearest[Index].Key);
+			const FVisibleCandidate& Shown = Nearest[Slots[Index]];
+			Light->SetWorldLocation(Shown.WorldLocation);
+			State().VolcanicThermalPoolKeys.Add(Shown.Key);
 		}
 		Light->SetVisibility(bVisible);
 	}

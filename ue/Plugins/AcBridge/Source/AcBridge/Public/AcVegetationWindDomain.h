@@ -61,6 +61,10 @@ public:
 	 *  sheltered placement (an env cell's static: a potted plant in a shop) never sways, since
 	 *  the outdoor wind does not reach it (#3679); its WPO is turned off and it is not tracked. */
 	void AddWorldArt(UStaticMeshComponent& Mesh, bool bSheltered);
+	/** World art hung from a building's ceiling (UAcWorldStreamer::ShelterCeilingArt, #9010): sheltered and
+	 *  untracked, but it drifts faintly by itself, the same in calm and storm, if its material has the
+	 *  CeilingIdleCm input. Only M_SilkScreen does today; a piece in any other material hangs still. */
+	void AddCeilingArt(UStaticMeshComponent& Mesh);
 	/** An enclosed cell's static feels the dungeon breeze instead, so it sways after all. Its shadow
 	 *  stays cached: a small sway should not redraw the rigid room's shadow pages every frame. */
 	void AddEnclosedWorldArt(UStaticMeshComponent& Mesh);
@@ -141,5 +145,6 @@ private:
 
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FAcGroundCoverWinterBakeTest;
+	friend class FAcCeilingArtTest;
 #endif
 };

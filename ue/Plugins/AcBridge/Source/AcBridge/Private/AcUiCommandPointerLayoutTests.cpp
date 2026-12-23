@@ -1,6 +1,7 @@
 // The ac_ui pointer tests for tooling and layout: tooling never records the player's layout, a title
 // drag triggers on the title, scroll-into-view, and a program's cursor move not counting as input.
 #include "AcUiCommandPointer.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
 
@@ -81,7 +82,7 @@ bool FAcUiPointerToolingLayoutTest::RunTest(const FString& Parameters)
 	}
 	// The windows' own layout is unlocked for the test; the sheet resizes by its frame's grip.
 	FUiPointerTestLayoutLock Unlocked(1);
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("ToolingLayout"),
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("ToolingLayout"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root, false, true); };
 	FHudLayoutTestViewport Viewport;

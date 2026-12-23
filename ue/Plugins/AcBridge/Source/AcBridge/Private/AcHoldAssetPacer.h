@@ -1,0 +1,66 @@
+#pragma once
+
+#include "HAL/CriticalSection.h"
+#include "HAL/Platform.h"
+#include "Templates/SharedPointer.h"
+#include "Templates/UniquePtr.h"
+
+class FAcMeshArrivals;
+
+// Spreads a destination's mesh uploads over the frames of the hold that covers them (#9364).
+//
+// The engine limits how long async loading works on the game thread each frame, but not what it hands to
+// the render thread: 4 ms of loading can finish over a hundred static meshes, whose buffers then take the
+// render thread hundreds of milliseconds to create and fill, and the tunnel stands still meanwhile. While
+// a hold covers the world this owns the per-frame loading slice: it loads in short steps and stops for the
+// frame once the meshes that arrived fill the upload budget, at the measured cost of a megabyte here.
+//
+// Only cooked content uploads that way. The editor finishes its meshes through the asset compiler, so there
+// the engine keeps its slice, and a hold only adds the part a Frame Rate Limit scales it by (#4480).
+class FAcHoldAssetPacer
+{
+public:
+	/** The render thread's upload time one frame may be given. */
+	static constexpr double UploadBudgetSeconds = 0.025;
+	/** Assumed at the start of a hold, until its uploads have been measured (0.7 ms on a desktop 3080 Ti). */
+	static constexpr double InitialSecondsPerMegabyte = 0.001;
+
+	FAcHoldAssetPacer();
+	explicit FAcHoldAssetPacer(bool bInPaceUploads);
+	~FAcHoldAssetPacer();
+
+	/** Call as a hold begins: the engine loads its own slice before the hold's first Tick. */
+	void BeginHold();
+
+	/**
+	 * Call once a frame with AcHoldPacing's budget scale; loads this frame's slice while bHolding. The first
+	 * call without it gives the engine its slice back, so make one if the calls stop in a hold.
+	 */
+	void Tick(bool bHolding, double BudgetScale);
+
+	/** How much mesh data one frame may take in, at SecondsPerMegabyte of render-thread time. */
+	static double GetMegabytesPerFrame(double SecondsPerMegabyte, double BudgetScale);
+
+private:
+	/** Written by the render thread when it reaches the end of a step's commands. */
+	struct FUploads
+	{
+		FCriticalSection Lock;
+		double Seconds = 0.0;
+		double Megabytes = 0.0;
+	};
+
+	bool PacesUploads() const;
+	void TakeOverLoadingSlice();
+	void ReturnLoadingSlice();
+	void MeasureUploads();
+	static void LoadRestOfScaledSlice(double BudgetScale);
+
+	TSharedRef<FUploads, ESPMode::ThreadSafe> Uploads = MakeShared<FUploads, ESPMode::ThreadSafe>();
+	/** Exists while this holds the slice. */
+	TUniquePtr<FAcMeshArrivals> MeshArrivals;
+	bool bPaceUploads = false;
+	double SecondsPerMegabyte = InitialSecondsPerMegabyte;
+	/** The engine's own s.AsyncLoadingTimeLimit (ms) while this holds the slice; negative otherwise. */
+	float EngineSliceMs = -1.0f;
+};

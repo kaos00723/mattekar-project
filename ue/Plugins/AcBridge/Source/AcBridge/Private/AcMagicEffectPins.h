@@ -56,9 +56,9 @@ namespace AcMagicEffectPins
 	int32 FindWinner(const FAcLayoutEffectPin& Pin, TConstArrayView<FAcMagicEffectValue> Effects, float ElapsedSeconds);
 
 	/**
-	 * Every pin, in pin order, against the player's Effects and the spell catalog (Spells), ElapsedSeconds after the
-	 * snapshot arrived.
+	 * Every pin, in pin order, against the player's Effects and the spell catalog (FindSpell: a definition by id, or
+	 * null), ElapsedSeconds after the snapshot arrived.
 	 */
 	TArray<FResolvedPin> Resolve(TConstArrayView<FAcLayoutEffectPin> Pins, TConstArrayView<FAcMagicEffectValue> Effects,
-		TConstArrayView<FAcMagicSpellValue> Spells, float ElapsedSeconds);
+		TFunctionRef<const FAcMagicSpellValue*(int64)> FindSpell, float ElapsedSeconds);
 }

@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "AcNativeSpellbook.h"
 #include "Misc/AutomationTest.h"
 #include <cstring>
 
@@ -40,6 +41,28 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeInscriptionTestAccessTag>
 		Reply.Profile.Integers.Entries[174] = 1;
 		Message.Payload = MoveTemp(Reply);
 		Worker.ObserveAppraisal(Message);
+	}
+
+	/** The server puts Item in the player's pack. */
+	static void Own(FAcNativeSessionWorker& Worker, uint32 ObjectId)
+	{
+		const uint32 Words[] = {0xF7B0u, Player, 2, 0x0022u, ObjectId, Player, 0, 0};
+		Worker.HandleMessage(reinterpret_cast<const uint8*>(Words), sizeof(Words), 0, 5.0);
+	}
+
+	/** The login's description of the player, which the spellbook waits for. */
+	static void DescribePlayer(FAcNativeSessionWorker& Worker)
+	{
+		const uint32 Words[] = {0xF7B0u, Player, 1, AcCore::PlayerDescriptionEventType, 0, 1, 0, Player, 0, 0, 0, 0, 0};
+		Worker.HandleMessage(reinterpret_cast<const uint8*>(Words), sizeof(Words), 0, 5.0);
+	}
+
+	static void AddSpell(FAcNativeSessionWorker& Worker, uint32 SpellId, const char* Name)
+	{
+		AcCore::FSpellBase Spell;
+		Spell.Name = Name;
+		Worker.SpellDat.Spells.emplace(SpellId, MoveTemp(Spell));
+		Worker.bSpellDatReady = true;
 	}
 
 	static bool TakeCommand(FAcNativeSessionWorker& Worker, FAcNativeInscriptionCommand& Out)
@@ -145,6 +168,44 @@ bool FAcNativeInscriptionFlowTest::RunTest(const FString& Parameters)
 	Access::Close(*Worker);
 	TestFalse(TEXT("Closed session cannot authorize a write"), Worker->RequestInscription(Command, Sequence));
 	TestFalse(TEXT("Closed session clears answers"), Worker->CopyInscriptionResult(Result));
+	return true;
+}
+
+// #9325: a plugin that identifies all the loot it sees pushed the player's own items out of the retained appraisals,
+// and with them their spells' names.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeOwnedAppraisalKeptTest, "Mattekar.NativeCore.Gameplay.OwnedAppraisalKept",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativeOwnedAppraisalKeptTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using Access = FAcNativeInscriptionTestAccess;
+	constexpr uint32 ItemSpell = 0x0A09;
+	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker();
+	Access::AddSpell(*Worker, ItemSpell, "Major Strength");
+	Access::DescribePlayer(*Worker);
+	Access::Own(*Worker, Access::Item);
+	Access::Appraise(*Worker, Access::Item, true);
+	uint32 SpellbookRevision = 0;
+	FAcNativeSpellbook Spellbook;
+	TestTrue(TEXT("the spellbook publishes"), Worker->CopySpellbook(SpellbookRevision, Spellbook));
+	for (uint32 Index = 1; Index <= 300; ++Index)
+	{
+		Access::Appraise(*Worker, Access::Item + Index, true);
+	}
+	uint32 Revision = 0;
+	TArray<FAcNativeAppraisalRef> Appraisals;
+	TestTrue(TEXT("the appraisals publish"), Worker->CopyAppraisals(Revision, Appraisals));
+	TestEqual(TEXT("the player's item and 256 others are kept"), Appraisals.Num(), 257);
+	TestTrue(TEXT("the player's item is among them"), Appraisals.ContainsByPredicate(
+		[](const FAcNativeAppraisalRef& Each) { return Each->Inscription.ItemId == Access::Item; }));
+	TestFalse(TEXT("appraisals do not republish the spellbook"), Worker->CopySpellbook(SpellbookRevision, Spellbook));
+	AcCore::FSpellBase Definition;
+	TestTrue(TEXT("a spell the player has not learned resolves"), Worker->FindSpellDefinition(ItemSpell, Definition));
+	TestEqual(TEXT("with its name"), FString(Definition.Name.c_str()), FString(TEXT("Major Strength")));
+	TestFalse(TEXT("an id the table lacks does not"), Worker->FindSpellDefinition(ItemSpell + 1, Definition));
+	Access::Close(*Worker);
+	TestFalse(TEXT("nor does any outside the world"), Worker->FindSpellDefinition(ItemSpell, Definition));
 	return true;
 }
 

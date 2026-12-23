@@ -1,8 +1,10 @@
 #include "AcCreatureMarkings.h"
 #include "AcRuntimeSkeletalAssembly.h"
+#include "Algo/Sort.h"
 #include "Async/ParallelFor.h"
 #include "Containers/BitArray.h"
 #include "Containers/Map.h"
+#include "Math/Box.h"
 #include "Templates/Atomic.h"
 
 // Grown covered texels around each chart, so a bilinear sample at a chart's edge reads paint.
@@ -16,25 +18,168 @@ static FVector2f AcMarkingTexel(const FVector2f& Uv, int32 Size)
 	return Uv * static_cast<float>(Size) - FVector2f(0.5f, 0.5f);
 }
 
-static int32 AcNearestMarkingTriangle(const FVector& Point, TConstArrayView<int32> Candidates,
-	TConstArrayView<FAcMarkingTriangle> Local, FVector& OutClosest)
+namespace
 {
-	double Best = TNumericLimits<double>::Max();
-	int32 Nearest = INDEX_NONE;
+	/**
+	 * The Local triangles one part may take its paint from, in a bounding volume tree: FindNearest gives exactly what a
+	 * scan over them in order does (the first of the nearest), without testing them all for every texel (#9356).
+	 */
+	class FAcMarkingTriangleTree
+	{
+	public:
+		FAcMarkingTriangleTree(TConstArrayView<FAcMarkingTriangle> InLocal, TArray<int32>&& Candidates);
+		/** The nearest triangle's index in Local, or INDEX_NONE. Near is a triangle of this tree likely to be close (the last
+		 *  answer), or INDEX_NONE: it only saves work. */
+		int32 FindNearest(const FVector& Point, int32 Near, FVector& OutClosest) const;
+
+	private:
+		struct FNode
+		{
+			FVector3f Min{FVector3f::ZeroVector};
+			FVector3f Max{FVector3f::ZeroVector};
+			/** A leaf's triangles in Order, or an inner node's children: First and First + 1, with Count 0. */
+			int32 First = 0;
+			int32 Count = 0;
+		};
+		struct FBest
+		{
+			double Distance = TNumericLimits<double>::Max();
+			int32 Index = INDEX_NONE;
+			FVector Closest = FVector::ZeroVector;
+		};
+		static constexpr int32 LeafTriangles = 4;
+		static double DistanceSquared(const FNode& Node, const FVector& Point);
+		void Split(int32 NodeIndex, int32 First, int32 Count);
+		void Test(int32 Index, const FVector& Point, FBest& Best) const;
+
+		TConstArrayView<FAcMarkingTriangle> Local;
+		/** Triangles too thin for the closest-point test to be trusted near its own bounds: always tested. */
+		TArray<int32> Thin;
+		TArray<int32> Order;
+		TArray<FNode> Nodes;
+	};
+}
+
+FAcMarkingTriangleTree::FAcMarkingTriangleTree(TConstArrayView<FAcMarkingTriangle> InLocal, TArray<int32>&& Candidates)
+	: Local(InLocal)
+{
+	Order.Reserve(Candidates.Num());
 	for (const int32 Index : Candidates)
 	{
+		// The engine's test gives a triangle whose normal is too short to normalize (1e-8 squared) the point itself, at no
+		// distance, wherever the point is. The scan let such a triangle win, so no box may leave it out.
 		const FAcMarkingTriangle& Triangle = Local[Index];
-		const FVector Candidate = FMath::ClosestPointOnTriangleToPoint(Point, FVector(Triangle.A),
-			FVector(Triangle.B), FVector(Triangle.C));
-		const double Distance = FVector::DistSquared(Candidate, Point);
-		if (Distance < Best)
-		{
-			Best = Distance;
-			Nearest = Index;
-			OutClosest = Candidate;
-		}
+		const FVector A(Triangle.A);
+		const double NormalSquared = FVector::CrossProduct(FVector(Triangle.B) - A, FVector(Triangle.C) - A).SizeSquared();
+		const bool bSound = NormalSquared >= 1e-6 && FMath::IsFinite(NormalSquared);
+		(bSound ? Order : Thin).Add(Index);
 	}
-	return Nearest;
+	if (!Order.IsEmpty())
+	{
+		Nodes.Reserve(Order.Num());
+		Nodes.AddDefaulted();
+		Split(0, 0, Order.Num());
+	}
+}
+
+void FAcMarkingTriangleTree::Split(int32 NodeIndex, int32 First, int32 Count)
+{
+	FBox3f Box(ForceInit);
+	FBox3f Centres(ForceInit);
+	const auto Centre = [this](int32 Index) { return (Local[Index].A + Local[Index].B + Local[Index].C) / 3.0f; };
+	for (const int32 Index : MakeArrayView(Order).Slice(First, Count))
+	{
+		Box += Local[Index].A;
+		Box += Local[Index].B;
+		Box += Local[Index].C;
+		Centres += Centre(Index);
+	}
+	// Room for the closest-point test's rounding, so a box is never farther than a point the test returns inside it.
+	const FVector3f Padding(1e-3f + 1e-5f * FMath::Max(Box.Min.GetAbsMax(), Box.Max.GetAbsMax()));
+	Nodes[NodeIndex].Min = Box.Min - Padding;
+	Nodes[NodeIndex].Max = Box.Max + Padding;
+	if (Count <= LeafTriangles)
+	{
+		Nodes[NodeIndex].First = First;
+		Nodes[NodeIndex].Count = Count;
+		return;
+	}
+	const FVector3f Extent = Centres.Max - Centres.Min;
+	const int32 Axis = Extent.X >= Extent.Y && Extent.X >= Extent.Z ? 0 : Extent.Y >= Extent.Z ? 1 : 2;
+	Algo::SortBy(MakeArrayView(Order).Slice(First, Count), [&Centre, Axis](int32 Index) { return Centre(Index)[Axis]; });
+	const int32 Children = Nodes.AddDefaulted(2);
+	Nodes[NodeIndex].First = Children;
+	const int32 Half = Count / 2;
+	Split(Children, First, Half);
+	Split(Children + 1, First + Half, Count - Half);
+}
+
+double FAcMarkingTriangleTree::DistanceSquared(const FNode& Node, const FVector& Point)
+{
+	const FVector Clamped(FMath::Clamp<double>(Point.X, Node.Min.X, Node.Max.X),
+		FMath::Clamp<double>(Point.Y, Node.Min.Y, Node.Max.Y), FMath::Clamp<double>(Point.Z, Node.Min.Z, Node.Max.Z));
+	return FVector::DistSquared(Clamped, Point);
+}
+
+void FAcMarkingTriangleTree::Test(int32 Index, const FVector& Point, FBest& Best) const
+{
+	const FAcMarkingTriangle& Triangle = Local[Index];
+	const FVector Candidate = FMath::ClosestPointOnTriangleToPoint(Point, FVector(Triangle.A), FVector(Triangle.B),
+		FVector(Triangle.C));
+	const double Distance = FVector::DistSquared(Candidate, Point);
+	// Triangles that share an edge tie along it: the first in Local's order wins, whatever order the tree reaches them in.
+	if (Distance < Best.Distance || (Distance == Best.Distance && Index < Best.Index))
+	{
+		Best.Distance = Distance;
+		Best.Index = Index;
+		Best.Closest = Candidate;
+	}
+}
+
+int32 FAcMarkingTriangleTree::FindNearest(const FVector& Point, int32 Near, FVector& OutClosest) const
+{
+	FBest Best;
+	if (Near != INDEX_NONE)
+	{
+		Test(Near, Point, Best);
+	}
+	for (const int32 Index : Thin)
+	{
+		Test(Index, Point, Best);
+	}
+	TArray<TPair<int32, double>, TInlineAllocator<64>> Open;
+	if (!Nodes.IsEmpty())
+	{
+		Open.Emplace(0, DistanceSquared(Nodes[0], Point));
+	}
+	while (!Open.IsEmpty())
+	{
+		const TPair<int32, double> Next = Open.Pop(EAllowShrinking::No);
+		// A box exactly as far as the best may still hold an earlier triangle that ties with it.
+		if (Next.Value > Best.Distance)
+		{
+			continue;
+		}
+		const FNode& Node = Nodes[Next.Key];
+		if (Node.Count > 0)
+		{
+			for (const int32 Index : MakeArrayView(Order).Slice(Node.First, Node.Count))
+			{
+				Test(Index, Point, Best);
+			}
+			continue;
+		}
+		TPair<int32, double> Closer(Node.First, DistanceSquared(Nodes[Node.First], Point));
+		TPair<int32, double> Farther(Node.First + 1, DistanceSquared(Nodes[Node.First + 1], Point));
+		if (Farther.Value < Closer.Value)
+		{
+			Swap(Closer, Farther);
+		}
+		Open.Add(Farther);
+		Open.Add(Closer);
+	}
+	OutClosest = Best.Closest;
+	return Best.Index;
 }
 
 FAcCreatureMarkingMap AcBuildCreatureMarkingMap(TConstArrayView<FAcMarkingTriangle> Authored,
@@ -92,6 +237,12 @@ FAcCreatureMarkingMap AcBuildCreatureMarkingMap(TConstArrayView<FAcMarkingTriang
 		PartTriangles.FindOrAdd(Local[Index].Part).Add(Index);
 		AllTriangles.Add(Index);
 	}
+	TMap<int32, FAcMarkingTriangleTree> PartTrees;
+	for (TPair<int32, TArray<int32>>& Entry : PartTriangles)
+	{
+		PartTrees.Emplace(Entry.Key, FAcMarkingTriangleTree(Local, MoveTemp(Entry.Value)));
+	}
+	const FAcMarkingTriangleTree AllTree(Local, MoveTemp(AllTriangles));
 	// Texels project from where they stand: the fit already seats each authored part on its Local one, so the
 	// eyes sit at retail's eye height and the band under them lands there. Remapping a part's heights (by its
 	// box or silhouette) misplaces a face whose snout and brow differ from retail's around the same eyes. Where
@@ -99,20 +250,25 @@ FAcCreatureMarkingMap AcBuildCreatureMarkingMap(TConstArrayView<FAcMarkingTriang
 	Map.Size = Size;
 	Map.Slots.Init(INDEX_NONE, Texels);
 	Map.Uvs.Init(FVector2f::ZeroVector, Texels);
-	ParallelFor(Size, [&](int32 Row)
+	// In the background: at normal priority the rows held every worker, and the renderer waited for them (#9356).
+	ParallelFor(TEXT("AcCreatureMarkingMap"), Size, 1, [&](int32 Row)
 	{
+		const FAcMarkingTriangleTree* LastTree = nullptr;
+		int32 LastNearest = INDEX_NONE;
 		for (int32 Texel = Row * Size; Texel < (Row + 1) * Size; ++Texel)
 		{
 			if (!Covered[Texel])
 			{
 				continue;
 			}
-			const TArray<int32>* Candidates = PartTriangles.Find(Parts[Texel]);
+			const FAcMarkingTriangleTree* PartTree = PartTrees.Find(Parts[Texel]);
+			const FAcMarkingTriangleTree* Tree = PartTree ? PartTree : &AllTree;
 			const float* Shift = PartShifts.Find(Parts[Texel]);
 			const FVector Point(Points[Texel] + FVector3f(0.0f, 0.0f, Shift ? *Shift : 0.0f));
 			FVector Closest = FVector::ZeroVector;
-			const int32 Nearest = AcNearestMarkingTriangle(Point, Candidates ? TConstArrayView<int32>(*Candidates)
-				: TConstArrayView<int32>(AllTriangles), Local, Closest);
+			const int32 Nearest = Tree->FindNearest(Point, Tree == LastTree ? LastNearest : INDEX_NONE, Closest);
+			LastTree = Tree;
+			LastNearest = Nearest;
 			if (Nearest == INDEX_NONE || Local[Nearest].Slot < 0 || Local[Nearest].Slot > MAX_int16)
 			{
 				continue;
@@ -124,7 +280,7 @@ FAcCreatureMarkingMap AcBuildCreatureMarkingMap(TConstArrayView<FAcMarkingTriang
 			Map.Uvs[Texel] = Triangle.UvA * static_cast<float>(Weights.X) + Triangle.UvB * static_cast<float>(Weights.Y) +
 				Triangle.UvC * static_cast<float>(Weights.Z);
 		}
-	});
+	}, EParallelForFlags::BackgroundPriority);
 	for (int32 Pass = 0; Pass < MarkingDilateTexels; ++Pass)
 	{
 		const TArray<int16> Slots = Map.Slots;
@@ -186,7 +342,7 @@ bool AcComposeCreatureMarkings(const FAcCreatureMarkingMap& Map, TConstArrayView
 	const int32 Size = Map.Size;
 	OutPixels.Init(FColor(0, 0, 0, 0), Size * Size);
 	TAtomic<bool> bMarked(false);
-	ParallelFor(Size, [&](int32 Row)
+	ParallelFor(TEXT("AcCreatureMarkingOverlay"), Size, 1, [&](int32 Row)
 	{
 		for (int32 Texel = Row * Size; Texel < (Row + 1) * Size; ++Texel)
 		{
@@ -239,6 +395,6 @@ bool AcComposeCreatureMarkings(const FAcCreatureMarkingMap& Map, TConstArrayView
 			OutPixels[Texel] = Pixel;
 			bMarked = true;
 		}
-	});
+	}, EParallelForFlags::BackgroundPriority);
 	return bMarked;
 }

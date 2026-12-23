@@ -1,4 +1,5 @@
 #include "AcUiCommandPointer.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
 
@@ -87,7 +88,7 @@ bool FAcUiPointerSystemMenuShellTest::RunTest(const FString& Parameters)
 	}
 	AddExpectedMessage(TEXT("is not a valid local player"), ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains,
 		-1, false);
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("PointerSystemMenu"),
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("PointerSystemMenu"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root, false, true); };
 	FAcLocalAccountScope Scope;
@@ -197,7 +198,7 @@ bool FAcUiPointerSystemMenuAskAgainTest::RunTest(const FString& Parameters)
 	}
 	AddExpectedMessage(TEXT("is not a valid local player"), ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains,
 		-1, false);
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("PointerSystemMenuAskAgain"),
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("PointerSystemMenuAskAgain"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root, false, true); };
 	FAcLocalAccountScope Scope;

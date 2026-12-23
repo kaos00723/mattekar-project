@@ -20,6 +20,18 @@ EXPORT_CACHE_SCHEMA = 1
 # Beside the bundle's published datpipe: the export cache's exporter identity
 # (datpipe_source_fingerprint), so a .NET patch on the build machine re-runs nothing.
 DATPIPE_SOURCE_FINGERPRINT_NAME = "datpipe.source-fingerprint.txt"
+# A datpipe source whose exports of the retail DATs are byte-identical to an earlier one's: its
+# datpipe_source_fingerprint -> the earlier one. An update from the earlier one then keeps every
+# retail player's export, and any other DATs export again (#9355). Add a pair only after comparing
+# both datpipes' full exports of the RETAIL_DAT_CONTENT files, against the datpipe players have
+# installed. Any later datpipe edit has another fingerprint, so a pair expires by itself.
+RETAIL_OUTPUT_UNCHANGED_FROM = {
+    "aa5f9095785d8daa0fac0c13ddd44e279b2ed4e83ad373661d45fbd9fe997958":
+        "11d24b149d856c05f11bc4aea5e717582252d7623c696f64fc64b9ce1b162d8b",  # 2026.12.22.1
+}
+# The content fingerprint of the unpatched retail DATs those exports were compared on. Iteration
+# numbers would not do: a modified DAT can keep retail's.
+RETAIL_DAT_CONTENT = "5e5a4775bdf035977d7cdd1fa355444ee4d674e757df115f2324e215e7099122"
 DATPIPE_SOURCE_SUFFIXES = frozenset({".cs", ".csproj", ".json", ".props", ".targets", ".resx"})
 DATPIPE_SOURCE_EXCLUDED_DIRECTORIES = frozenset({"bin", "obj", "out", "Development"})
 
@@ -364,6 +376,19 @@ def datpipe_source_fingerprint(datpipe_source: Path) -> str:
     return digest.hexdigest()
 
 
+def _source_key(source_fingerprint: str) -> str:
+    return hashlib.sha256(f"datpipe-source:{source_fingerprint}".encode("ascii")).hexdigest()
+
+
+def export_datpipe_fingerprint(datpipe_fingerprint: str, dat_content: str) -> str:
+    """The datpipe identity an export of these DATs is keyed by: `datpipe_fingerprint`, or for the
+    retail DATs the earlier one's whose export it reproduces (RETAIL_OUTPUT_UNCHANGED_FROM)."""
+    if dat_content != RETAIL_DAT_CONTENT:
+        return datpipe_fingerprint
+    return next((_source_key(earlier) for source, earlier in RETAIL_OUTPUT_UNCHANGED_FROM.items()
+                 if _source_key(source) == datpipe_fingerprint), datpipe_fingerprint)
+
+
 def published_source_fingerprint(published: Path, siblings) -> str | None:
     """The source fingerprint the bundle recorded beside the single-file datpipe `published`
     (whose loose `siblings` are the other .dll/.json files beside it), or None."""
@@ -376,4 +401,4 @@ def published_source_fingerprint(published: Path, siblings) -> str | None:
         return None
     if len(value) != 64 or any(character not in "0123456789abcdef" for character in value):
         return None
-    return hashlib.sha256(f"datpipe-source:{value}".encode("ascii")).hexdigest()
+    return _source_key(value)

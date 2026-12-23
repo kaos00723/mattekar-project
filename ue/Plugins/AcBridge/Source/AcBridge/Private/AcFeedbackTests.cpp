@@ -1,5 +1,6 @@
 #include "AcFeedback.h"
 #include "AcNativeDecalSidecar.h"
+#include "AcTestScratch.h"
 #include "MattekarRenditionSubsystem.h"
 
 #include "Dom/JsonObject.h"
@@ -882,7 +883,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcFeedbackDecalCrashDumpTest,
 
 bool FAcFeedbackDecalCrashDumpTest::RunTest(const FString& Parameters)
 {
-	const FString Folder = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("DecalCrashDump"),
+	const FString Folder = FPaths::Combine(AcTestScratch::Dir(), TEXT("DecalCrashDump"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	IFileManager& Files = IFileManager::Get();
 	const FDateTime Now = FDateTime::UtcNow();

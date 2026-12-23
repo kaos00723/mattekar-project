@@ -76,6 +76,37 @@ bool FAcSanctuaryFortStairTest::RunTest(const FString&)
 	TestTrue(TEXT("Classic restores both original materials"), Source->GetMaterial(0) == Original && Source->GetMaterial(1) == Original);
 	Owner->Present(true);
 	TestTrue(TEXT("Remastered reapplies only the masonry finish"), Source->GetMaterial(0) == Original && Source->GetMaterial(1) == Stone);
+
+	// The hilltop's own entry takes the same shared stone.
+	AActor* Entry = World->SpawnActor<AActor>();
+	UStaticMeshComponent* EntrySource = NewObject<UStaticMeshComponent>(Entry);
+	Entry->SetRootComponent(EntrySource);
+	EntrySource->SetStaticMesh(Cube);
+	EntrySource->RegisterComponent();
+	AcCragstoneStructures::Attach(*EntrySource, 0x03F40004);
+	UAcHoltburgPresentationComponent* EntryOwner = Entry->FindComponentByClass<UAcHoltburgPresentationComponent>();
+	if (!TestNotNull(TEXT("Hilltop entry owner"), EntryOwner)) { return false; }
+	EntryOwner->Present(true);
+	TestEqual(TEXT("Hilltop entry stone"), GetNameSafe(EntrySource->GetMaterial(0)), FString(TEXT("M_2")));
+
+	// A stair shaft is dark rock beside masonry steps: each slot takes its own (#9215).
+	for (uint32 ShaftIdentity : {0x03DF0001u, 0x03E20014u})
+	{
+		UStaticMesh* ShaftMesh = DuplicateObject<UStaticMesh>(Cube, GetTransientPackage());
+		ShaftMesh->GetStaticMaterials() = {FStaticMaterial(Original, TEXT("surface_0x08000790")),
+			FStaticMaterial(Original, TEXT("surface_0x080006B1"))};
+		AActor* Shaft = World->SpawnActor<AActor>();
+		UStaticMeshComponent* ShaftSource = NewObject<UStaticMeshComponent>(Shaft);
+		Shaft->SetRootComponent(ShaftSource);
+		ShaftSource->SetStaticMesh(ShaftMesh);
+		ShaftSource->RegisterComponent();
+		AcCragstoneStructures::Attach(*ShaftSource, ShaftIdentity);
+		UAcHoltburgPresentationComponent* ShaftOwner = Shaft->FindComponentByClass<UAcHoltburgPresentationComponent>();
+		if (!TestNotNull(TEXT("Shaft owner"), ShaftOwner)) { return false; }
+		ShaftOwner->Present(true);
+		TestEqual(TEXT("Shaft walls are rock"), GetNameSafe(ShaftSource->GetMaterial(0)), FString(TEXT("M_Shaft")));
+		TestEqual(TEXT("Shaft steps are masonry"), GetNameSafe(ShaftSource->GetMaterial(1)), FString(TEXT("M_2")));
+	}
 	return true;
 }
 #endif

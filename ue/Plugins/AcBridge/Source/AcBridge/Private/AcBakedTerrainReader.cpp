@@ -11,12 +11,14 @@
 #include "Misc/Compression.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeLock.h"
 #include "Misc/SecureHash.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
 void FAcBakedTerrainReader::LoadTerrainWorld(UAcWorldStreamer& Streamer)
 {
+	ControlPrefetch.Reset();
 	const FString Dir = FPaths::GetPath(AcUtil::AcLooseArtifactPath(TEXT("terrain_world.bin")));
 	const FString WorldPath = Dir / TEXT("terrain_world.bin");
 	TArray<uint8> Bytes;
@@ -56,6 +58,7 @@ void FAcBakedTerrainReader::LoadTerrainWorld(UAcWorldStreamer& Streamer)
 	const int32 Verts = VDim * VDim;
 	const int64 RecSize = 2 + Verts + Verts * 2;
 	Streamer.State().WorldTerrain.Reserve(Count);
+	++Streamer.State().TerrainSourceRevision;
 	WorldControlIndex.Reserve(Count);
 	for (uint32 i = 0; i < Count; ++i)
 	{
@@ -204,11 +207,14 @@ bool FAcBakedTerrainReader::ReadControlPlanes(uint32 Word, TArray<uint8>& IdxPla
 			return true;
 		}
 		if (E->Kind != 1 || E->CompLen == 0) { return false; }
-		IFileHandle* Fh = WorldControlFile.Get();
 		TArray<uint8> Comp; Comp.SetNumUninitialized(E->CompLen);
 		TArray<uint8> Raw; Raw.SetNumUninitialized(Plane * 2);
-		Fh->Seek(E->Offset);
-		if (!Fh->Read(Comp.GetData(), Comp.Num()) ||
+		bool bRead = false;
+		{
+			FScopeLock Lock(&ControlFileLock);
+			bRead = WorldControlFile->Seek(E->Offset) && WorldControlFile->Read(Comp.GetData(), Comp.Num());
+		}
+		if (!bRead ||
 			!FCompression::UncompressMemory(NAME_Zlib, Raw.GetData(), Raw.Num(), Comp.GetData(), Comp.Num()))
 		{
 			UE_LOG(LogAcWorldStream, Warning, TEXT("terrain_control.bin: v3 record 0x%04X read/inflate failed"), Word);
@@ -222,10 +228,15 @@ bool FAcBakedTerrainReader::ReadControlPlanes(uint32 Word, TArray<uint8>& IdxPla
 	}
 	const int32* Index = WorldControlIndex.Find(Word);
 	if (Index == nullptr || WorldControlRecordSize <= 0) { return false; }
-	IFileHandle* Fh = WorldControlFile.Get();
 	TArray<uint8> Rec; Rec.SetNumUninitialized(WorldControlRecordSize);
-	Fh->Seek(WorldControlDataStart + static_cast<int64>(*Index) * WorldControlRecordSize);
-	if (!Fh->Read(Rec.GetData(), WorldControlRecordSize)) { return false; }
+	{
+		FScopeLock Lock(&ControlFileLock);
+		if (!WorldControlFile->Seek(WorldControlDataStart + static_cast<int64>(*Index) * WorldControlRecordSize) ||
+			!WorldControlFile->Read(Rec.GetData(), WorldControlRecordSize))
+		{
+			return false;
+		}
+	}
 	IdxPlane.SetNumUninitialized(Plane);
 	WtPlane.SetNumUninitialized(Plane);
 	FMemory::Memcpy(IdxPlane.GetData(), Rec.GetData() + 2, Plane);
@@ -411,6 +422,7 @@ bool FAcBakedTerrainReader::ReadCoveragePlane(uint32 Word, TArray<uint8>& Plane)
 
 void FAcBakedTerrainReader::CloseRuntimeTerrainFiles()
 {
+	ControlPrefetch.Reset();
 	WorldControlFile.Reset();
 	WorldControlV3.Empty();
 	TerrainCutFile.Reset();
@@ -425,6 +437,7 @@ void FAcBakedTerrainReader::CloseCoverageWorld()
 
 void FAcBakedTerrainReader::ResetGeometrySource()
 {
+	ControlPrefetch.Reset();
 	WorldControlFile.Reset();
 	WorldControlV3.Empty();
 	WorldControlIndex.Empty();

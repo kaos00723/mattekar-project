@@ -26,14 +26,8 @@ public partial class MainWindow : Window
     private static readonly TimeSpan MapStageTimeout = TimeSpan.FromHours(2);
     /// <summary>The welcome page's download line in "You will need" (MainWindow.xaml NeedsList).</summary>
     private const int DownloadNeedIndex = 2;
-    /// <summary>The welcome page's disk line, set from the system check's figure.</summary>
+    /// <summary>The welcome page's disk line, set from DiskSpace.</summary>
     private const int DiskNeedIndex = 1;
-    /// <summary>Room beyond the release itself: the Local set in the version folder, the DAT
-    /// export cache and the world map (5.4 GiB on the 2026-09-26 rehearsal).</summary>
-    private const long GeneratedAllowanceBytes = 8L << 30;
-    /// <summary>An update beside an installed version: its own Local set and world map (the DAT
-    /// export cache is shared; 2.6 GiB on the 2026-09-27 rehearsal).</summary>
-    private const long UpdateAllowanceBytes = 3L << 30;
 
     private const int WelcomeStep = 0, DatsStep = 1, RunStep = 2, DoneStep = 3, ModsStep = 4, DatFoldersStep = 5;
 
@@ -821,9 +815,14 @@ public partial class MainWindow : Window
         // A new version always generates its own Local set and map, even when every release file
         // is hardlinked; only a re-run on a complete version (a repair) needs nothing new.
         long missing = ChannelInstaller.MissingBytes(plan.Release, versionDir, seed);
+        PlayerLayout.UpdateSettings? installedSettings = PlayerLayout.ReadUpdateSettings(root);
+        string dat = DatBox.Text;
         if (missing > 0 || current != version)
         {
-            RequireFreeSpace(root, missing + (seed is null ? GeneratedAllowanceBytes : UpdateAllowanceBytes));
+            // The new version is not on disk yet, so the installed one says which sources are prepared.
+            string installedTools = Path.Combine(PlayerLayout.VersionDirectory(root, current ?? version), "tools");
+            int extraSources = DatFolderSlots.ExtraInputs(root, installedTools, installedSettings?.DatFolders, dat).Length;
+            DiskSpace.Require(root, missing + DiskSpace.AllowanceBytes(update: seed is not null, extraSources));
         }
         DownloadSummary summary = await installer.DownloadAsync(
             plan, versionDir, ChannelInstaller.DefaultWorkers, ct, seed);
@@ -844,11 +843,9 @@ public partial class MainWindow : Window
         if (PlayerLayout.HostPath(versionDir) is null)
             throw new InvalidDataException($"release {version} has no game\\{PlayerLayout.HostName}");
         string cacheDirectory = PlayerLayout.CacheDirectory(root);
-        PlayerLayout.UpdateSettings? installedSettings = PlayerLayout.ReadUpdateSettings(root);
         bool keyed = SupportsDatSlots(tools);
         if (!keyed && installedSettings?.DatFolders?.Count > 1)
             throw new SetupRefusalException("This release cannot refresh the installed DAT folders.");
-        string dat = DatBox.Text;
         IReadOnlyList<PlayerDatFolder> folders = installedSettings?.DatFolders ?? [];
         var defaultFolder = PlayerDatFolders.Default(folders);
         PlayerDatFolder[] extraFolders = keyed ? folders.Where(folder => folder.Id != defaultFolder?.Id
@@ -995,15 +992,6 @@ public partial class MainWindow : Window
             Log($"[wizard] installed, but tidying up did not finish: {exception.Message} (the next run retries)");
         }
         return 0;
-    }
-
-    private static void RequireFreeSpace(string root, long needed)
-    {
-        var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root))!);
-        if (drive.AvailableFreeSpace < needed)
-            throw new SetupRefusalException(
-                $"There is not enough free disk space on {drive.Name}: Mattekar needs about "
-                + $"{needed / (1 << 30) + 1} GB free ({drive.AvailableFreeSpace / (1 << 30)} GB available).");
     }
 
     private void CancelRun()

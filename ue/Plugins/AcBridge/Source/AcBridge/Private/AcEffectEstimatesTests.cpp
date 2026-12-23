@@ -1,5 +1,6 @@
 #include "AcEffectEstimates.h"
 #include "AcNameplateModel.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -93,10 +94,10 @@ bool FAcEffectEstimatesLoaderTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("not JSON is refused"), Bad.LoadFromJson(TEXT("spells"), Error));
 
 	// The file path: a missing file is no table (the feature then shows nothing); the fixture on disk loads.
-	const FString Missing = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Automation"), TEXT("no_spell_effects.json"));
+	const FString Missing = FPaths::Combine(AcTestScratch::Dir(), TEXT("no_spell_effects.json"));
 	IFileManager::Get().Delete(*Missing, false, true, true);
 	TestFalse(TEXT("a missing file is no table"), Bad.LoadFromFile(Missing, Error));
-	const FString OnDisk = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Automation"),
+	const FString OnDisk = FPaths::Combine(AcTestScratch::Dir(),
 		FString::Printf(TEXT("spell_effects_%s.json"), *FGuid::NewGuid().ToString()));
 	if (TestTrue(TEXT("the fixture is written"), FFileHelper::SaveStringToFile(FixtureJson, *OnDisk)))
 	{

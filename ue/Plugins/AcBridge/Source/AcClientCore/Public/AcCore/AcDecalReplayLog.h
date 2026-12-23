@@ -13,6 +13,10 @@
 // instead of the session it missed. Rules: re/wire/native-decal-actions.md "Late attach: the replay log".
 namespace AcCore
 {
+	struct FMagicCombatEvent;
+	struct FPlayerDescriptionEnchantment;
+	struct FPlayerDescriptionQualities;
+
 	struct FReplayRecord
 	{
 		uint32_t Sequence = 0;
@@ -56,6 +60,9 @@ namespace AcCore
 			Remover,
 			Motion,
 			Ethereal,
+			Spell,
+			Effect,
+			Fellow,
 		};
 		using FKey = std::tuple<EKey, uint32_t, uint32_t, uint32_t>;
 
@@ -77,12 +84,57 @@ namespace AcCore
 			bool bList = false;
 			bool bSuperseded = false;
 			uint32_t LatestPlacements = 0;
+			// No rule says when this record stops mattering: only the latest MaxOtherBytes of these are kept.
+			bool bOther = false;
 		};
 		using FIterator = std::list<FEntry>::iterator;
+		enum class EEffectKind : uint8_t
+		{
+			Multiplicative,
+			Additive,
+			Cooldown,
+			Vitae,
+		};
+		// One enchantment as the sidecar's registry (FEnchantmentRegistry) holds it.
+		struct FEffect
+		{
+			uint32_t Id = 0; // the spell, and its layer in the high word
+			EEffectKind Kind = EEffectKind::Additive;
+			bool bTimed = false; // another layer of its spell can replace it
+			bool bReplacesTimed = false;
+			bool bPurgeable = false;
+			bool bHelpful = false;
+			// A kept record besides its own (a list, usually) starts it, so what ends it must be replayed too.
+			bool bListed = false;
+			uint32_t BaseId = 0; // as that record left it
+			bool bBaseTimed = false;
+			bool bHasRecord = false;
+			FIterator Record; // its latest own update, if bHasRecord
+			bool bOtherLayerChanged = false; // since that update, another entry of its spell changed or ended
+
+			FEffect(const FPlayerDescriptionEnchantment& Enchantment, EEffectKind InKind);
+			uint32_t GetSpell() const { return Id & 0xFFFFu; }
+			// The records that made it what it is now stay; its next update comes after them.
+			void KeepAsBase()
+			{
+				bListed = true;
+				BaseId = Id;
+				bBaseTimed = bTimed;
+				bHasRecord = false;
+			}
+		};
 
 		void ObserveInbound(FEntry Entry);
 		void ObserveOutbound(FEntry Entry);
 		void ObserveNotice(FEntry Entry);
+		void ObserveMagic(const FMagicCombatEvent& Event, FEntry Entry);
+		void ObserveEffect(const FPlayerDescriptionEnchantment& Enchantment, FEntry Entry);
+		// Puts the enchantment where the registry does: in the place of the one it replaces, or first.
+		FEffect* PlaceEffect(const FPlayerDescriptionEnchantment& Enchantment);
+		void NoteLayerChange(const FEffect& Changed);
+		void ListEffects(const FPlayerDescriptionQualities& Qualities);
+		// Ends an enchantment; true if the record that ended it must be kept.
+		bool EndEffect(std::list<FEffect>::iterator Effect);
 		void Add(FEntry Entry);
 		void Supersede(FIterator It);
 		void Erase(FIterator It);
@@ -101,6 +153,11 @@ namespace AcCore
 		std::map<uint32_t, uint16_t> StateStamps; // each live object's physics state timestamp, likewise
 		std::map<uint32_t, uint32_t> ListedPlacements; // kept list records that place each item
 		std::map<uint32_t, FIterator> LatestPlacer; // the kept record that last placed each item
+		std::list<FEffect> Effects; // the active enchantments, each kind in the registry's order
+		bool bEffectsPresent = false; // the sidecar's character has a registry
+		uint32_t EffectRecords = 0; // numbers the kept enchantment records, so that each has its own key
+		std::list<FIterator> Others; // the kept bOther records, oldest first
+		size_t OtherBytes = 0;
 		uint32_t CharacterId = 0; // the character EnterWorld named
 		uint32_t VendorId = 0;    // the vendor the sidecar has open
 		size_t PayloadBytes = 0;

@@ -295,7 +295,7 @@ bool FAcPresentationCameraCoreTest::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 // A 200 cm sheet at z = 30 and a 20 cm beam at z = 0, either one ceiling or two hide assembly slots.
-static UStaticMesh* CreatePresentationBeamedCeiling(bool bHideAssembly = false)
+static UStaticMesh* CreatePresentationBeamedCeiling(uint32 PaintedSheet = 0)
 {
 	FAcRuntimeStaticMeshData Data;
 	const auto AddQuad = [&Data](float HalfX, float HalfY, float Z)
@@ -312,10 +312,10 @@ static UStaticMesh* CreatePresentationBeamedCeiling(bool bHideAssembly = false)
 	};
 	AddQuad(10.0f, 100.0f, 0.0f);
 	AddQuad(100.0f, 100.0f, 30.0f);
-	if (bHideAssembly)
+	if (PaintedSheet)
 	{
 		Data.Sections.Add(FAcRuntimeStaticMeshSection{0x08000568u, 0, 6});
-		Data.Sections.Add(FAcRuntimeStaticMeshSection{0x080005D5u, 6, 6});
+		Data.Sections.Add(FAcRuntimeStaticMeshSection{PaintedSheet, 6, 6});
 	}
 	else
 	{
@@ -331,32 +331,38 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPaintedHideCameraTest,
 
 bool FAcPaintedHideCameraTest::RunTest(const FString& Parameters)
 {
-	UStaticMesh* Assembly = CreatePresentationBeamedCeiling(true);
-	if (!TestNotNull(TEXT("Two-section hide assembly"), Assembly))
+	// The main hide and the banded awning hang open. The big tent's wall encloses the player.
+	for (const uint32 PaintedSheet : {0x080005D5u, 0x0800070Au, 0x08001414u})
 	{
-		return false;
+		UStaticMesh* Assembly = CreatePresentationBeamedCeiling(PaintedSheet);
+		if (!TestNotNull(TEXT("Two-section hide assembly"), Assembly))
+		{
+			return false;
+		}
+		UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
+		if (!TestNotNull(TEXT("Preview world"), World))
+		{
+			return false;
+		}
+		AActor* Actor = World->SpawnActor<AActor>();
+		UStaticMeshComponent* Source = NewObject<UStaticMeshComponent>(Actor);
+		Actor->SetRootComponent(Source);
+		Source->SetStaticMesh(Assembly);
+		AcUtil::EnableCameraCollision(Source);
+		Source->RegisterComponent();
+		const FVector Above(60, 0, 100);
+		const FVector Below(60, 0, -100);
+		TestTrue(TEXT("The sheet initially blocks"), PresentationCameraFirstBlocker(*World, Above, Below) == Source);
+		Source->ComponentTags.Add(TEXT("StretchedHideBound"));
+		const bool bWall = PaintedSheet == 0x08001414u;
+		TestEqual(TEXT("Only a wall stops the camera once bound"),
+			PresentationCameraFirstBlocker(*World, Above, Below) == Source, bWall);
+		TestTrue(TEXT("The beam still stops the camera behind the sheet"),
+			PresentationCameraFirstBlocker(*World, FVector(0, 0, 100), FVector(0, 0, -100)) == Source);
+		TestTrue(TEXT("The sheet still shelters from weather"), World->LineTraceTestByChannel(Above, Below,
+			ECC_GameTraceChannel1, FCollisionQueryParams(SCENE_QUERY_STAT(AcPaintedHideCamera), true)));
+		World->DestroyWorld(false);
 	}
-	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
-	if (!TestNotNull(TEXT("Preview world"), World))
-	{
-		return false;
-	}
-	AActor* Actor = World->SpawnActor<AActor>();
-	UStaticMeshComponent* Source = NewObject<UStaticMeshComponent>(Actor);
-	Actor->SetRootComponent(Source);
-	Source->SetStaticMesh(Assembly);
-	AcUtil::EnableCameraCollision(Source);
-	Source->RegisterComponent();
-	const FVector Above(60, 0, 100);
-	const FVector Below(60, 0, -100);
-	TestTrue(TEXT("The sheet initially blocks"), PresentationCameraFirstBlocker(*World, Above, Below) == Source);
-	Source->ComponentTags.Add(TEXT("StretchedHideBound"));
-	TestNull(TEXT("The camera passes the bound sheet"), PresentationCameraFirstBlocker(*World, Above, Below));
-	TestTrue(TEXT("The beam still stops the camera behind the sheet"),
-		PresentationCameraFirstBlocker(*World, FVector(0, 0, 100), FVector(0, 0, -100)) == Source);
-	TestTrue(TEXT("The sheet still shelters from weather"), World->LineTraceTestByChannel(Above, Below,
-		ECC_GameTraceChannel1, FCollisionQueryParams(SCENE_QUERY_STAT(AcPaintedHideCamera), true)));
-	World->DestroyWorld(false);
 	return !HasAnyErrors();
 }
 

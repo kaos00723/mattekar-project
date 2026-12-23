@@ -16,6 +16,11 @@
 			"Enabled": false
 		},
 		{
+			"Name": "NNEDenoiser",
+			"Enabled": false,
+			"Description": "Path tracer denoiser, on by default in the engine. Mattekar never path traces, and its models add 98 MiB to a release (#9254)."
+		},
+		{
 			"Name": "AcBridge",
 			"Enabled": true
 		},

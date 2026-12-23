@@ -378,6 +378,15 @@ static UStaticMesh* CreatePreviewMesh(
 		AssetPath != TEXT("/Game/Mattekar/Rendition/WorldArt/MineralGeysers/SM_GreenGeyser") &&
 		!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/TimberBridge/")) &&
 		!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/IronGrating/")) &&
+		AssetPath != TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/Mines/SM_RetainingBoards") &&
+		AssetPath != TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/Mines/SM_BrokenTimber") &&
+		AssetPath != TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/Mines/SM_RampCleats") &&
+		AssetPath != TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/Mines/SM_BankScree") &&
+		AssetPath != TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/Mines/SM_GallerySpoil") &&
+		AssetPath != TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/Mines/SM_LampBracket") &&
+		AssetPath != TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/Mines/SM_LampHoist") &&
+		AssetPath != TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/Mines/SM_LampHoistMount") &&
+		AssetPath != TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/Mines/SM_EarthThreshold") &&
 		!AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/EarthTunnel/Quartz/")) &&
         !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/SettlementPortalMarker/")) &&
          !AssetPath.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/FlamePillar/")) &&

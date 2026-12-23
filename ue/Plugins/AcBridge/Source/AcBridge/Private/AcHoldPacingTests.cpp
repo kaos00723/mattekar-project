@@ -1,4 +1,5 @@
 #include "AcHoldPacing.h"
+#include "AcHoldAssetPacer.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "HAL/IConsoleManager.h"
@@ -41,6 +42,45 @@ bool FAcHoldPacingBudgetScaleTest::RunTest(const FString&)
 
 	Enabled->Set(0, ECVF_SetByCode);
 	TestEqual(TEXT("switched off, a limit keeps the per-frame budgets"), GetBudgetScaleForFrameRateLimit(10.0f), 1.0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcHoldAssetPacerTest,
+	"Mattekar.Streaming.Portal.HoldAssetPacer",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcHoldAssetPacerTest::RunTest(const FString&)
+{
+	// #9364: a dungeon's meshes arrived over two frames and froze the tunnel for 350 ms.
+	TestEqual(TEXT("uploads fill the frame's budget and no more"), FAcHoldAssetPacer::GetMegabytesPerFrame(0.001, 1.0), 25.0, 1e-9);
+	TestEqual(TEXT("very dear uploads still make progress"), FAcHoldAssetPacer::GetMegabytesPerFrame(1.0, 1.0), 8.0);
+	TestEqual(TEXT("free uploads are still bounded"), FAcHoldAssetPacer::GetMegabytesPerFrame(0.0, 1.0), 48.0);
+	TestEqual(TEXT("a 10 fps limit leaves room for more"), FAcHoldAssetPacer::GetMegabytesPerFrame(0.001, 6.0), 75.0, 1e-9);
+
+	IConsoleVariable* const Slice = IConsoleManager::Get().FindConsoleVariable(TEXT("s.AsyncLoadingTimeLimit"));
+	if (!TestNotNull(TEXT("the engine's loading slice exists"), Slice))
+	{
+		return false;
+	}
+	const float Original = Slice->GetFloat();
+	{
+		FAcHoldAssetPacer Unpaced(false);
+		Unpaced.BeginHold();
+		Unpaced.Tick(true, 1.0);
+		TestEqual(TEXT("the engine keeps its slice where uploads are not paced"), Slice->GetFloat(), Original);
+	}
+	{
+		FAcHoldAssetPacer Pacer(true);
+		Pacer.Tick(false, 1.0);
+		TestEqual(TEXT("the engine keeps its slice outside a hold"), Slice->GetFloat(), Original);
+		Pacer.BeginHold();
+		TestTrue(TEXT("a hold takes the slice over as it begins"), Slice->GetFloat() < Original);
+		Pacer.Tick(true, 1.0);
+		Pacer.Tick(false, 1.0);
+		TestEqual(TEXT("the end of the hold returns it"), Slice->GetFloat(), Original);
+		Pacer.Tick(true, 1.0);
+	}
+	TestEqual(TEXT("so does tearing down in a hold"), Slice->GetFloat(), Original);
 	return true;
 }
 

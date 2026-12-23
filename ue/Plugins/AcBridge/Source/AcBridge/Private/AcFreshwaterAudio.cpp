@@ -146,10 +146,10 @@ bool UAcFreshwaterAudio::EnsureSounds()
 	}
 	if (Pending.IsValid() && Pending.IsReady())
 	{
-		const FBank Bank = Pending.Consume();
+		FBank Bank = Pending.Consume();
 		for (const TCHAR* Role : Roles)
 		{
-			const AcPreparedSounds::FSound* Take = Bank.Sounds.FindByPredicate(
+			AcPreparedSounds::FSound* Take = Bank.Sounds.FindByPredicate(
 				[Role](const AcPreparedSounds::FSound& Sound) { return Sound.Role == Role && Sound.Data.NumChannels == 1; });
 			if (!Take)
 			{
@@ -158,7 +158,7 @@ bool UAcFreshwaterAudio::EnsureSounds()
 				return false;
 			}
 			UAcRuntimeSoundWave* Wave = NewObject<UAcRuntimeSoundWave>(this);
-			Wave->InitializeFromRuntimeData(Take->Data, EAcRuntimeSoundPlayback::Loop);
+			Wave->InitializeFromRuntimeData(MoveTemp(Take->Data), EAcRuntimeSoundPlayback::Loop);
 			Sounds.Add(Wave);
 		}
 		Voices.SetNum(Count);

@@ -1,5 +1,6 @@
 #include "AcEditHudDomain.h"
 #include "AcEditHudWidget.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -47,7 +48,7 @@ namespace AcEditHudTests
 
 	struct FRoot
 	{
-		FString Path = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("EditHud"),
+		FString Path = FPaths::Combine(AcTestScratch::Dir(), TEXT("EditHud"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		~FRoot() { IFileManager::Get().DeleteDirectory(*Path, false, true); }
 	};

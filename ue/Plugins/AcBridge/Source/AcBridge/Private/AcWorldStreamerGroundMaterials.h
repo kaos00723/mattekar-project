@@ -17,5 +17,6 @@ namespace AcWorldStreamerGround
 		// Holtburg's continuous spatial envelope is evaluated in the material.
 		MID->SetScalarParameterValue(TEXT("HoltburgGroundStrength"), bRemasteredWorldArt ? 1.0f : 0.0f);
 		AcWorldStreamerTurf::ApplyTurfDials(MID);
+		AcWorldStreamerTurf::ApplyTerrainEnhancementDials(MID, bRemasteredWorldArt);
 	}
 }

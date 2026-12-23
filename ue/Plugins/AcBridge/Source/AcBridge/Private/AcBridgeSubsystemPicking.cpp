@@ -223,7 +223,7 @@ static void AddStaticMeshShapes(UStaticMeshComponent& Component, const FVector& 
 		Geometry.MeshName = Mesh->GetName();
 	}
 	const bool bTriangles = HasCpuTriangles(*Mesh);
-	const FBox LocalBounds = Mesh->GetBoundingBox();
+	const FBox LocalBounds = AcWorldPick::DrawnBounds(*Mesh);
 	if (UInstancedStaticMeshComponent* Instanced = Cast<UInstancedStaticMeshComponent>(&Component))
 	{
 		NoteSource(Geometry, bTriangles ? EShapeSource::Triangles : EShapeSource::BoundsBox);
@@ -246,7 +246,7 @@ static void AddStaticMeshShapes(UStaticMeshComponent& Component, const FVector& 
 			{
 				TraceTriangles(*Mesh, InstanceTransform, Origin, Direction, Geometry);
 			}
-			else
+			else if (AcWorldPick::IntersectRayBounds(Origin, Direction, Box, BoxT))
 			{
 				NoteExactHit(Geometry, BoxT, EShapeSource::BoundsBox);
 			}
@@ -280,7 +280,7 @@ static void AddStaticMeshShapes(UStaticMeshComponent& Component, const FVector& 
 			NoteExactHit(Geometry, FVector::Dist(Origin, Hit.Location), EShapeSource::Collision);
 		}
 	}
-	else
+	else if (AcWorldPick::IntersectRayBounds(Origin, Direction, Box, BoxT))
 	{
 		NoteExactHit(Geometry, BoxT, EShapeSource::BoundsBox);
 	}
@@ -310,7 +310,7 @@ static void AddSkinnedShapes(const USkinnedMeshComponent& Component, const FSkin
 			const FPickBox Box = MakePickBox(FBox(BoneBox), Component.GetBoneTransform(Bone));
 			AddBox(Geometry, Box, /*bProxy*/ false);
 			double T = 0.0;
-			if (AcWorldPick::IntersectRayBox(Origin, Direction, Box, T) && T <= MaxPickDistanceCm)
+			if (AcWorldPick::IntersectRayBounds(Origin, Direction, Box, T) && T <= MaxPickDistanceCm)
 			{
 				NoteExactHit(Geometry, T, EShapeSource::BoneBoxes);
 			}
@@ -325,7 +325,7 @@ static void AddSkinnedShapes(const USkinnedMeshComponent& Component, const FSkin
 	Box.Extent = Component.Bounds.BoxExtent;
 	AddBox(Geometry, Box, /*bProxy*/ false);
 	double T = 0.0;
-	if (AcWorldPick::IntersectRayBox(Origin, Direction, Box, T) && T <= MaxPickDistanceCm)
+	if (AcWorldPick::IntersectRayBounds(Origin, Direction, Box, T) && T <= MaxPickDistanceCm)
 	{
 		NoteExactHit(Geometry, T, EShapeSource::BoundsBox);
 	}
@@ -418,9 +418,10 @@ uint32 UAcBridgeSubsystem::PickUseTargetUnderCursor(uint32 PlayerObjectId, FAcWo
 	return PickTargetUnderCursor(PlayerObjectId, GetCursorPickPurpose(), nullptr, OutReport);
 }
 
-uint32 UAcBridgeSubsystem::PickUseTargetAtScreenPosition(uint32 PlayerObjectId, const FVector2D& ScreenPosition) const
+uint32 UAcBridgeSubsystem::PickUseTargetAtScreenPosition(uint32 PlayerObjectId, const FVector2D& ScreenPosition,
+	FAcWorldPickReport* OutReport) const
 {
-	return PickTargetUnderCursor(PlayerObjectId, GetCursorPickPurpose(), &ScreenPosition, nullptr);
+	return PickTargetUnderCursor(PlayerObjectId, GetCursorPickPurpose(), &ScreenPosition, OutReport);
 }
 
 static TOptional<FVector2D> OriginalViewPickPoint(const UGameViewportClient& Viewport,

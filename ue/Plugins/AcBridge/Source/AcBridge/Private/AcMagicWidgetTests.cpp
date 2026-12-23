@@ -1217,6 +1217,45 @@ bool FAcMagicLateReaderAgesCountdownsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// #9325: a spell the snapshot does not list (an item's) comes from the native session's spell table.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMagicSpellSourceTest,
+	"Mattekar.UI.Magic.SpellSource",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcMagicSpellSourceTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	UAcMagicDomain* Domain = FAcUiModelTestAccess::MakeMagicDomain();
+	UAcMagicModel& Model = *Domain->GetModel();
+	int32 Lookups = 0;
+	FAcUiModelTestAccess::SetSpellSource(Model, [&Lookups](int64 SpellId, FAcMagicSpellValue& Out)
+	{
+		++Lookups;
+		Out.SpellId = SpellId;
+		Out.Name = TEXT("Major Flame Ward");
+		return SpellId == 0x841;
+	});
+	FAcMagicSpellValue Learned;
+	Learned.SpellId = 1;
+	Learned.Name = TEXT("Strength Other I");
+	Learned.bLearned = true;
+	FAcUiModelTestAccess::SetMagic(Model, {Learned});
+	const FAcMagicSpellValue* ItemSpell = Model.FindSpell(0x841);
+	if (!TestNotNull(TEXT("an item's spell is found"), ItemSpell))
+	{
+		return false;
+	}
+	TestEqual(TEXT("with its name"), ItemSpell->Name, FString(TEXT("Major Flame Ward")));
+	TestFalse(TEXT("and is not a learned one"), ItemSpell->bLearned);
+	TestTrue(TEXT("a second look finds the same one"), Model.FindSpell(0x841) == ItemSpell && Lookups == 1);
+	TestEqual(TEXT("the spellbook does not list it"), Model.GetSpellValues().Num(), 1);
+	TestTrue(TEXT("a learned spell needs no lookup"), Model.FindSpell(1) != nullptr && Lookups == 1);
+	TestNull(TEXT("an unknown spell is not found"), Model.FindSpell(0x842));
+	FAcUiModelTestAccess::SetMagicUnavailable(Model, TEXT("Your spellbook has not arrived yet."));
+	TestNull(TEXT("nor is any with no character in the world"), Model.FindSpell(0x841));
+	return true;
+}
+
 // ADR 0046 P3-14c: an appraised item's spell names ride the Magic channel. A snapshot that changes only
 // those (the learned spells and the effects as before, countdowns aside) does not re-list the open window;
 // one that changes a learned spell or an effect does.

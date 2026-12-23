@@ -564,7 +564,7 @@ bool FAcUiKitConfirmationQuantityTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
 	UAcUiConfirmation* Prompt = NewObject<UAcUiConfirmation>(GetTransientPackage(), TEXT("TestDropPrompt"));
-	Prompt->TakeWidget();
+	const TSharedRef<SWidget> PromptSlate = Prompt->TakeWidget(); // held: the controls release with their tree
 	int32 Answered = -1;
 	Prompt->OnPayloadConfirmed().AddLambda([&Answered](UAcUiConfirmation& Question, const FAcUiPayload&)
 	{

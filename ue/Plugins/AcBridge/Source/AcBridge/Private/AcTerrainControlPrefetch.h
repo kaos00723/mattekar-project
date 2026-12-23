@@ -1,0 +1,71 @@
+#pragma once
+
+#include "Containers/Array.h"
+#include "Containers/Map.h"
+#include "Containers/Set.h"
+#include "CoreTypes.h"
+#include "Math/Vector.h"
+#include "Tasks/Task.h"
+#include "Templates/Function.h"
+
+class FAcBakedTerrainReader;
+
+/** One landblock's terrain control data as SpawnTerrainGenerated uses it: plain bytes, no UObject. */
+struct FAcTerrainControlPlanes
+{
+	/** Texels per side of IdxRgba and WtRgba; 0 when the block's control did not read. */
+	int32 TextureSize = 0;
+	TArray<uint8> IdxRgba;
+	TArray<uint8> WtRgba;
+	/** The textures carry the neighbours' gutter (false: a uniform block's 1x1 constant). */
+	bool bPadded = false;
+	bool bHasRoad = false;
+	/** The block or its neighbours' gutter can draw the obsidian plains surface (#9352). */
+	bool bShowsObsidian = false;
+	/** The block's own planes in the blob's texel format, Resolution texels per side. */
+	TArray<uint8> Idx;
+	TArray<uint8> Wt;
+	int32 Resolution = 0;
+	/** The index plane with its gutter, still in the blob's format; only when asked for. */
+	TArray<uint8> PaddedIdx;
+};
+
+/**
+ * Prepares terrain control data on workers before the block that needs it spawns (#9385). Reading and inflating
+ * nine blocks' planes and filtering them was half of a terrain spawn on the game thread, and it depends only on
+ * the control blob, so nothing can make a prepared block stale. The caller asks early for the blocks the player
+ * is about to bring into range; a block taken before a worker reached it is prepared by the caller's own thread.
+ */
+class FAcTerrainControlPrefetch final
+{
+public:
+	explicit FAcTerrainControlPrefetch(FAcBakedTerrainReader& InReader) : Reader(InReader) {}
+	~FAcTerrainControlPrefetch() { Reset(); }
+	FAcTerrainControlPrefetch(const FAcTerrainControlPrefetch&) = delete;
+	FAcTerrainControlPrefetch& operator=(const FAcTerrainControlPrefetch&) = delete;
+
+	/** Starts preparing a block unless it already is. */
+	void Request(uint32 LandblockWord, int32 Padding, bool bKeepPaddedIdx);
+	/** The block's planes: the prepared ones, or prepared here. Forgets the block. */
+	FAcTerrainControlPlanes Take(uint32 LandblockWord, int32 Padding, bool bKeepPaddedIdx);
+	/** Forgets every finished block Keep refuses; one still being prepared goes on a later call. */
+	void Prune(TFunctionRef<bool(uint32 LandblockWord)> Keep);
+	/** Waits for the workers and forgets everything; the reader's files may close afterwards. */
+	void Reset();
+	int32 Num() const { return Tasks.Num(); }
+
+	/**
+	 * The blocks that enter the (2 * Radius + 1)^2 window if the player crosses an edge of their block that is
+	 * nearer than MarginMeters: one strip per near edge, both and the corner's when two are near. LocalMeters is the
+	 * player's place in Center's block.
+	 */
+	static void CollectApproachingBlocks(uint32 CenterWord, const FVector& LocalMeters, double MarginMeters,
+		int32 Radius, TSet<uint32>& Out);
+
+	/** The work itself; safe on any thread while the reader's files stay open. */
+	static FAcTerrainControlPlanes Build(FAcBakedTerrainReader& Reader, uint32 LandblockWord, int32 Padding, bool bKeepPaddedIdx);
+
+private:
+	FAcBakedTerrainReader& Reader;
+	TMap<uint32, UE::Tasks::TTask<FAcTerrainControlPlanes>> Tasks;
+};

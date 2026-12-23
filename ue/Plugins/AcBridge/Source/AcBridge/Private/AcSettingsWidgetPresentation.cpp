@@ -293,8 +293,8 @@ void UAcSettingsWidget::RebuildGraphicsRows()
 	AddVertical(SettingsRows, VSyncValue);
 	AddVertical(SettingsRows, MakeSliderRow(TEXT("FrameRateLimit"),
 		NSLOCTEXT("MattekarSettings", "FrameRateLimit", "Frame Rate Limit"),
-		NSLOCTEXT("MattekarSettings", "FrameRateLimitDescription", "Unlimited, or 10 to 240 frames per second."),
-		FrameRateSlider, FrameRateValue, 0.0f, MattekarFrameRate::Max, 1.0f), FMargin(0.0f, 6.0f));
+		NSLOCTEXT("MattekarSettings", "FrameRateLimitDescription", "Match your display's refresh rate (far left), 10 to 240 frames per second, or Unlimited (far right)."),
+		FrameRateSlider, FrameRateValue, 0.0f, FrameRateSliderUnlimited, 1.0f, SettingsFrameRateValueColumnWidth), FMargin(0.0f, 6.0f));
 	AddVertical(SettingsRows, MakeSliderRow(TEXT("BackgroundFrameRateLimit"),
 		NSLOCTEXT("MattekarSettings", "BackgroundFrameRateLimit", "Background Frame Rate Limit"),
 		NSLOCTEXT("MattekarSettings", "BackgroundFrameRateLimitDescription", "While another window is active: off, or 10 to 240 frames per second."),
@@ -925,7 +925,7 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 	SetToggleChanged(AutoExposureCheckBox, Draft.bAutoExposureEnabled != Committed.bAutoExposureEnabled);
 	SetToggleChanged(DepthOfFieldCheckBox, Draft.bDepthOfFieldEnabled != Committed.bDepthOfFieldEnabled);
 	if (BrightnessSlider) { BrightnessSlider->SetValue(Draft.BrightnessEV); }
-	if (FrameRateSlider) { FrameRateSlider->SetValue(DraftEngine.FrameRateLimit); }
+	if (FrameRateSlider) { FrameRateSlider->SetValue(FrameRateLimitToSlider(DraftEngine.FrameRateLimit)); }
 	if (BackgroundFrameRateSlider) { BackgroundFrameRateSlider->SetValue(DraftEngine.BackgroundFrameRateLimit); }
 	if (ResolutionScaleSlider) { ResolutionScaleSlider->SetValue(DraftEngine.ResolutionScale); }
 	if (LookHorizontalSlider) { LookHorizontalSlider->SetValue(Draft.LookHorizontalSensitivity); }
@@ -1022,11 +1022,7 @@ void UAcSettingsWidget::RefreshPageRows(const UAcSettingsModel& Model)
 		!FMath::IsNearlyEqual(Draft.TerrainHighlightDistance, Committed.TerrainHighlightDistance));
 	if (FrameRateValue)
 	{
-		const FText FrameRate = DraftEngine.FrameRateLimit <= 0.0f
-			? NSLOCTEXT("MattekarSettings", "FrameRateUnlimited", "Unlimited")
-			: FText::Format(NSLOCTEXT("MattekarSettings", "FrameRateValue", "{0} FPS"),
-				FText::AsNumber(DraftEngine.FrameRateLimit, &WholeNumberFormat));
-		SetRowValue(FrameRateValue, FrameRate, !FMath::IsNearlyEqual(
+		SetRowValue(FrameRateValue, GetDraftFrameRateLimitText(), !FMath::IsNearlyEqual(
 			DraftEngine.FrameRateLimit, CommittedEngine.FrameRateLimit));
 	}
 	if (BackgroundFrameRateValue)

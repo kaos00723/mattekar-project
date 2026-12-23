@@ -407,6 +407,16 @@ bool FAcRuntimeContentArchiveTest::RunTest(const FString&)
 	FMemory::Memcpy(Duplicate.GetData() + 352, Duplicate.GetData() + 256, 12);
 	RehashTestIndexAndHeader(Duplicate);
 	RejectArchive(TEXT("duplicate key rejects"), Duplicate, TEXT("duplicated"));
+	// An archive already open shares its index with the next reader (#9400).
+	TSharedPtr<FAcRuntimeContentArchive, ESPMode::ThreadSafe> Second = FAcRuntimeContentArchive::Load(Fixture, Error);
+	if (TestTrue(TEXT("second open loads"), Second.IsValid()))
+	{
+		TestTrue(TEXT("second open shares the index"), Second->SharesIndexWith(*Archive));
+		Archive.Reset();
+		TArray<uint8> Read;
+		TestTrue(TEXT("a reader outlives the one that parsed the index"), Second->Read(
+			EAcRuntimeContentKind::StaticMesh, 0x01000002, 7, Read, Error));
+	}
 	IFileManager::Get().Delete(*CorruptPath, false, true, true);
 	return true;
 }

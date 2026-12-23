@@ -1,4 +1,5 @@
 #include "AcLightingPresets.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -110,7 +111,7 @@ bool FAcLightingPresetsFilesTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
 	using namespace AcLightingPresets;
-	const FString Directory = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("LightingPresets"));
+	const FString Directory = FPaths::Combine(AcTestScratch::Dir(), TEXT("LightingPresets"));
 	IFileManager::Get().DeleteDirectory(*Directory, false, true);
 	ON_SCOPE_EXIT
 	{

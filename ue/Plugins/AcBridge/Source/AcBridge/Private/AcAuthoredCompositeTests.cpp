@@ -3,6 +3,7 @@
 
 #include "AcAuthoredPropComponent.h"
 #include "AcAuthoredPropPolicy.h"
+#include "AcCompositePartArt.h"
 #include "AcObjectMirrorInternal.h"
 #include "AcPartFollowerComponent.h"
 #include "AcRuntimeRigidAnimation.h"
@@ -16,6 +17,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Misc/AutomationTest.h"
+#include "UObject/Package.h"
 #include "Util/AcMeshCollision.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -45,15 +47,21 @@ bool FAcAuthoredCompositeTest::RunTest(const FString& Parameters)
 	Unroled.Parts.Add(MakePart(0x01002881, FVector3f::ZeroVector, FVector3f(1.f)));
 	TestFalse(TEXT("A table of kitless parts stays merged"), UAcAuthoredCompositeComponent::HasRoledPart(Unroled));
 	// #9114: World Art stands inside a composite only for an opted-in part. The cone is, beside a retail crystal;
-	// the table sprig has a remaster of its own but nobody has looked at it on its table.
+	// the ice floe has a remaster of its own but looks wrong among the retail floes of its cluster.
 	FAcRuntimeRigidRigData Platform;
 	Platform.Parts.Add(MakePart(0x01004D3B, FVector3f::ZeroVector, FVector3f(1.f)));
 	Platform.Parts.Add(MakePart(0x01002881, FVector3f(0, 0, -300), FVector3f(1.f)));
 	TestTrue(TEXT("An opted-in World Art part splits its Setup"), UAcAuthoredCompositeComponent::HasRoledPart(Platform));
-	FAcRuntimeRigidRigData Sprig;
-	Sprig.Parts.Add(MakePart(0x01003694, FVector3f::ZeroVector, FVector3f(1.f)));
-	Sprig.Parts.Add(MakePart(0x01003693, FVector3f(0, 0, 80), FVector3f(1.f)));
-	TestFalse(TEXT("A bound part that is not opted in stays merged"), UAcAuthoredCompositeComponent::HasRoledPart(Sprig));
+	FAcRuntimeRigidRigData Floes;
+	Floes.Parts.Add(MakePart(0x01001B29, FVector3f::ZeroVector, FVector3f(1.f)));
+	Floes.Parts.Add(MakePart(0x01001B2A, FVector3f(0, 0, 80), FVector3f(1.f)));
+	TestFalse(TEXT("A bound part that is not opted in stays merged"), UAcAuthoredCompositeComponent::HasRoledPart(Floes));
+	// The table sprig's model is fitted to its painted original; the retail mesh it falls back to stays put.
+	const UStaticMesh* CatalogModel = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	const UStaticMesh* Fallback = NewObject<UStaticMesh>(GetTransientPackage());
+	TestTrue(TEXT("The sprig's model is scaled down"), AcCompositePartArt::Fit(0x01003693, *CatalogModel).GetScale3D().Equals(FVector(0.7), 1e-6));
+	TestTrue(TEXT("Its retail mesh is not"), AcCompositePartArt::Fit(0x01003693, *Fallback).Equals(FTransform::Identity));
+	TestTrue(TEXT("Nor is another part's model"), AcCompositePartArt::Fit(0x01004D3B, *CatalogModel).Equals(FTransform::Identity));
 
 	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
 	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));

@@ -97,7 +97,7 @@ def iron_finish(directory=None):
     for node, channel in ((color, prop.MP_BASE_COLOR), (normal, prop.MP_NORMAL),
                           (rough, prop.MP_ROUGHNESS), (metal, prop.MP_METALLIC)):
         mel.connect_material_property(node, '', channel)
-    weather.compose_exterior(mat, {'response': weather.IRON})
+    weather.compose_exterior(mat, {'response': weather.IRON, 'allow_snow': True})
     mel.recompile_material(mat)
     return promote(mat, ROOT+'M_forged_chest_iron')
 
@@ -111,7 +111,7 @@ def finishes(directory=None):
     prop = unreal.MaterialProperty
     mel.get_material_property_input_node(oak, prop.MP_ROUGHNESS).set_editor_property('r', .66)
     mel.get_material_property_input_node(oak, prop.MP_SPECULAR).set_editor_property('r', .34)
-    weather.compose_exterior(oak, {'response': weather.OAK})
+    weather.compose_exterior(oak, {'response': weather.OAK, 'allow_snow': True})
     mel.recompile_material(oak)
     finished = {'ForgedIron': iron, 'HoneyOak': promote(oak, ROOT+'M_forged_chest_oak')}
     return finished

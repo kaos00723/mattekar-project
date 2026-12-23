@@ -280,6 +280,8 @@ public:
 	/** Copy and structurally validate the v69 learned-spell/effect snapshot. */
 	bool ReadMagic(uint32& InOutLastSeq,
 		FAcMagicSnapshotState& Out, bool* OutRejected = nullptr) const;
+	/** One spell's definition from the native session's spell table, learned or not; false on the retail backend. */
+	bool FindSpellDefinition(uint32 SpellId, FAcMagicSpellState& Out) const;
 	bool HasCoreMagic() const;
 	bool HasCoreSpellBars() const;
 

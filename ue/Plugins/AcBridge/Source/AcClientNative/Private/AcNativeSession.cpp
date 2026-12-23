@@ -293,6 +293,7 @@ void FAcNativeSessionWorker::Stop()
 	MovementInputs.Reset();
 	UiEvents.Reset();
 	UiEventSequence = 0;
+	UiReadSequence = 0;
 }
 
 FAcNativeGameplayStatus FAcNativeSessionWorker::GetGameplayStatus() const

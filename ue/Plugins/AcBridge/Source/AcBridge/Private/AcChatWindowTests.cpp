@@ -1,4 +1,5 @@
 #include "AcChatDomain.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -37,7 +38,7 @@ namespace AcChatWindowTests
 	/** A Chat domain on a test viewport, its window manager on a profile under a transient root. */
 	struct FChatFixture
 	{
-		FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("ChatTabs"),
+		FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("ChatTabs"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		FHudLayoutTestViewport Viewport;
 		UAcUiWindowManager* Manager = NewObject<UAcUiWindowManager>();

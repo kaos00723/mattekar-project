@@ -8,11 +8,13 @@
 #include "Math/BoxSphereBounds.h"
 #include "Math/Quat.h"
 #include "Math/Vector.h"
+#include "Templates/SharedPointer.h"
 #include "Templates/TypeHash.h"
 #include "UObject/NameTypes.h"
 #include "UObject/WeakObjectPtr.h"
 #include "UObject/WeakObjectPtrTemplates.h"
 
+class IFileHandle;
 class UMaterialInterface;
 class UMeshComponent;
 class UStaticMesh;
@@ -286,7 +288,29 @@ struct FAcPlacementBin
 	uint32 Version = 0;
 	uint32 PlacementRecordBytes = 0;
 	bool bHasPlacementIds = false;
+	/** The blob, held open between the reads of one tick: a crossing reads some fifty blocks, and opening the file
+	 *  for each was most of its cost (#9385). Never held for longer, because Windows refuses to replace an open
+	 *  file and an export may run beside the game. Game-thread only; see FAcPlacementHold. */
+	mutable TSharedPtr<IFileHandle> File;
+	bool bHoldFile = false;
 	bool IsBacked() const { return Table.Num() > 0; }
+};
+
+/** Keeps a placement blob open from its first read in this scope to the scope's end. */
+class FAcPlacementHold final
+{
+public:
+	explicit FAcPlacementHold(FAcPlacementBin& InBin) : Bin(InBin) { Bin.bHoldFile = true; }
+	~FAcPlacementHold()
+	{
+		Bin.bHoldFile = false;
+		Bin.File.Reset();
+	}
+	FAcPlacementHold(const FAcPlacementHold&) = delete;
+	FAcPlacementHold& operator=(const FAcPlacementHold&) = delete;
+
+private:
+	FAcPlacementBin& Bin;
 };
 
 /**

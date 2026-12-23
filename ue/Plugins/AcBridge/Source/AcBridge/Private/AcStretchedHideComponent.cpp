@@ -12,6 +12,12 @@
 #include "Util/AcMeshCollision.h"
 
 static const FName PaintedHideSlot(TEXT("surface_0x080005D5"));
+// The other painted skins that hang open: the dotted canopy (which also dresses the guy ropes), the
+// banded strip and the second print of the hide.
+static const FName PaintedSheetSlots[] = {
+	PaintedHideSlot, TEXT("surface_0x08000700"), TEXT("surface_0x0800070A"), TEXT("surface_0x08000575")};
+// The big tent's walls close round the player, so they keep the camera inside.
+static const FName TentWallSlot(TEXT("surface_0x08001414"));
 static const FName StretchedHideTag(TEXT("StretchedHideBound"));
 
 bool UAcStretchedHideComponent::IsHideSection(const UPrimitiveComponent& Source, int32 SectionIndex)
@@ -21,7 +27,7 @@ bool UAcStretchedHideComponent::IsHideSection(const UPrimitiveComponent& Source,
 		return false;
 	}
 	// The native assembly still shelters from weather and its poles still stop the camera.
-	// Only the painted sheet has a camera-free replacement. The hit gives a section, not a slot.
+	// Only the open painted sheets have camera-free replacements. The hit gives a section, not a slot.
 	const UStaticMeshComponent* AssemblyMesh = Cast<UStaticMeshComponent>(&Source);
 	const UStaticMesh* Mesh = AssemblyMesh ? AssemblyMesh->GetStaticMesh() : nullptr;
 	const FStaticMeshRenderData* Data = Mesh ? Mesh->GetRenderData() : nullptr;
@@ -30,8 +36,15 @@ bool UAcStretchedHideComponent::IsHideSection(const UPrimitiveComponent& Source,
 		return false;
 	}
 	const FStaticMeshLODResources& Lod = Data->LODResources[Mesh->LODForCollision];
-	return Lod.Sections.IsValidIndex(SectionIndex) &&
-		Lod.Sections[SectionIndex].MaterialIndex == AssemblyMesh->GetMaterialIndex(PaintedHideSlot);
+	if (!Lod.Sections.IsValidIndex(SectionIndex))
+	{
+		return false;
+	}
+	// The camera asks this for every hit, so read the one slot name in place.
+	const TArray<FStaticMaterial>& Slots = Mesh->GetStaticMaterials();
+	const int32 Slot = Lod.Sections[SectionIndex].MaterialIndex;
+	return Slots.IsValidIndex(Slot)
+		&& MakeArrayView(PaintedSheetSlots).Contains(Slots[Slot].MaterialSlotName);
 }
 
 UAcStretchedHideComponent::UAcStretchedHideComponent()
@@ -96,15 +109,14 @@ void UAcStretchedHideComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 		{
 			AcDungeonAmbientChannels::SelectProp(*Visual);
 			AcUtil::OptOutOfCameraCollision(*Visual);
-			UAcHoltburgPresentationComponent::AddSurface(*Assembly, Slot, Mask);
 			// These slots are timber only within the assemblies selected by Attach.
-			// The canopy paintings, guys and feather ornaments remain in place.
-			static const FName SupportSlots[] = {
-				TEXT("surface_0x08000568"), TEXT("surface_0x08000709"),
-				TEXT("surface_0x08001411"), TEXT("surface_0x08001414")};
-			for (const FName Support : SupportSlots)
+			// The mats and feather ornaments remain in place.
+			TArray<FName, TInlineAllocator<8>> Replaced;
+			Replaced.Append(PaintedSheetSlots, UE_ARRAY_COUNT(PaintedSheetSlots));
+			Replaced.Append({TentWallSlot, TEXT("surface_0x08000568"), TEXT("surface_0x08000709"), TEXT("surface_0x08001411")});
+			for (const FName Name : Replaced)
 			{
-				const int32 Index = Assembly->GetMaterialIndex(Support);
+				const int32 Index = Assembly->GetMaterialIndex(Name);
 				if (Index != INDEX_NONE)
 				{
 					UAcHoltburgPresentationComponent::AddSurface(*Assembly, Index, Mask);

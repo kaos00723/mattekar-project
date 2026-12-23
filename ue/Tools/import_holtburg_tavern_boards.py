@@ -37,7 +37,7 @@ def build(family):
             raise RuntimeError('Board texture import failed: '+name)
         texture.set_editor_property('srgb', channel == 'base')
         texture.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_DEFAULT
-                                    if channel == 'base' else unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP)
+                                    if channel == 'base' else unreal.TextureCompressionSettings.TC_BC7)
         texture.set_editor_property('never_stream', False)
         if not unreal.EditorAssetLibrary.save_loaded_asset(texture):
             raise RuntimeError('Board texture save failed: '+name)

@@ -3,7 +3,6 @@
 #include "Engine/Engine.h"
 #include "HAL/IConsoleManager.h"
 #include "Math/UnrealMathUtility.h"
-#include "UObject/UObjectGlobals.h"
 
 static TAutoConsoleVariable<int32> CVarHoldFrameTimeBudgets(TEXT("ac.hold.FrameTimeBudgets"), 1,
 	TEXT("Scale the per-frame work of a loading hold by the Frame Rate Limit, so a limited frame rate ")
@@ -32,20 +31,4 @@ int32 AcHoldPacing::ScaleCount(int32 Count, double Scale)
 {
 	const double Scaled = static_cast<double>(Count) * FMath::Max(1.0, Scale);
 	return FMath::Max(Count, static_cast<int32>(FMath::Min(Scaled, static_cast<double>(MAX_int32))));
-}
-
-void AcHoldPacing::AdvanceAsyncLoading(double Scale)
-{
-	if (Scale <= 1.0 || !IsAsyncLoading())
-	{
-		return;
-	}
-	static const IConsoleVariable* const TimeLimitMs =
-		IConsoleManager::Get().FindConsoleVariable(TEXT("s.AsyncLoadingTimeLimit"));
-	const double FrameSliceSeconds = TimeLimitMs ? FMath::Max(0.0f, TimeLimitMs->GetFloat()) / 1000.0 : 0.0;
-	const double ExtraSeconds = FrameSliceSeconds * (Scale - 1.0);
-	if (ExtraSeconds > 0.0)
-	{
-		ProcessAsyncLoading(true, false, ExtraSeconds);
-	}
 }

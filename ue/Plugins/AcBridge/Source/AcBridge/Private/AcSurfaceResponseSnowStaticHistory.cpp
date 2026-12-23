@@ -69,18 +69,24 @@ void UAcSurfaceResponseDomain::UpdateStaticSnowHistory()
 	CSV_SCOPED_TIMING_STAT_EXCLUSIVE(AcSurface_UpdateStaticHistory);
 	const int32 UpdateCount = FMath::Min(MaxStaticUpdatesPerTick,
 		BoundStaticSnowPlacements.Num());
+	const float WinterWeight = Season ? Season->GetWinterWeight() : 0.0f;
 	for (int32 Offset = 0; Offset < UpdateCount; ++Offset)
 	{
 		const int32 Index = (StaticUpdateCursor + Offset) % BoundStaticSnowPlacements.Num();
 		const FAcStaticSnowPlacementSample& Placement = BoundStaticSnowPlacements[Index];
+		// A placement with no roof slab still rests under the season's cover between snowfalls.
+		const float RestingFloor = WinterWeight * Placement.WinterRestingFloor;
 		FAcStaticSnowHistory* Record = StaticSnowHistory.Find(Placement.Key);
 		if (!IsStaticSpatialPlacementAdmitted(Placement))
 		{
 			// Left out by the placement budget: follow the live SnowCover rather than wear the last
 			// history it was given for good (#9184). While registrations are still arriving it only
-			// waits its turn and keeps what it shows.
+			// waits its turn and keeps what it shows. One resting under the season's cover is given the live
+			// cover as a value, since the live mode has no floor.
+			const bool bRests = RestingFloor > 0.0f;
 			if (!bStaticSpatialReconcilePending && Streamer->SetStaticSurfaceSnowHistory(
-				Placement.LandblockWord, Placement.PlacementId, 0.0f, 1) && Record)
+				Placement.LandblockWord, Placement.PlacementId,
+				bRests ? AcSurfaceMath::StaticSnowHistory(SnowCoverDepth, RestingFloor) : 0.0f, bRests ? 2 : 1) && Record)
 			{
 				Record->Published = -1.0f;
 			}
@@ -118,10 +124,7 @@ void UAcSurfaceResponseDomain::UpdateStaticSnowHistory()
 		Record->DryIntegral = TerrainSnowDryIntegral;
 		Record->LastSeenIntegral = TerrainSnowTotalIntegral;
 		Record->bBound = true;
-		// A placement with no roof slab still rests under the season's cover between snowfalls.
-		const float WinterWeight = Season ? Season->GetWinterWeight() : 0.0f;
-		const float Normalized = AcSurfaceMath::StaticSnowHistory(Record->DepthM,
-			WinterWeight * Placement.WinterRestingFloor);
+		const float Normalized = AcSurfaceMath::StaticSnowHistory(Record->DepthM, RestingFloor);
 		if (!FMath::IsNearlyEqual(Record->Published, Normalized, 1.0f / 255.0f) &&
 			Streamer->SetStaticSurfaceSnowHistory(Placement.LandblockWord,
 				Placement.PlacementId, Normalized, 2))
@@ -152,6 +155,8 @@ void UAcSurfaceResponseDomain::RefreshStaticSnowBindings()
 					Record->DryIntegral = TerrainSnowDryIntegral;
 				}
 				Record->bBound = true;
+				// A placement that streamed back in has a new binding that wears nothing yet.
+				Record->Published = -1.0f;
 			}
 		};
 		auto MarkUnbound = [this](uint64 Key)

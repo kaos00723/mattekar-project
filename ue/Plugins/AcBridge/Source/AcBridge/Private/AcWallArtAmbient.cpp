@@ -10,8 +10,8 @@ static TAutoConsoleVariable<bool> CVarWallArtAmbient(TEXT("ac.WallArtAmbient"), 
 	TEXT("0 lights it as a loose prop. Read when a model is placed, so leave the area and come back to see a change."));
 
 static TAutoConsoleVariable<float> CVarOutdoorBannerAmbientScale(TEXT("ac.OutdoorBannerAmbientScale"), 0.6f,
-	TEXT("Share of the traced ambient the crest banners (bull, stag, society, Mhoire, Sanamar) take outdoors: the whole\n")
-	TEXT("model, cloth with its rod, rings and post.\n")
+	TEXT("Share of the traced ambient the crest banners (bull, stag, society, Mhoire, Sanamar) and the great standards\n")
+	TEXT("(society, Creeping Blight) take outdoors: the whole model, cloth with its rod, rings and post.\n")
 	TEXT("0.6 default; 1 = as native geometry; -1 lights them as loose props. Indoors they are always lit as props."));
 
 /** The OutdoorSkyShare parameter of M_TornHangings and M_RailFlags (outdoor_sky_share.py). 0 leaves the ambient alone. */
@@ -28,6 +28,7 @@ static bool IsCrestBanner(uint32 ModelId)
 	case 0x0200125A: // stag
 	case 0x020017B4: case 0x020017B5: case 0x020017B6: // societies, on a wall
 	case 0x020017E9: case 0x020017EA: case 0x020017EB: // societies, on a post
+	case 0x020017F1: case 0x020017F2: case 0x020017F3: case 0x020017F4: // Creeping Blight and societies, great standards on a pole
 	case 0x020017F0: // Mhoire
 	case 0x02001298: // the Sanamar town banner on its pole
 		return true;
@@ -68,6 +69,8 @@ static AcDungeonAmbientChannels::EReceiver ListedReceiver(uint32 ModelId)
 	// The Lugian painting, large and small. Some stand clear of the wall in caves open to the sky, back to the light.
 	case 0x02000A22: case 0x02000A20:
 	case 0x020005C5: // the round Gharu'ndim shop sign, all eleven faces
+	case 0x010025E0: // the scarlet hanging over a building's door, painted on the wall in the original
+	case 0x01002F25: // the smithy's two signs, painted on its walls in the original
 		return AcDungeonAmbientChannels::EReceiver::Native;
 	default:
 		return AcDungeonAmbientChannels::EReceiver::Prop;
@@ -81,6 +84,11 @@ void AcWallArtAmbient::Select(UPrimitiveComponent& Component, uint32 ModelId, bo
 		Component.ComponentTags.AddUnique(OutdoorBannerTag);
 		LightOutdoorBanner(Component, OutdoorBannerShare());
 		return;
+	}
+	// A banner brought in from the open gives its share back to the material.
+	if (Component.ComponentTags.Remove(OutdoorBannerTag) > 0)
+	{
+		Component.SetCustomPrimitiveDataFloat(OutdoorSkyShareData, 0.0f);
 	}
 	const AcDungeonAmbientChannels::EReceiver Receiver = CVarWallArtAmbient.GetValueOnGameThread()
 		? ListedReceiver(ModelId) : AcDungeonAmbientChannels::EReceiver::Prop;
@@ -123,4 +131,9 @@ void AcWallArtAmbient::RefreshOutdoorBanners(const UWorld& World)
 bool AcWallArtAmbient::IsOutdoorBanner(const UPrimitiveComponent& Component)
 {
 	return Component.ComponentHasTag(OutdoorBannerTag);
+}
+
+void AcWallArtAmbient::SelectOccupant(UPrimitiveComponent& Component, bool bOccupant)
+{
+	AcDungeonAmbientChannels::SelectOccupant(Component, bOccupant && !IsOutdoorBanner(Component));
 }

@@ -193,6 +193,30 @@ internal static class EnvCells
         return 0x0100u + info.NumCells;
     }
 
+    /// <summary>The rooms of a landblock its buildings show to a viewer outside: each building portal's own
+    /// cell and the cells it lists (CBldPortal::add_to_stablist). A SeenOutside room no portal lists does not
+    /// exist outdoors, so it neither shelters nor cuts the ground: Dark Destiny removed the Arwic hall at
+    /// 0xC5A9 and left its rooms in the DAT (#9343, #9355). The client's copy of the rule is
+    /// UAcWorldStreamer::CollectRoomsSeenFromOutside.</summary>
+    internal static HashSet<ushort> RoomsBuildingsShow(uint word)
+    {
+        var infoId = (word << 16) | 0xFFFE;
+        return Dats.Cell!.Contains(infoId)
+            ? RoomsBuildingsShow(Dats.Cell!.Get<DatLandblockInfo>(infoId).Buildings)
+            : new HashSet<ushort>();
+    }
+
+    internal static HashSet<ushort> RoomsBuildingsShow(IEnumerable<DatBuilding> buildings)
+    {
+        var rooms = new HashSet<ushort>();
+        foreach (var portal in buildings.SelectMany(building => building.Portals))
+        {
+            rooms.Add(portal.OtherCellId);
+            rooms.UnionWith(portal.StabList);
+        }
+        return rooms;
+    }
+
     /// <summary>Append one cell's drawable StaticObjects to its manifest record, returning how many
     /// were kept. Two families are dropped because the retail client does not draw them either:
     /// curated spawn/safe-spot markers (Markers.cs), and collision-only barriers whose degrade chain
@@ -388,6 +412,7 @@ internal static class EnvCells
         var table = Dats.Portal.Get<DatRegion>(0x13000000).LandHeightTable;
         var terrainZ = BuildHeightSampler(word, table);
         var cutoff = RealCellCutoff(word);
+        var shown = RoomsBuildingsShow(word);
         var envCache = new Dictionary<uint, DatEnvironment?>();
         var cells = new List<DatEnvCell>();
         foreach (var key in Dats.Cell!.DirectoryOrderIds)
@@ -397,7 +422,7 @@ internal static class EnvCells
             if (idx < 0x0100 || idx > 0xFFFD) continue;
             if (cutoff != null && idx >= cutoff) continue;
             var ec = Dats.Cell!.Get<DatEnvCell>(key);
-            if (!ec.SeenOutside) continue;
+            if (!ec.SeenOutside || !shown.Contains((ushort)idx)) continue;
             cells.Add(ec);
         }
         var footprint = BlockFootprint(cells, envCache, terrainZ, word);
@@ -443,6 +468,7 @@ internal static class EnvCells
         var table = Dats.Portal.Get<DatRegion>(0x13000000).LandHeightTable;
         var terrainZ = BuildHeightSampler(word, table);
         var cutoff = RealCellCutoff(word);
+        var shown = RoomsBuildingsShow(word);
         var envCache = new Dictionary<uint, DatEnvironment?>();
         foreach (var key in Dats.Cell!.DirectoryOrderIds)
         {
@@ -451,7 +477,7 @@ internal static class EnvCells
             if (idx < 0x0100 || idx > 0xFFFD) continue;
             if (cutoff != null && idx >= cutoff) continue;
             var ec = Dats.Cell!.Get<DatEnvCell>(key);
-            if (!ec.SeenOutside) continue;
+            if (!ec.SeenOutside || !shown.Contains((ushort)idx)) continue;
             var tris = ShapeSurfaceTris(ec.EnvironmentId, ec.CellStructure, envCache, ec.CellPortals);
             var o = ec.Position.Origin; var q = ec.Position.Orientation;
             for (int t = 0; t + 2 < tris.Length; t += 3)
@@ -585,6 +611,7 @@ internal static class EnvCells
         // the same barrier setup dozens of times.
         var degradeCache = new Dictionary<uint, bool>();
         var cutoffCache = new Dictionary<uint, uint?>(); // landblock word -> orphan cutoff (null = keep all)
+        var shownCache = new Dictionary<uint, HashSet<ushort>>(); // landblock word -> rooms its buildings show
         // Keep placed cells, including portal sides, for the terrain intersection pass.
         var buildingCells = new Dictionary<uint, List<DatEnvCell>>();
         var portals = new EnvCellPortals();
@@ -633,7 +660,8 @@ internal static class EnvCells
             portals.Add(word, (ushort)idx, shapeKey, ec);
 
             // SeenOutside cells keep the landscape visible; collect their volume for geometric clipping.
-            if (ec.SeenOutside)
+            if (!shownCache.TryGetValue(word, out var shown)) shownCache[word] = shown = RoomsBuildingsShow(word);
+            if (ec.SeenOutside && shown.Contains((ushort)idx))
             {
                 if (!buildingCells.TryGetValue(word, out var cellList))
                     buildingCells[word] = cellList = new();

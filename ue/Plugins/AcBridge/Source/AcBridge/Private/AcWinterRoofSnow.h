@@ -48,6 +48,8 @@ public:
 		TArray<FInteriorRoom> Rooms;
 	};
 
+	/** Whether a placement keeps its finish's own winter snow and never takes a slab. */
+	static bool WearsNoSlab(uint32 ModelId, uint32 FullCellId);
 	/** Game thread: a streamed outdoor placement whose top takes Affinity of winter cover. */
 	void Register(AActor& Placement, float Affinity, uint32 Seed, float DockDistanceM = -1.0f, bool bBridge = false);
 	/** Game thread, every streamer tick. */
@@ -66,11 +68,14 @@ public:
 	static bool HoldsSlab(const UMaterialInterface& Finish);
 
 	static constexpr const TCHAR* SlabTag = TEXT("MattekarWinterRoofSnow");
+	/** A piece that stays bare, and keeps the snow off the roof behind it. */
+	static constexpr const TCHAR* ShedsSnowTag = TEXT("MattekarShedsSnow");
 
 private:
 	friend class UAcWinterSpindrift;
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FAcWinterRoofInteriorAndFallbackTest;
+	friend class FAcWinterFinishCoverTest;
 #endif
 	// Only resident slabs have powder sites, keyed like Placements (at most 90).
 	TMap<uint32, AcSpindrift::FRoofRun> PowderSites;

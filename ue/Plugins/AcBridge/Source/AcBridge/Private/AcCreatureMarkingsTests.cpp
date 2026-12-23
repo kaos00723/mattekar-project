@@ -1,5 +1,6 @@
 #include "AcCreatureMarkings.h"
 #include "AcRuntimeSkeletalAssembly.h"
+#include "Async/ParallelFor.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -95,6 +96,152 @@ bool FAcCreatureMarkingsTest::RunTest(const FString& Parameters)
 	const TArray<TRange<int32>> Low = {TRange<int32>(TRangeBound<int32>::Inclusive(0), TRangeBound<int32>::Exclusive(8))};
 	const TArray<FAcMarkingSlotPaint> Clipped = {{&Keyed, Colors, true}, {&Keyed, Colors, true}};
 	TestFalse(TEXT("a clip map's key indices are transparent, never marks"), AcComposeCreatureMarkings(Probe, Clipped, Low, 1.0f, Pixels));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCreatureMarkingLookupTest,
+	"AcBridge.CreaturePilot.MarkingsLookup", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** What the map's nearest-triangle lookup must equal: every Local triangle the texel may take, tried in order, the first of
+ *  the nearest winning. Answers one Local triangle's slot and UV for a point. */
+static void AcScanMarkingTriangles(const FVector& Point, int32 Part, TConstArrayView<FAcMarkingTriangle> Local, int16& OutSlot,
+	FVector2f& OutUv)
+{
+	const bool bOwnPart = Local.ContainsByPredicate([Part](const FAcMarkingTriangle& Triangle) { return Triangle.Part == Part; });
+	double Best = TNumericLimits<double>::Max();
+	const FAcMarkingTriangle* Nearest = nullptr;
+	FVector Closest = FVector::ZeroVector;
+	for (const FAcMarkingTriangle& Triangle : Local)
+	{
+		if (bOwnPart && Triangle.Part != Part) { continue; }
+		const FVector Candidate = FMath::ClosestPointOnTriangleToPoint(Point, FVector(Triangle.A), FVector(Triangle.B),
+			FVector(Triangle.C));
+		const double Distance = FVector::DistSquared(Candidate, Point);
+		if (Distance < Best)
+		{
+			Best = Distance;
+			Nearest = &Triangle;
+			Closest = Candidate;
+		}
+	}
+	if (!Nearest) { return; }
+	const FVector Weights = FMath::ComputeBaryCentric2D(Closest, FVector(Nearest->A), FVector(Nearest->B), FVector(Nearest->C));
+	OutSlot = static_cast<int16>(Nearest->Slot);
+	OutUv = Nearest->UvA * static_cast<float>(Weights.X) + Nearest->UvB * static_cast<float>(Weights.Y) +
+		Nearest->UvC * static_cast<float>(Weights.Z);
+}
+
+/** A lumpy ball of 2 * Rings * Rings triangles whose UVs fill the unit square. Its lower half rides Part, its upper Part + 1;
+ *  Slot numbers the triangles from FirstSlot, so two maps agree only when they chose the same triangle. */
+static void AcAddMarkingBall(int32 Rings, float Radius, int32 Part, int32 FirstSlot, TArray<FAcMarkingTriangle>& Out)
+{
+	const auto Corner = [Rings, Radius](int32 U, int32 V, FVector3f& OutPoint, FVector2f& OutUv)
+	{
+		OutUv = FVector2f(static_cast<float>(U) / Rings, static_cast<float>(V) / Rings);
+		const float Around = OutUv.X * UE_TWO_PI;
+		const float Up = OutUv.Y * UE_PI;
+		const float Lump = Radius * (1.0f + 0.15f * FMath::Sin(5.0f * Around) * FMath::Sin(4.0f * Up));
+		OutPoint = FVector3f(FMath::Cos(Around) * FMath::Sin(Up), FMath::Sin(Around) * FMath::Sin(Up), -FMath::Cos(Up)) * Lump;
+	};
+	for (int32 V = 0; V < Rings; ++V)
+	{
+		for (int32 U = 0; U < Rings; ++U)
+		{
+			for (int32 Half = 0; Half < 2; ++Half)
+			{
+				FAcMarkingTriangle Triangle;
+				Corner(U + Half, V + Half, Triangle.A, Triangle.UvA);
+				Corner(U + 1, V, Triangle.B, Triangle.UvB);
+				Corner(U, V + 1, Triangle.C, Triangle.UvC);
+				Triangle.Part = Part + (V * 2 >= Rings ? 1 : 0);
+				Triangle.Slot = FirstSlot + Out.Num();
+				Out.Add(Triangle);
+			}
+		}
+	}
+}
+
+bool FAcCreatureMarkingLookupTest::RunTest(const FString& Parameters)
+{
+	// Local: a ball whose poles are collapsed triangles, then the same ball again, so every texel ties between two triangles
+	// at least; the authored one ends on the same corners, so its texels also land on shared edges and corners.
+	TArray<FAcMarkingTriangle> Local, Coincident, Larger;
+	AcAddMarkingBall(16, 50.0f, 0, 0, Local);
+	AcAddMarkingBall(16, 50.0f, 0, 0, Local);
+	AcAddMarkingBall(16, 50.0f, 0, 0, Coincident);
+	AcAddMarkingBall(24, 57.0f, 0, 0, Larger);
+	// The collapsed ones win every texel of their part under the engine's test (it answers the point itself), so the maps
+	// that reach the tree leave them out.
+	TArray<FAcMarkingTriangle> Sound = Local.FilterByPredicate([](const FAcMarkingTriangle& Triangle)
+	{
+		return FVector3f::CrossProduct(Triangle.B - Triangle.A, Triangle.C - Triangle.A).SizeSquared() > 1e-3f;
+	});
+	TestTrue(TEXT("the ball has collapsed triangles"), Sound.Num() < Local.Num());
+	// A sliver and a speck too small to have a normal, among sound ones.
+	TArray<FAcMarkingTriangle> Slivers = Sound;
+	Slivers[40].C = Slivers[40].B + (Slivers[40].A - Slivers[40].B) * 0.5f + FVector3f(0.0f, 0.0f, 2e-4f);
+	Slivers[90].B = Slivers[90].A + FVector3f(5e-3f, 0.0f, 0.0f);
+	Slivers[90].C = Slivers[90].A + FVector3f(0.0f, 5e-3f, 0.0f);
+
+	// Every covered texel, before the map grows past its charts: its point by the map's own rasterization, then the scan.
+	constexpr int32 Size = 96;
+	const auto Compare = [this](const TCHAR* What, TConstArrayView<FAcMarkingTriangle> Authored,
+		TConstArrayView<FAcMarkingTriangle> LocalTriangles, const TMap<int32, float>& Shifts)
+	{
+		const FAcCreatureMarkingMap Map = AcBuildCreatureMarkingMap(Authored, LocalTriangles, Size, Shifts);
+		TArray<int16> Slots;
+		TArray<FVector2f> Uvs;
+		TBitArray<> Covered(false, Size * Size);
+		Slots.Init(INDEX_NONE, Size * Size);
+		Uvs.Init(FVector2f::ZeroVector, Size * Size);
+		TArray<TPair<FVector, int32>> Points;
+		Points.SetNum(Size * Size);
+		for (const FAcMarkingTriangle& Triangle : Authored)
+		{
+			const FVector2f A = Triangle.UvA * Size - FVector2f(0.5f, 0.5f);
+			const FVector2f B = Triangle.UvB * Size - FVector2f(0.5f, 0.5f);
+			const FVector2f C = Triangle.UvC * Size - FVector2f(0.5f, 0.5f);
+			const float Area = (B.Y - C.Y) * (A.X - C.X) + (C.X - B.X) * (A.Y - C.Y);
+			for (int32 Texel = 0; Texel < Size * Size; ++Texel)
+			{
+				const int32 X = Texel % Size;
+				const int32 Y = Texel / Size;
+				const float WeightA = ((B.Y - C.Y) * (X - C.X) + (C.X - B.X) * (Y - C.Y)) / Area;
+				const float WeightB = ((C.Y - A.Y) * (X - C.X) + (A.X - C.X) * (Y - C.Y)) / Area;
+				const float WeightC = 1.0f - WeightA - WeightB;
+				if (WeightA < -1e-6f || WeightB < -1e-6f || WeightC < -1e-6f) { continue; }
+				const float* Shift = Shifts.Find(Triangle.Part);
+				Points[Texel] = {FVector(Triangle.A * WeightA + Triangle.B * WeightB + Triangle.C * WeightC +
+					FVector3f(0.0f, 0.0f, Shift ? *Shift : 0.0f)), Triangle.Part};
+				Covered[Texel] = true;
+			}
+		}
+		ParallelFor(Size * Size, [&](int32 Texel)
+		{
+			if (Covered[Texel])
+			{
+				AcScanMarkingTriangles(Points[Texel].Key, Points[Texel].Value, LocalTriangles, Slots[Texel], Uvs[Texel]);
+			}
+		});
+		int32 Compared = 0, Different = 0;
+		for (int32 Texel = 0; Texel < Size * Size; ++Texel)
+		{
+			if (!Covered[Texel]) { continue; }
+			++Compared;
+			Different += Map.Slots[Texel] != Slots[Texel] ||
+				FMemory::Memcmp(&Map.Uvs[Texel], &Uvs[Texel], sizeof(FVector2f)) != 0 ? 1 : 0;
+		}
+		TestTrue(*FString::Printf(TEXT("%s: texels compared"), What), Compared > Size * Size / 2);
+		TestEqual(*FString::Printf(TEXT("%s: texels that differ from the scan"), What), Different, 0);
+	};
+	Compare(TEXT("a larger body"), Larger, Sound, {});
+	Compare(TEXT("ties on the same surface"), Coincident, Sound, {});
+	Compare(TEXT("collapsed Local triangles"), Larger, Local, {});
+	Compare(TEXT("a sliver and a speck"), Larger, Slivers, {});
+	Compare(TEXT("shifted parts"), Larger, Sound, {{0, 7.5f}, {1, -12.0f}});
+	TArray<FAcMarkingTriangle> Orphan = Larger;
+	for (FAcMarkingTriangle& Triangle : Orphan) { Triangle.Part += 1; }
+	Compare(TEXT("a part with no Local triangles"), Orphan, Sound, {});
 	return true;
 }
 #endif

@@ -27,6 +27,8 @@ namespace AcRetiredMarkers
 {
 	/** On the holder of a bare marker a dressing owns. */
 	inline const FName Tag(TEXT("MattekarRetiredDungeonMarker"));
+	/** Fitted gallery deck with post lanterns or a central hoist. */
+	inline const FName MineGalleryTag(TEXT("MattekarMineGallery"));
 
 	inline constexpr uint32 GreenPassageMarker = 0x0200080E;
 	inline constexpr uint32 GalleryMarker = 0x0200081E;
@@ -47,6 +49,9 @@ namespace AcRetiredMarkers
 		// of the six-metre drop. Ramp origins are at the upper landing.
 		return SetupId == RedChamberMarker && LocalHeight >= -600. && LocalHeight <= 12.;
 	}
+
+	/** The gallery owns its bare floor pool even when a server display displaces the hoist. */
+	bool IsMineGalleryPool(const USceneComponent& Shell, uint32 SetupId, const FVector& MarkerLocation);
 
 	/** A fitted EarthTunnel floor can keep a marker as diffuse fill. */
 	bool IsDiffuseFill(const USceneComponent& Shell, uint32 SetupId, const FVector& MarkerLocation);

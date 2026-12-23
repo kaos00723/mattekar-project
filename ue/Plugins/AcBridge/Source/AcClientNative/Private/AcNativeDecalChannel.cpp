@@ -15,6 +15,8 @@
 #include "Windows/HideWindowsPlatformTypes.h"
 #endif
 
+DEFINE_LOG_CATEGORY_STATIC(LogAcNativeDecalChannel, Log, All);
+
 // The installed helper answers on a render frame after a 250 ms wait. A slow
 // or absent sidecar must leave the same native question available to the player.
 static constexpr double DecalConfirmationGraceSeconds = 0.75;
@@ -248,7 +250,14 @@ uint32 FAcNativeDecalChannel::Record(uint8 Direction, uint16 Queue, const uint8*
 		FPlatformTime::Seconds(), Bytes, Size))
 	{
 		const uint32 Sequence = Ring->Header.records_committed;
+		const uint64 Records = ReplayLog.GetRecordCount();
+		const bool bWasOverflowed = ReplayLog.IsOverflowed();
 		ReplayLog.Observe(Sequence, Direction, Queue, Bytes, Size);
+		if (!bWasOverflowed && ReplayLog.IsOverflowed())
+		{
+			UE_LOG(LogAcNativeDecalChannel, Warning, TEXT("The Decal replay log overflowed at %llu records; a plugin host that attaches late asks for a relog."),
+				Records);
+		}
 		return Sequence;
 	}
 #endif

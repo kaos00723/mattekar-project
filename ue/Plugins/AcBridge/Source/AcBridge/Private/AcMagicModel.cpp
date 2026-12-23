@@ -123,6 +123,7 @@ void UAcMagicModel::SetUnavailable(const FString& Message)
 	Spells.Reset();
 	Effects.Reset();
 	SpellIndex.Reset();
+	SourcedSpells.Reset();
 	SpellbookOrder.Reset();
 	bLastChangeCatalogOnly = false;
 	StatusMessage = Message;
@@ -132,7 +133,20 @@ void UAcMagicModel::SetUnavailable(const FString& Message)
 const FAcMagicSpellValue* UAcMagicModel::FindSpell(int64 SpellId) const
 {
 	const int32* Index = SpellIndex.Find(SpellId);
-	return Index && Spells.IsValidIndex(*Index) ? &Spells[*Index] : nullptr;
+	if (Index && Spells.IsValidIndex(*Index))
+	{
+		return &Spells[*Index];
+	}
+	if (const TUniquePtr<FAcMagicSpellValue>* Sourced = SourcedSpells.Find(SpellId))
+	{
+		return Sourced->Get();
+	}
+	FAcMagicSpellValue Value;
+	if (!bValid || !SpellSource || !SpellSource(SpellId, Value))
+	{
+		return nullptr;
+	}
+	return SourcedSpells.Add(SpellId, MakeUnique<FAcMagicSpellValue>(MoveTemp(Value))).Get();
 }
 
 TArray<const FAcMagicEffectValue*> UAcMagicModel::FindEffects(int64 SpellId) const

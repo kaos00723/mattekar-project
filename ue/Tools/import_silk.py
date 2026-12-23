@@ -201,7 +201,23 @@ float2 Gradient = 0.;
             value = expr(unreal.MaterialExpressionConstant)
             value.set_editor_property('r', pins[key])
             values.append((key, value, ''))
-        wind = custom(mat, 'Pinned silk spans', """
+        # A web hung from a building's ceiling (#9010) drifts in still air instead of the weather's wind.
+        # UAcVegetationWindDomain::AddCeilingArt finds the primitive data by this parameter's name; every
+        # other placement leaves it at 0 and keeps the wind.
+        idle, idle_pins = '', []
+        if name == 'M_SilkScreen' and not dungeon:
+            drift = expr(unreal.MaterialExpressionScalarParameter)
+            for key, value in dict(parameter_name='CeilingIdleCm', default_value=0.0,
+                                   use_custom_primitive_data=True, primitive_data_index=21).items():
+                drift.set_editor_property(key, value)
+            idle_pins = [('IdleCm', drift, '')]
+            idle = """
+[branch] if (IdleCm > 0) {
+    float Place = dot(Position.xy, float2(.004,.003));
+    return IdleCm*(1-saturate(Reduced))*saturate(Pin.x)*
+        float3(AcSilkIdleX(Time,Place),AcSilkIdleY(Time,Place),AcSilkIdleZ(Time,Place));
+}"""
+        wind = custom(mat, 'Pinned silk spans', idle+"""
 float Strength = saturate(length(Wind.xy))*(1-saturate(Reduced))*MotionStrength;
 if (Strength < .0001 || Pin.x <= 0) return float3(0,0,0);
 float2 Direction = Wind.xy/max(.0001,length(Wind.xy));
@@ -216,8 +232,9 @@ float Billow = 1.5+3.7*Spring+1.21*sin(Phase)+.77*Ripple;
 return Strength*Pin.x*float3(Direction*clamp(Billow,-6.,6.),.64*Ripple+.46*Spring);
 """, [('Pin',pin,''), ('Position',absolute,''), ('Time',expr(unreal.MaterialExpressionTime),''),
       ('Wind',weather('BiomeWind'),''), ('PhaseOffset',weather('WindPhaseOffset'),''),
-      ('Reduced',weather('BiomeReducedMotion'),''), *values])
-        wind.set_editor_property('include_file_paths', ['/Plugin/AcBridge/Private/AcWindField.ush'])
+      ('Reduced',weather('BiomeReducedMotion'),''), *values, *idle_pins])
+        wind.set_editor_property('include_file_paths', ['/Plugin/AcBridge/Private/AcWindField.ush'] +
+                                 (['/Plugin/AcBridge/Private/AcSilkIdle.ush'] if idle else []))
         output(wind, prop.MP_WORLD_POSITION_OFFSET)
     material_weather_intent.clear(mat)
     response = dict(authored_roof_weather.OAK, SurfacePorosity=.59,

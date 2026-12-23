@@ -685,7 +685,151 @@ EARTH_TUNNEL = {
     },
 }
 
-RECIPES = (ACADEMY_CORRIDORS, STONE_AND_TIMBER, EARTH_TUNNEL)
+def mines_passage_lights():
+    finishes = (0x34, 0x135, 0x136, 0x137, 0x138)
+
+    def lanterns(height, stagger):
+        # Hook into the continuous bank plates, between the optional ties.
+        return [{"id": name, "kind": "mine_lantern", "location": [side * 151, side * stagger, height],
+                 "yaw": side * 12, "covers_cm": 375}
+                for side, name in ((1, "right-plate"), (-1, "left-plate"))]
+
+    # Both arms share a single torch across from the curved bank. A visible
+    # fixture in either arm counts, including one around the corner.
+    elbow = citadel_room("mine-elbow", 0x0111, (0, 1), finishes, [
+        citadel_torch("turn", -75, 162, 155, 180),
+        citadel_torch("opposite", 162, -45, 155, 90, priority=1),
+    ])
+    straight = citadel_room("mine-passage", 0x0107, (0,), finishes, [
+        *lanterns(279, 57),
+        citadel_torch("wall", 162, 80, 155, 90),
+        citadel_torch("opposite", -162, -80, 155, -90, priority=1),
+    ])
+    # At mid-run the tread is three metres below the placement origin.
+    descent = citadel_room("mine-descent", 0x0108, (0,), (0x135, 0x136, 0x137, 0x138), [
+        *lanterns(-23, 0),
+        citadel_torch("wall", 162, 0, -145, 90),
+        citadel_torch("opposite", -162, 0, -145, -90, priority=1),
+    ])
+    # StoneAndTimber shares both cuts. Tomb also uses this same descent.
+    straight["finish_cells"][0]["without"] = ["0x08000167"]
+    descent["finish_cells"][0]["without"] = ["0x08000167", "0x080004EA"]
+    return [elbow, straight, descent]
+
+
+def mine_gallery_light(name, shape, wall):
+    # Wall brackets reach back 47 cm from the ring to the post. The
+    # wall-less deck gets a lowering chain only under the six-metre cap.
+    anchor = {"shape": shape, "surfaces": ["0x0800013B"]}
+    if wall:
+        anchor["surfaces"].append("0x08000134")
+        slots = [{"id": post, "kind": "mine_bracket", "location": [-436, y, 210],
+                  "yaw": -90, "covers_cm": 510} for post, y in (("near-post", -353), ("far-post", 353))]
+    else:
+        anchor["without"] = ["0x08000114"]  # StoneAndTimber's pier hall.
+        # Centre the sheave (12 cm from the lamp, scaled and turned) under the timber.
+        slots = [{"id": "windlass", "kind": "mine_hoist", "location": [-14, -7, 375],
+                  "yaw": 27, "covers_cm": 650}]
+    return {
+        # The opposite ends of a wall bay are seven metres apart. A single
+        # lantern leaves a dark break between bays when its neighbours face away.
+        "id": name, "selector": "finish_room", "minimum": 2 if wall else 1, "visible_lights_only": True,
+        "finish_cells": [anchor, {"shape": "0x00CA0000", "surfaces": ["0x0800041C"]}],
+        "slots": slots,
+    }
+
+
+MINES_ROOT = "/Game/Mattekar/Rendition/WorldArt/Dungeons/Mines/"
+MINES = {
+    "path": MINES_ROOT + "DA_Mines",
+    "frame_member": CITADEL + "SM_timber_post",
+    "broken_timber": MINES_ROOT + "SM_BrokenTimber",
+    "frame_finish": MINES_ROOT + "M_MineFrame",
+    "bank_finish": MINES_ROOT + "M_BankedEarth",
+    "passage_corner": MINES_ROOT + "SM_MineCorner",
+    "passage_door_frame": CITADEL + "SM_door_frame",
+    "retaining_boards": MINES_ROOT + "SM_RetainingBoards",
+    "ramp_cleats": MINES_ROOT + "SM_RampCleats",
+    "bank_scree": MINES_ROOT + "SM_BankScree",
+    "gallery_spoil": MINES_ROOT + "SM_GallerySpoil",
+    "lamp_bracket": MINES_ROOT + "SM_LampBracket",
+    "lamp_hoist": MINES_ROOT + "SM_LampHoist",
+    "lamp_hoist_mount": MINES_ROOT + "SM_LampHoistMount",
+    "earth_threshold": MINES_ROOT + "SM_EarthThreshold",
+    # Shape, wall, deck, upper storey, paired flat roof. The lid alone is shared by other kits.
+    "frame_bays": [
+        (0x000C0000, 0x08000134, 0x0800013B, False, False),
+        (0x00440000, 0x08000134, 0x0800013B, False, False),
+        (0x00450000, 0x080004E8, 0x0800041C, True, False),
+        *((shape << 16, 0x08000134, 0x0800013B, False, True)
+           for shape in (0x70, 0x8A, 0x94, 0xCB, 0xD8, 0x16E)),
+        (0x00650000, 0, 0x0800013B, False, True),  # Open deck beneath a gallery lid.
+        (0x00CA0000, 0, 0x0800041C, True, True),
+        (0x016D0000, 0, 0x0800041C, True, True),  # Raised return over the diagonal wall.
+    ],
+    # Straights, slopes, returns, tees and crossings. Match both wall courses,
+    # tread and lid together since the passage shapes recur in other kits.
+    "passage_bays": [
+        (shape, 0x08000138, 0x08000135, 0x08000136, 0x08000137)
+        for shape in (0x01070000, 0x01080000, 0x01110000, 0x01110001,
+                      0x01100000, 0x01100001, 0x00EC0000, 0x00EC0001, 0x00EC0002)
+    ],
+    "lighting": {
+        "schema": "mattekar.dungeon-light-rules.v1",
+        "retail_lights_first": True,
+        "rules": [
+            mine_gallery_light("mine-gallery", "0x00D80000", wall=True),
+            mine_gallery_light("mine-gallery-interior", "0x00650000", wall=False),
+            {
+                # The two posts flanking a square corner share one oil lantern.
+                "id": "mine-gallery-corner", "selector": "finish_room", "minimum": 1, "visible_lights_only": True,
+                "finish_cells": [
+                    {"shape": "0x00940000", "surfaces": ["0x0800013B", "0x08000134"],
+                     "without": ["0x08000114", "0x08000174"]},  # Stone and Timber and Tomb landings.
+                    {"shape": "0x00CA0000", "surfaces": ["0x0800041C"]},
+                ],
+                "slots": [
+                    {"id": "back-post", "kind": "mine_bracket", "location": [-436, -353, 210],
+                     "yaw": -90, "covers_cm": 510},
+                    {"id": "side-post", "kind": "mine_bracket", "location": [-353, -436, 210],
+                     "yaw": 0, "covers_cm": 510},
+                ],
+            },
+            {
+                # Project 64 cm out from the middle post along the wall normal.
+                "id": "mine-gallery-return", "selector": "finish_room", "minimum": 1, "visible_lights_only": True,
+                "finish_cells": [
+                    {"shape": "0x016E0000", "surfaces": ["0x0800013B", "0x08000134"], "without": ["0x08000114"]},
+                    {"shape": "0x016D0000", "surfaces": ["0x0800041C"]},
+                ],
+                "slots": [{"id": "corner-lantern", "kind": "mine_bracket", "location": [45, 45, 210],
+                           "yaw": -45, "covers_cm": 560}],
+            }, {
+                # Pair the jamb torch with a reachable lamp on the opposite
+                # structural post. Keep the two sides independently blockable.
+                "id": "mine-gallery-mouth", "selector": "finish_room", "minimum": 2, "visible_lights_only": True,
+                "finish_cells": [
+                    {"shape": "0x00CB0000", "surfaces": ["0x0800013B", "0x08000134"], "without": ["0x08000174"]},
+                    {"shape": "0x00CA0000", "surfaces": ["0x0800041C"]},
+                ],
+                "slots": [citadel_torch("jamb", -492, -240, 235, -90),
+                          {"id": "opposite-post", "kind": "mine_bracket", "location": [-436, 353, 210],
+                           "yaw": -90, "covers_cm": 510}],
+            }, {
+                "id": "mine-gallery-exit", "selector": "finish_room", "minimum": 1, "visible_lights_only": True,
+                "finish_cells": [
+                    # Leave the tomb variant of this corner to its own lamp rule.
+                    {"shape": "0x00700000", "surfaces": ["0x0800013B", "0x08000134"], "without": ["0x08000174"]},
+                    {"shape": "0x00CA0000", "surfaces": ["0x0800041C"]},
+                ],
+                "slots": [citadel_torch("doorway", -492, -240, 235, -90)],
+            },
+            *mines_passage_lights(),
+        ],
+    },
+}
+
+RECIPES = (ACADEMY_CORRIDORS, STONE_AND_TIMBER, EARTH_TUNNEL, MINES)
 
 # The class is not Blueprint-exposed (no widget needs it), so Python reaches it, and its properties by their
 # C++ names, through reflection.
@@ -726,6 +870,43 @@ def write(recipe):
     asset.set_editor_property("SkipShellTags", [unreal.Name(tag) for tag in recipe.get("skip_shell_tags", [])])
     finish = recipe.get("wall_finish")
     asset.set_editor_property("WallFinish", _load(finish, unreal.MaterialInterface) if finish else None)
+    # Resize the typed property to get native structs without exposing them to Blueprint.
+    bays = asset.get_editor_property("FrameBays")
+    layouts = [(*bay, 0, 0) for bay in recipe.get("frame_bays", [])]
+    layouts.extend((shape, wall, deck, False, False, upper_wall, roof)
+                   for shape, wall, deck, upper_wall, roof in recipe.get("passage_bays", []))
+    bays.resize(len(layouts))
+    for index, (shape, wall, deck, upper, flat_roof, upper_wall, roof) in enumerate(layouts):
+        bay = bays[index]
+        bay.set_editor_property("Shape", shape)
+        bay.set_editor_property("Wall", wall)
+        bay.set_editor_property("Deck", deck)
+        bay.set_editor_property("bUpper", upper)
+        bay.set_editor_property("bFlatRoof", flat_roof)
+        bay.set_editor_property("UpperWall", upper_wall)
+        bay.set_editor_property("Roof", roof)
+        bays[index] = bay
+    asset.set_editor_property("FrameBays", bays)
+    asset.set_editor_property("FrameMember", _load(recipe["frame_member"], unreal.StaticMesh) if bays else None)
+    broken = recipe.get("broken_timber")
+    asset.set_editor_property("BrokenTimber", _load(broken, unreal.StaticMesh) if broken else None)
+    frame_finish = recipe.get("frame_finish")
+    asset.set_editor_property("FrameFinish", _load(frame_finish, unreal.MaterialInterface) if frame_finish else None)
+    asset.set_editor_property("BankFinish", _load(recipe["bank_finish"], unreal.MaterialInterface) if bays else None)
+    corner = recipe.get("passage_corner")
+    asset.set_editor_property("PassageCorner", _load(corner, unreal.StaticMesh) if corner else None)
+    surround = recipe.get("passage_door_frame")
+    asset.set_editor_property("PassageDoorFrame", _load(surround, unreal.StaticMesh) if surround else None)
+    boards = recipe.get("retaining_boards")
+    asset.set_editor_property("RetainingBoards", _load(boards, unreal.StaticMesh) if boards else None)
+    cleats = recipe.get("ramp_cleats")
+    asset.set_editor_property("RampCleats", _load(cleats, unreal.StaticMesh) if cleats else None)
+    scree = recipe.get("bank_scree")
+    asset.set_editor_property("BankScree", _load(scree, unreal.StaticMesh) if scree else None)
+    spoil = recipe.get("gallery_spoil")
+    asset.set_editor_property("GallerySpoil", _load(spoil, unreal.StaticMesh) if spoil else None)
+    threshold = recipe.get("earth_threshold")
+    asset.set_editor_property("EarthThreshold", _load(threshold, unreal.StaticMesh) if threshold else None)
     asset.set_editor_property("CeilingSurfaces", list(recipe.get("ceiling_surfaces", [])))
     asset.set_editor_property("CeilingPieces", [_load(piece, unreal.StaticMesh) for piece in recipe.get("ceiling_pieces", [])])
     asset.set_editor_property("CeilingPieceHeight", float(recipe.get("ceiling_piece_height", 600.0)))

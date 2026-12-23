@@ -69,7 +69,7 @@ def material(front, back):
             (.2, unreal.MaterialProperty.MP_SPECULAR), (0, unreal.MaterialProperty.MP_METALLIC)):
         scalar = node(unreal.MaterialExpressionConstant, r=value)
         editing.connect_material_property(scalar, '', prop)
-    compose_exterior(candidate, {'response': OAK})
+    compose_exterior(candidate, {'response': OAK, 'allow_snow': True})
     editing.recompile_material(candidate)
     problems = unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(candidate)
     if problems:

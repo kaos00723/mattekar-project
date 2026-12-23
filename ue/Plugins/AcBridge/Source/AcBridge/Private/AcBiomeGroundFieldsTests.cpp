@@ -1,4 +1,5 @@
 #include "AcBiomeGroundFields.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -84,7 +85,7 @@ bool FAcBiomeGroundFieldsTest::RunTest(const FString&)
 		FAcBiomeGroundFields::OpenTier(FPaths::ProjectSavedDir() / TEXT("NoGroundFieldsHere"), Error).IsValid());
 	TestTrue(TEXT("an absent tier is not an error"), Error.IsEmpty());
 	// A tier directory without its chunk is a broken bake, not an absent tier.
-	const FString BrokenRoot = FPaths::ProjectSavedDir() / TEXT("Automation") / TEXT("GroundFieldsBroken");
+	const FString BrokenRoot = AcTestScratch::Dir() / TEXT("GroundFieldsBroken");
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(FAcBiomeGroundFields::TierFile(BrokenRoot)), true);
 	TestFalse(TEXT("a chunkless tier opens nothing"), FAcBiomeGroundFields::OpenTier(BrokenRoot, Error).IsValid());
 	TestFalse(TEXT("a chunkless tier is reported"), Error.IsEmpty());

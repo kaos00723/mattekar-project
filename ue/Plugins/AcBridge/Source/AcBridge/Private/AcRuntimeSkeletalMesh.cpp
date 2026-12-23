@@ -1,5 +1,6 @@
 #include "AcRuntimeSkeletalMesh.h"
 
+#include "AcDomainProfile.h"
 #include "AcBridgeLog.h"
 #include "AcRuntimeAnimCodec.h"
 #include "AcRuntimeAnimSequence.h"
@@ -15,6 +16,7 @@
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "ReferenceSkeleton.h"
+#include "Templates/RefCounting.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectIterator.h"
 
@@ -146,6 +148,17 @@ namespace
 	};
 }
 
+struct FAcRuntimeSkeletalPrepared
+{
+	/** Finest first. BuildPrepared hands the render data to the mesh; the engine counts references to it and refuses a
+	 *  plain delete, so a read dropped before its build lets go of these the same way. */
+	TArray<TRefCountPtr<FSkeletalMeshLODRenderData>> Lods;
+	TArray<FAcRuntimeSkeletalLodLayout> Layouts;
+	TArray<float> ScreenSizes;
+	/** Around every level's vertices. */
+	FBox Bounds{ForceInit};
+};
+
 static bool AcCheckSkeletalLod(const FAcRuntimeSkeletalMeshData& Data, FAcRuntimeSkeletalLodLayout& OutLayout, FString& OutError)
 {
 	if (Data.Bones.IsEmpty() || Data.Vertices.IsEmpty() || Data.Indices.Num() % 3 != 0)
@@ -242,11 +255,10 @@ static bool AcCheckSkeletalLod(const FAcRuntimeSkeletalMeshData& Data, FAcRuntim
 	return true;
 }
 
-static void AcAddSkeletalLod(FSkeletalMeshRenderData& RenderData, const FAcRuntimeSkeletalMeshData& Data,
+static TRefCountPtr<FSkeletalMeshLODRenderData> AcMakeSkeletalLod(const FAcRuntimeSkeletalMeshData& Data,
 	const FAcRuntimeSkeletalLodLayout& Layout)
 {
-	FSkeletalMeshLODRenderData* LodRenderData = new FSkeletalMeshLODRenderData();
-	RenderData.LODRenderData.Add(LodRenderData);
+	TRefCountPtr<FSkeletalMeshLODRenderData> LodRenderData(new FSkeletalMeshLODRenderData(/*bAddRef*/ false));
 	PopulateVertexBuffers(*LodRenderData, Data, Layout.MaxInfluences);
 	LodRenderData->MultiSizeIndexContainer.RebuildIndexBuffer(sizeof(uint32), Data.Indices);
 
@@ -273,6 +285,7 @@ static void AcAddSkeletalLod(FSkeletalMeshRenderData& RenderData, const FAcRunti
 		Section.BoneMap = IdentityBoneMap;
 		LodRenderData->RenderSections.Add(Section);
 	}
+	return LodRenderData;
 }
 
 USkeletalMesh* FAcRuntimeSkeletalMesh::BuildWithSkeleton(
@@ -289,12 +302,21 @@ USkeletalMesh* FAcRuntimeSkeletalMesh::BuildWithSkeleton(
 	TConstArrayView<UMaterialInterface*> SlotMaterials,
 	USkeleton& Skeleton, FString& OutError)
 {
-	TArray<FAcRuntimeSkeletalLodLayout> Layouts;
+	const TSharedPtr<FAcRuntimeSkeletalPrepared> Prepared = Prepare(Data, CoarserLods, OutError);
+	return Prepared ? BuildPrepared(Data, *Prepared, SlotMaterials, Skeleton, OutError) : nullptr;
+}
+
+TSharedPtr<FAcRuntimeSkeletalPrepared> FAcRuntimeSkeletalMesh::Prepare(const FAcRuntimeSkeletalMeshData& Data,
+	TConstArrayView<FAcRuntimeSkeletalMeshLod> CoarserLods, FString& OutError)
+{
+	TSharedRef<FAcRuntimeSkeletalPrepared> Prepared = MakeShared<FAcRuntimeSkeletalPrepared>();
+	TArray<FAcRuntimeSkeletalLodLayout>& Layouts = Prepared->Layouts;
 	if (!AcCheckSkeletalLod(Data, Layouts.AddDefaulted_GetRef(), OutError))
 	{
 		return nullptr;
 	}
 	float PreviousScreenSize = 1.0f;
+	Prepared->ScreenSizes.Add(PreviousScreenSize);
 	for (int32 Lod = 0; Lod < CoarserLods.Num(); ++Lod)
 	{
 		const FAcRuntimeSkeletalMeshLod& Coarser = CoarserLods[Lod];
@@ -307,6 +329,7 @@ USkeletalMesh* FAcRuntimeSkeletalMesh::BuildWithSkeleton(
 			return nullptr;
 		}
 		PreviousScreenSize = Coarser.ScreenSize;
+		Prepared->ScreenSizes.Add(Coarser.ScreenSize);
 		FString Error;
 		if (!AcCheckSkeletalLod(*Coarser.Data, Layouts.AddDefaulted_GetRef(), Error))
 		{
@@ -314,7 +337,24 @@ USkeletalMesh* FAcRuntimeSkeletalMesh::BuildWithSkeleton(
 			return nullptr;
 		}
 	}
+	for (int32 Lod = 0; Lod < Layouts.Num(); ++Lod)
+	{
+		const FAcRuntimeSkeletalMeshData& Level = Lod == 0 ? Data : *CoarserLods[Lod - 1].Data;
+		for (const FAcRuntimeSkinnedVertex& Vertex : Level.Vertices)
+		{
+			Prepared->Bounds += FVector(Vertex.Position);
+		}
+		Prepared->Lods.Add(AcMakeSkeletalLod(Level, Layouts[Lod]));
+	}
+	return Prepared;
+}
 
+USkeletalMesh* FAcRuntimeSkeletalMesh::BuildPrepared(const FAcRuntimeSkeletalMeshData& Data,
+	FAcRuntimeSkeletalPrepared& Prepared, TConstArrayView<UMaterialInterface*> SlotMaterials, USkeleton& Skeleton,
+	FString& OutError)
+{
+	check(IsInGameThread());
+	const TArray<FAcRuntimeSkeletalLodLayout>& Layouts = Prepared.Layouts;
 	USkeletalMesh* Mesh = NewObject<USkeletalMesh>(GetTransientPackage(), NAME_None, RF_Transient);
 
 	FReferenceSkeleton RefSkeleton;
@@ -325,19 +365,7 @@ USkeletalMesh* FAcRuntimeSkeletalMesh::BuildWithSkeleton(
 	Mesh->SetRefSkeleton(RefSkeleton);
 	Mesh->CalculateInvRefMatrices();
 
-	FBox BoundingBox(ForceInit);
-	for (const FAcRuntimeSkinnedVertex& Vertex : Data.Vertices)
-	{
-		BoundingBox += FVector(Vertex.Position);
-	}
-	for (const FAcRuntimeSkeletalMeshLod& Coarser : CoarserLods)
-	{
-		for (const FAcRuntimeSkinnedVertex& Vertex : Coarser.Data->Vertices)
-		{
-			BoundingBox += FVector(Vertex.Position);
-		}
-	}
-	Mesh->SetImportedBounds(FBoxSphereBounds(BoundingBox));
+	Mesh->SetImportedBounds(FBoxSphereBounds(Prepared.Bounds));
 
 	Mesh->AllocateResourceForRendering();
 	FSkeletalMeshRenderData* RenderData = Mesh->GetResourceForRendering();
@@ -346,11 +374,13 @@ USkeletalMesh* FAcRuntimeSkeletalMesh::BuildWithSkeleton(
 		OutError = TEXT("AllocateResourceForRendering produced no render data");
 		return nullptr;
 	}
-	AcAddSkeletalLod(*RenderData, Data, Layouts[0]);
-	for (int32 Lod = 0; Lod < CoarserLods.Num(); ++Lod)
+	for (const TRefCountPtr<FSkeletalMeshLODRenderData>& Lod : Prepared.Lods)
 	{
-		AcAddSkeletalLod(*RenderData, *CoarserLods[Lod].Data, Layouts[Lod + 1]);
+		// The mesh's render data owns one reference to each level, released with it.
+		Lod->AddRef();
+		RenderData->LODRenderData.Add(Lod.GetReference());
 	}
+	Prepared.Lods.Reset();
 
 	// A runtime-built mesh has no streamed bulk data behind it, so the streamer must be
 	// told every LOD is already resident. Without this the proxy is created but the renderer
@@ -360,10 +390,10 @@ USkeletalMesh* FAcRuntimeSkeletalMesh::BuildWithSkeleton(
 	RenderData->bReadyForStreaming = true;
 	RenderData->CurrentFirstLODIdx = 0;
 
-	for (int32 Lod = 0; Lod < Layouts.Num(); ++Lod)
+	for (const float ScreenSize : Prepared.ScreenSizes)
 	{
 		FSkeletalMeshLODInfo& Info = Mesh->AddLODInfo();
-		Info.ScreenSize = FPerPlatformFloat(Lod == 0 ? 1.0f : CoarserLods[Lod - 1].ScreenSize);
+		Info.ScreenSize = FPerPlatformFloat(ScreenSize);
 	}
 	// One material slot per section MaterialIndex over every level. A null or absent slot (an untextured/legacy rig,
 	// or a surface whose binding did not resolve) falls back to the engine default surface material, so the mesh
@@ -398,7 +428,11 @@ USkeletalMesh* FAcRuntimeSkeletalMesh::BuildWithSkeleton(
 		// must survive a setup gaining default animation without relying on slot order.
 		Mesh->GetMaterials().Add(FSkeletalMaterial(SlotMaterial, true, false, SlotNames[SlotIndex]));
 	}
-	Mesh->InitResources();
+	{
+		// In the editor this also measures every material's UV density (UpdateUVChannelData), which a cooked build skips.
+		AcDomainProfile::FStep Step(TEXT("mesh resources"));
+		Mesh->InitResources();
+	}
 
 	if (!Skeleton.MergeAllBonesToBoneTree(Mesh))
 	{

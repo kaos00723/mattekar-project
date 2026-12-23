@@ -129,6 +129,7 @@ private:
 	bool SetNativeSpellFilterWord(uint32 EnabledBits);
 	void GetNativeSpellFilters(TArray<int32>& OutHiddenSchools, TArray<int32>& OutHiddenLevels) const;
 	void SetNativeSpellFilters(TConstArrayView<int32> HiddenSchools, TConstArrayView<int32> HiddenLevels);
+	bool FindSpellDefinition(int64 SpellId, struct FAcMagicSpellValue& Out) const;
 	void ApplySnapshot(const FAcMagicSnapshotState& Snapshot, TOptional<double> ClientNowSeconds);
 	/** A stamped snapshot applied with no client clock is aged once, by the first frame that brings one (#2387). */
 	void AgeUnagedEffects(double ClientNowSeconds);

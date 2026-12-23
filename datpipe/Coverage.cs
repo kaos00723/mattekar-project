@@ -172,9 +172,11 @@ internal static class Coverage
         if (cellKeys is not null)
         {
             var cutoff = EnvCells.RealCellCutoff(word);
+            var shown = EnvCells.RoomsBuildingsShow(word);
             foreach (var key in cellKeys)
             {
                 if (cutoff != null && (key & 0xFFFF) >= cutoff) continue;   // orphan cell -- never instantiated
+                if (!shown.Contains((ushort)key)) continue;   // no building shows it: it has no roof outdoors (#9355)
                 var ec = Dats.Cell!.Get<DatEnvCell>(key);
                 if (!ec.SeenOutside) continue;            // dungeon cell -> hides terrain -> no gate needed
                 var tris = EnvCells.ShapeSurfaceTris(ec.EnvironmentId, ec.CellStructure, envCache, ec.CellPortals);

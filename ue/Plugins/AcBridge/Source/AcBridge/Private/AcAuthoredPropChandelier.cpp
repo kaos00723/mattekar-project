@@ -4,32 +4,19 @@
 #include "AcBridgeLog.h"
 #include "AcChandelierChain.h"
 #include "AcDungeonAmbientChannels.h"
-#include "AcLightingController.h"
 #include "AcSetupLightService.h"
 #include "AcTownDecorationAssets.h"
-#include "Camera/PlayerCameraManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
-#include "GameFramework/PlayerController.h"
-#include "Materials/MaterialParameterCollection.h"
-#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Util/AcHangingSway.h"
-#include "Util/AcWindWake.h"
 #include "Util/AcMeshCollision.h"
 
 // PropParts(Chandelier): the seven parts that hang, then the ceiling plate's three.
 static constexpr int32 AcChandelierPlateFirstPart = 7;
 // The drop chain's repeat unit (art-lab build_drop_scene.py): two links that hang from the ceiling eye.
 static const TCHAR* AcChandelierLinkPath = TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/Props/SM_hex_chandelier_link_chain");
-static const TCHAR* AcWeatherCollectionPath = TEXT("/Game/Mattekar/RuntimeContent/MPC_AcWeather.MPC_AcWeather");
-// Close enough that a swing of a few centimetres can be seen.
-static constexpr double AcChandelierSwayReachCm = 6000.0;
-// How far a full-strength spell wake passing beneath kicks it, radians (about 3 degrees), and the most it swings so
-// (about 6) (#4951): a pendulum at its chain's length, ringing down after.
-static constexpr float AcChandelierWakeRadians = 0.06f;
-static constexpr float AcChandelierWakeMaxRadians = 0.1f;
 
 void UAcAuthoredPropComponent::SetChainSections(const UMeshComponent& Source, int32 Sections)
 {
@@ -104,17 +91,14 @@ void UAcAuthoredPropComponent::UpdateChandelierSway(bool bEnabled, bool bEffects
 		return;
 	}
 	if (DropChain) { DropChain->SetVisibility(bEnabled && Parts[0]->GetVisibleFlag()); }
-	const APlayerController* Controller = GetWorld()->GetFirstPlayerController();
-	const APlayerCameraManager* Camera = Controller ? Controller->PlayerCameraManager.Get() : nullptr;
 	const FTransform Mount = PartMount();
 	// Only a dungeon's breeze swings it: a building's room is sheltered, as its plants are, and the weather's wind
 	// moving a tavern's chandelier read wrong. Retail's own flames stay where its particle program draws them, so
 	// only the kit's flames, which burn on the cups, let it swing (Effects Remastered, its own program). Out of
 	// reach it hangs straight.
-	const bool bSway = bEnabled && bEffects && FlameCups && FlamePrimitives.IsEmpty() && Camera &&
-		UAcLightingController::IsPlayerInDungeon() && !UAcSetupLightService::IsOutdoorPlacement(*GetOwner()) &&
-		FVector::DistSquared(Camera->GetCameraLocation(), Source->GetComponentLocation()) <=
-			AcChandelierSwayReachCm * AcChandelierSwayReachCm;
+	const bool bSway = bEnabled && bEffects && FlameCups && FlamePrimitives.IsEmpty() &&
+		AcHangingSway::IsInReach(*GetWorld(), Source->GetComponentLocation()) &&
+		!UAcSetupLightService::IsOutdoorPlacement(*GetOwner());
 	if (!bSway)
 	{
 		if (bChandelierSwaying)
@@ -125,50 +109,9 @@ void UAcAuthoredPropComponent::UpdateChandelierSway(bool bEnabled, bool bEffects
 		}
 		return;
 	}
-	if (!WindCollection) { WindCollection = AcTownDecorationAssets::Resolve<UMaterialParameterCollection>(AcWeatherCollectionPath); }
-	AcHangingSway::FWind Wind;
-	AcWindWake::FState Wakes;
-	if (const UMaterialParameterCollectionInstance* Weather =
-		WindCollection ? GetWorld()->GetParameterCollectionInstance(WindCollection) : nullptr)
-	{
-		FLinearColor Value = FLinearColor::Transparent;
-		if (Weather->GetVectorParameterValue(TEXT("BiomeWind"), Value)) { Wind.Wind = FVector2D(Value.R, Value.G); }
-		if (Weather->GetVectorParameterValue(TEXT("WindPhaseOffset"), Value)) { Wind.PhaseOffset = FVector2D(Value.R, Value.G); }
-		Weather->GetScalarParameterValue(TEXT("BiomeReducedMotion"), Wind.Reduced);
-		AcWindWake::Read(*Weather, Wakes);
-	}
-	// It swings about the plate's underside, where the top of its chain hangs.
-	const FVector Pivot(0.0, 0.0, AcChandelierChain::PivotZCm + ChainSections * AcChandelierChain::SectionCm);
-	const FTransform KitToWorld = Mount * Source->GetComponentTransform();
-	// The gust field is laid out in absolute world XY, so a rebase does not move it.
-	const FVector Absolute = KitToWorld.TransformPosition(Pivot) + FVector(GetWorld()->OriginLocation);
-	const FVector2D AbsoluteXY(Absolute.X, Absolute.Y);
-	const AcHangingSway::FSwing Swing = AcHangingSway::Swing(Wind, AbsoluteXY,
-		static_cast<float>(Pivot.Z - AcChandelierChain::RingZCm), static_cast<float>(GetWorld()->GetTimeSeconds()));
-	FQuat Tilt = FQuat::Identity;
-	const FVector Downwind = KitToWorld.InverseTransformVectorNoScale(FVector(Swing.Direction.X, Swing.Direction.Y, 0.0))
-		.GetSafeNormal2D();
-	if (!Downwind.IsZero())
-	{
-		// Turning about Cross(-Z, D) by a positive angle carries the bottom toward D.
-		const FVector LeftOf(-Downwind.Y, Downwind.X, 0.0);
-		Tilt = FQuat(FVector::CrossProduct(FVector::DownVector, Downwind), Swing.Along) *
-			FQuat(FVector::CrossProduct(FVector::DownVector, LeftOf), Swing.Across);
-	}
-	// A spell flying past beneath kicks the body (#4951), which swings back and rings down at its pendulum's rate.
-	const float LengthCm = static_cast<float>(Pivot.Z - AcChandelierChain::RingZCm);
-	const FVector2D Kick = AcWindWake::Push(Wakes, KitToWorld.TransformPosition(FVector(0.0, 0.0, AcChandelierChain::RingZCm)),
-		AcWindSqrt(980.0f / LengthCm) / 6.2831853f) * AcChandelierWakeRadians * (1.0f - AcWindClamp(Wind.Reduced));
-	if (!Kick.IsNearlyZero())
-	{
-		const FVector Toward = KitToWorld.InverseTransformVectorNoScale(FVector(Kick.X, Kick.Y, 0.0)).GetSafeNormal2D();
-		const float Angle = FMath::Min(static_cast<float>(Kick.Size()), AcChandelierWakeMaxRadians);
-		if (!Toward.IsZero())
-		{
-			Tilt = FQuat(FVector::CrossProduct(FVector::DownVector, Toward), Angle) * Tilt;
-		}
-	}
-	const FTransform Hang(Tilt, Pivot - Tilt.RotateVector(Pivot));
+	const FVector Pivot(0., 0., AcChandelierChain::PivotZCm + ChainSections * AcChandelierChain::SectionCm);
+	const FTransform Hang = AcHangingSway::Pose(*GetWorld(), WindCollection, Mount * Source->GetComponentTransform(),
+		Pivot, FVector(0., 0., AcChandelierChain::RingZCm));
 	for (int32 Index = 0; Index < AcChandelierPlateFirstPart; ++Index) { Parts[Index]->SetRelativeTransform(Hang * Mount); }
 	if (DropChain) { DropChain->SetRelativeTransform(Hang * Mount); }
 	bChandelierSwaying = true;

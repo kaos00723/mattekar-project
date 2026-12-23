@@ -5,8 +5,6 @@
 #include "HAL/UnrealMemory.h"
 #include "Math/UnrealMathUtility.h"
 
-class UTexture2D;
-
 // Copy the center, an edge, or a corner of a control plane into its padded texture.
 // Missing neighbours repeat the center's nearest edge, including every texel of a wide gutter.
 static void CopyTerrainControlSection(TArray<uint8>& Destination, const TArray<uint8>& Source,
@@ -320,30 +318,4 @@ static void BuildControlIdxRgbaPlane(const TArray<uint8>& PaddedIdx, const TArra
 		OutRgba[Index * 4 + 2] = QuantizeTerrainControl(Reach[Index]);
 		OutRgba[Index * 4 + 3] = QuantizeTerrainControl(Core[Index]);
 	}
-}
-
-template <typename MakeTextureFn>
-static UTexture2D* MakePaddedControlIdxTexture(const TArray<uint8>& PaddedIdx, const TArray<uint8>& PaddedWt,
-	int32 Size, int32 BytesPerTexel, MakeTextureFn&& MakeTexture)
-{
-	if (BytesPerTexel == 2 || BytesPerTexel == 4)
-	{
-		TArray<uint8> Rgba;
-		BuildControlIdxRgbaPlane(PaddedIdx, PaddedWt, Size, BytesPerTexel, Rgba);
-		return MakeTexture(Size, Rgba.GetData(), 4, true);
-	}
-	return MakeTexture(Size, PaddedIdx.GetData(), BytesPerTexel, true);
-}
-
-template <typename MakeTextureFn>
-static UTexture2D* MakePaddedControlWeightTexture(const TArray<uint8>& PaddedIdx, const TArray<uint8>& PaddedWt,
-	int32 Size, int32 BytesPerTexel, MakeTextureFn&& MakeTexture)
-{
-	if (BytesPerTexel == 2 || BytesPerTexel == 4)
-	{
-		TArray<uint8> Rgba;
-		BuildControlWeightRgbaPlane(PaddedIdx, PaddedWt, Size, BytesPerTexel, Rgba);
-		return MakeTexture(Size, Rgba.GetData(), 4, false);
-	}
-	return MakeTexture(Size, PaddedWt.GetData(), BytesPerTexel, false);
 }

@@ -192,15 +192,67 @@ USkeletalMesh* UAcCharacterPresentationDomain::PresentedRuntimeMesh(
 			Retarget = CustomizationIndex.RetargetByObject.Find(PresentingObjectId);
 			Retarget = Retarget ? Retarget : &NoOverrides;
 		}
-		if (RestoredOutfits->FindOrBuild(SetupId, *Compose, *RigidMesh, PartGfx, *RuntimeContentCache, Outfit,
-				bWornGarments, Retarget, PresentingPartTextureChanges) ==
-				EAcRestoredOutfitResult::Pending && PresentingCellId != 0)
+		const EAcRestoredOutfitResult Result = RestoredOutfits->FindOrBuild(SetupId, *Compose, *RigidMesh, PartGfx,
+			*RuntimeContentCache, Outfit, bWornGarments, Retarget, PresentingPartTextureChanges);
+		bPresentingOutfitBuilding |= Result == EAcRestoredOutfitResult::Building;
+		if (Result == EAcRestoredOutfitResult::Pending || Result == EAcRestoredOutfitResult::Building)
 		{
-			PendingRestoredLandblocks.Add(static_cast<uint16>(PresentingCellId >> 16));
+			if (PresentingCellId != 0)
+			{
+				PendingRestoredLandblocks.Add(static_cast<uint16>(PresentingCellId >> 16));
+			}
+			// A change of clothes keeps the whole previous look until the new one is ready (#9280).
+			if (PresentingHeldOutfit && PresentingHeldOutfit->GetSkeleton() == RigidMesh->GetSkeleton())
+			{
+				bPresentedHeldOutfit = true;
+				return PresentingHeldOutfit;
+			}
 		}
 		return Outfit != nullptr ? Outfit : RigidMesh;
 	}
 	return RigidMesh;
+}
+
+void UAcCharacterPresentationDomain::HideCharactersAwaitingOutfits(const FAcCoherentPresentationFrameV1& Presentation)
+{
+	TSet<uint32> Awaiting;
+	for (const TPair<uint32, FAcActorMirrorState>& Entry : PresentationStates)
+	{
+		if (Entry.Value.OutfitAwaitedSinceSeconds != 0.0)
+		{
+			Awaiting.Add(Entry.Key);
+		}
+	}
+	if (Awaiting.IsEmpty() && HiddenForOutfit.IsEmpty())
+	{
+		return;
+	}
+	// What it holds waits with it: a sword must not hang in the air where its bearer is about to stand.
+	for (const FAcObjectAttachmentV1& Attachment : Presentation.Attachments)
+	{
+		if (Awaiting.Contains(Attachment.ParentId))
+		{
+			Awaiting.Add(Attachment.ObjectId);
+		}
+	}
+	for (auto It = HiddenForOutfit.CreateIterator(); It; ++It)
+	{
+		// A corpse that got its outfit while the creature still lies dying waits for that, as the mirror would hold it.
+		if (!Awaiting.Contains(*It) && !Mirror->IsCorpseHeldForDeath(Presentation, *It))
+		{
+			Mirror->ShowMirroredActor(*It);
+			It.RemoveCurrent();
+		}
+	}
+	for (const uint32 ObjectId : Awaiting)
+	{
+		// An actor something else hides stays that owner's to show.
+		if (AActor* Actor = Mirror->FindMirroredActor(ObjectId); Actor && !Actor->IsHidden())
+		{
+			Actor->SetActorHiddenInGame(true);
+			HiddenForOutfit.Add(ObjectId);
+		}
+	}
 }
 
 void UAcCharacterPresentationDomain::PrewarmWornGarments()

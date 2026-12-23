@@ -98,33 +98,34 @@ void FAcNativeSessionWorker::ObserveAppraisal(AcCore::FInboundMessage& Message)
 		Appraisal.ContainerCapacity = Description.ContainerCapacity;
 	}
 	const FAcNativeAppraisalRef Published = MakeShared<FAcNativeAppraisal>(MoveTemp(Appraisal));
-	const FAcNativeAppraisalRef* Previous = RetainedAppraisals.Find(Reply->ObjectId);
-	const bool bPreviouslyHadSpells = Previous && (*Previous)->HasItemSpells();
-	const bool bHasSpells = Published->HasItemSpells();
-	bool bSpellDefinitionsChanged = bPreviouslyHadSpells != bHasSpells ||
-		(bPreviouslyHadSpells && (*Previous)->Profile.Spells != Published->Profile.Spells);
 	RetainedAppraisals.Add(Reply->ObjectId, Published);
-	if (RetainedAppraisals.Num() > AC_ITEM_DETAIL_MAX)
-	{
-		uint32 OldestId = 0;
-		uint32 OldestGeneration = MAX_uint32;
-		for (const TPair<uint32, FAcNativeAppraisalRef>& Entry : RetainedAppraisals)
-		{
-			if (Entry.Value->Inscription.Generation < OldestGeneration)
-			{
-				OldestId = Entry.Key;
-				OldestGeneration = Entry.Value->Inscription.Generation;
-			}
-		}
-		if (const FAcNativeAppraisalRef* Oldest = RetainedAppraisals.Find(OldestId))
-		{
-			bSpellDefinitionsChanged |= (*Oldest)->HasItemSpells();
-		}
-		RetainedAppraisals.Remove(OldestId);
-	}
-	if (bSpellDefinitionsChanged)
-	{
-		++MagicRevision;
-	}
+	TrimRetainedAppraisalsLocked();
 	AppendUiEvent({Published});
+}
+
+void FAcNativeSessionWorker::TrimRetainedAppraisalsLocked()
+{
+	// The player's own items stay for as long as they are owned: their inscriptions are written from here, and a plugin
+	// that identifies all the loot it sees turns over everything else in minutes (#9325).
+	if (RetainedAppraisals.Num() <= AC_ITEM_DETAIL_MAX)
+	{
+		return;
+	}
+	TArray<TPair<uint32, uint32>> Others; // generation, object
+	for (const TPair<uint32, FAcNativeAppraisalRef>& Entry : RetainedAppraisals)
+	{
+		if (!WorldState.IsItemOwned(Entry.Key))
+		{
+			Others.Emplace(Entry.Value->Inscription.Generation, Entry.Key);
+		}
+	}
+	const int32 Excess = Others.Num() - AC_ITEM_DETAIL_MAX;
+	if (Excess > 0)
+	{
+		Others.Sort();
+		for (int32 Index = 0; Index < Excess; ++Index)
+		{
+			RetainedAppraisals.Remove(Others[Index].Value);
+		}
+	}
 }

@@ -11,6 +11,7 @@ namespace AcCore
 {
 	struct FCreatureSeparationTuning;
 	struct FClientRuleProfile;
+	struct FSpellBase;
 }
 
 /** One login attempt. The game thread submits commands and polls snapshots. */
@@ -63,6 +64,8 @@ public:
 	bool CopyPlayerState(uint32& InOutRevision, FAcNativePlayerState& Out) const;
 	EAcNativeGameplayResult RequestPlayerState(const FAcNativePlayerStateCommand& Command);
 	bool CopySpellbook(uint32& InOutRevision, FAcNativeSpellbook& Out) const;
+	/** SpellId's entry in the DAT's spell table, learned or not; false outside the world or for an id it lacks. */
+	bool FindSpellDefinition(uint32 SpellId, AcCore::FSpellBase& Out) const;
 	bool CopyBook(uint32& InOutRevision, FAcNativeBookSnapshot& Out) const;
 	bool RequestBook(FAcNativeBookCommand Command, uint32& OutRequest);
 	bool CopyAppraisals(uint32& InOutRevision, TArray<FAcNativeAppraisalRef>& Out) const;
@@ -139,6 +142,8 @@ public:
 	bool TakeRynthUi(uint32& InOutRevision, FAcNativeRynthUi& Out);
 	/** UI_VIEW: sent when it changes, and again to a Rynth that connects. */
 	void SetRynthUiView(const FAcNativeRynthUiView& View);
+	/** Hides and shows the view again: Rynth always answers that with a frame, where it sends none for a picture that has not changed. */
+	void RequestRynthUiFrame();
 	/** UI_INPUT events (AcCore::RynthLink::AppendUi*), sent in order with the next pump; dropped while not ready. */
 	void SendRynthUiInput(const std::vector<uint8_t>& Events);
 	/** Rynth's shapes in the world (RynthLink's "draw3d"): the last DRAW3D when it changed since InOutRevision (null

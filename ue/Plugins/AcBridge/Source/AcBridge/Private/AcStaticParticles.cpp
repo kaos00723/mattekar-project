@@ -345,6 +345,11 @@ void UAcStaticParticleComponent::AdvanceProgram(float DeltaTime)
 	ScheduleNextUpdate();
 }
 
+void UAcStaticParticleComponent::SetOwnTickEnabled(bool bEnable)
+{
+	SetComponentTickEnabled(bEnable && !bSessionDriven);
+}
+
 void UAcStaticParticleComponent::ScheduleNextUpdate()
 {
 	// A due queue operation can move a distance sleeper to per-frame updates, a cell sleep or
@@ -400,7 +405,7 @@ void UAcStaticParticleComponent::ScheduleNextUpdate()
 		bDormant = false;
 		if (bWasDistanceDormant && Effects.IsValid()) { Effects->UnregisterDistanceSleeper(this); }
 		if (GetComponentTickInterval() != 0.0f) { SetComponentTickIntervalAndCooldown(0.0f); }
-		SetComponentTickEnabled(true);
+		SetOwnTickEnabled(true);
 		return;
 	}
 	bDormant = true;
@@ -421,7 +426,7 @@ void UAcStaticParticleComponent::ScheduleNextUpdate()
 		// UE fires an interval tick once its cooldown elapses; TickComponent measures the
 		// elapsed owner time itself, so the first interval tick after a change is exact.
 		SetComponentTickIntervalAndCooldown(static_cast<float>(FMath::Max(Due - Clock, 0.0)));
-		SetComponentTickEnabled(true);
+		SetOwnTickEnabled(true);
 	}
 	else
 	{
@@ -434,7 +439,7 @@ void UAcStaticParticleComponent::WakeForCellEligibility()
 	// A distance sleeper's cell is already eligible; only camera movement can change its view.
 	if (!bDormant || bDistanceDormant || !IsCellEligible()) { return; }
 	SetComponentTickIntervalAndCooldown(0.0f);
-	SetComponentTickEnabled(true);
+	SetOwnTickEnabled(true);
 }
 
 bool UAcStaticParticleComponent::WakeForViewDistance(const FVector& CamPos, bool bCamValid, bool bCapChanged)
@@ -448,7 +453,7 @@ bool UAcStaticParticleComponent::WakeForViewDistance(const FVector& CamPos, bool
 	// The camera may have brought an emitter into range, the cap it slept under changed, or the
 	// camera was lost: the next update re-evaluates, applying the slept interval as hidden time first.
 	SetComponentTickIntervalAndCooldown(0.0f);
-	SetComponentTickEnabled(true);
+	SetOwnTickEnabled(true);
 	return false;
 }
 
@@ -586,7 +591,7 @@ void UAcStaticParticleComponent::SetPlacedState(uint32 CellId, bool bOwnerVisibl
 	if (bPlacementChanged && bDormant && IsCellEligible())
 	{
 		SetComponentTickIntervalAndCooldown(0.0f);
-		SetComponentTickEnabled(true);
+		SetOwnTickEnabled(true);
 	}
 }
 

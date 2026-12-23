@@ -34,6 +34,7 @@ struct FAcEnvironmentPresentationState;
 struct FWaterSurfaceResponseHandleV1;
 struct FAcWaterAppliedSurfaceBinding;
 struct FAcWaterTerrainOwnershipBindingV1;
+namespace AcWaterBuild { struct FSurface; struct FTerrain; }
 namespace AcWaterDomainInternal
 {
 	struct FAcWaterResponseInputsV1;
@@ -177,9 +178,11 @@ public:
 	/** Apply the schema-v6 graphics.water_quality value to current and future dedicated MIDs. */
 	void SetWaterQuality(EAcWaterQuality InQuality);
 	/** Issue #1581: the player's wading wake (depth, churn, heading), shaded into the dedicated
-	 *  surface by this domain. Effects reads it for the bow spray and to hand submerged
-	 *  footfalls over to the wake. Reset (not wading) where the wake is not drawn. */
+	 *  surface by this domain. Tracked at every water quality and with reduced motion, because the
+	 *  wading sound follows it (issue #9299): a visual reader checks IsPlayerWadingWakeDrawn too. */
 	const FAcWaterWadingWakeV1& GetPlayerWadingWake() const { return PlayerWadingWake; }
+	/** The quality and motion settings let the wading wake be drawn. */
+	bool IsPlayerWadingWakeDrawn() const { return bPlayerWadingWakeDrawn; }
 
 #if WITH_DEV_AUTOMATION_TESTS
 	void InitializeVisibleHandoffForTesting(UWorld* InWorld, UAcWorldStreamer* InStreamer,
@@ -295,40 +298,22 @@ private:
 	void UnregisterRenditionParticipant();
 
 	void CollectResidentLandblocks(TSet<uint32>& OutLandblocks) const;
-	// bHolding: a loading hold covers the world, so terrain-derived stages go one a pump (#8607).
-	// HoldFocusLandblock: the arrival when known, staged around nearest first; 0 keeps word order.
-	void PumpStaging(const TSet<uint32>& ResidentLandblocks, bool bHolding = false, uint32 HoldFocusLandblock = 0);
+	// HoldFocusLandblock: the arrival when a loading hold covers the world, staged around nearest
+	// first (#8607); 0 keeps word order.
+	void PumpStaging(const TSet<uint32>& ResidentLandblocks, uint32 HoldFocusLandblock = 0);
 	void DrainCompletions();
+	// Copy a landblock's inputs and build its planes and meshes on a worker (#9361).
 	void DispatchLandblock(uint32 Landblock);
-	// Issue #1164: synchronously stage one terrain-derived water region (no ACWT payload: the
-	// binding, planes, and flat sheet all come from the streamer's terrain record). Returns false
-	// with the reason when the landblock cannot take a derived region right now.
-	bool StageTerrainDerivedLandblock(uint32 Landblock, FString& OutError);
+	static void CopyWaterPayload(
+		TConstArrayView<uint8> Acwt, const TAtomic<bool>& Cancelled, FCompletion& Completion);
+	static void BuildWaterBlock(const FAcWaterArtifactGroup& Artifacts,
+		const AcWaterBuild::FTerrain& Terrain, TConstArrayView<bool> HoverVertices, FCompletion& Completion);
 	void PruneWorkerTasks();
 	void CancelAndWait();
 	bool BeginNewStagingGeneration(bool bWorldGone = false);
 	bool ClearStagedLandblocks(bool bWorldGone = false);
 	bool CanReleaseStagedLandblocks();
-	bool PrepareDedicatedSurface(FStagedLandblock& Staged, FString& OutError);
-	// PrepareDedicatedSurface phases: build the one flat sheet of a terrain-derived region, or
-	// one mesh component per ACWT tile, into the already-spawned surface actor.
-	bool PrepareTerrainDerivedDedicatedSurface(
-		FStagedLandblock& Staged, AActor& Actor, USceneComponent& Root,
-		UMaterialInterface& SurfaceMaterial, UMaterialInterface* FarSurfaceMaterial,
-		float Width, float Height, bool bSeaMesh, TConstArrayView<uint8> SurfProximity,
-		TFunctionRef<void(UMaterialInstanceDynamic*)> ConfigureSurfaceMid, FString& OutError);
-	bool PrepareTiledDedicatedSurface(
-		FStagedLandblock& Staged, AActor& Actor, USceneComponent& Root,
-		UMaterialInterface& SurfaceMaterial, UMaterialInterface* FarSurfaceMaterial,
-		float Width, float Height, bool bSeaMesh, TConstArrayView<uint8> SurfProximity,
-		TFunctionRef<void(UMaterialInstanceDynamic*)> ConfigureSurfaceMid, FString& OutError);
-	// Decode one ACWT tile's vertex rows into actor-frame positions, normals, UVs, the hover
-	// guard flags, and the per-vertex base z.
-	void DecodeDedicatedTileVertices(
-		const FAcWaterTilePayload& Tile, const uint8* VertexRows,
-		const FAcWaterTerrainOwnershipBindingV1& Binding, float Width, float Height,
-		TArray<FVector>& OutPositions, TArray<FVector>& OutNormals, TArray<FVector2D>& OutUVs,
-		TArray<bool>& OutHoverVertices, TArray<int32>& OutVertexBaseZcm) const;
+	bool PrepareDedicatedSurface(FStagedLandblock& Staged, AcWaterBuild::FSurface&& Surface, FString& OutError);
 	bool CommitDedicatedSurface(FStagedLandblock& Staged, FString& OutError);
 	bool ReleaseStagedLandblock(FStagedLandblock& Staged, bool bWorldGone = false);
 	bool HandleLandblockLifecycle(const FAcWaterLandblockLifecycleEventV1& Event);
@@ -369,7 +354,7 @@ private:
 	void GatherCreatureWakes(const FAcEnvironmentPresentationState& Environment,
 		const FAcEnvironmentContactFrame& Contacts, TArray<FAcWaterWakeInputV1>& OutWakes) const;
 	// Issue #1581: sample the player body and the waterline over it into PlayerWadingWake.
-	// Runs inside UpdateInteractionField under the same player-wake quality/motion policy.
+	// Runs inside UpdateInteractionField wherever dedicated water is up, drawn or not.
 	void UpdatePlayerWadingWake(const FAcEnvironmentPresentationState& Environment,
 		const FAcEnvironmentContactFrame& Contacts, float Dt, bool bEnabled);
 	// ADR 0031 P4A section 8: the base-boundary underwater pass. Recomputes a per-frame verdict
@@ -508,6 +493,7 @@ private:
 	FAcWaterEnvironmentSeamStatsV1 EnvironmentSeamStats;
 	FAcWaterInteractionFieldV1 InteractionField;
 	FAcWaterWadingWakeV1 PlayerWadingWake;
+	bool bPlayerWadingWakeDrawn = false;
 	FEnvironmentContactDemandLeaseV1 ContactDemandLease;
 	uint64 RainRingOmittedCount = 0;
 	float WaterWakeGate = 0.0f;

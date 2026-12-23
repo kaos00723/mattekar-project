@@ -1,10 +1,14 @@
 #include "AcWorldEntryAssets.h"
 
+#include "AcSeasonAssets.h"
+
 TArray<FSoftObjectPath> AcWorldEntryAssets::Gather()
 {
 	// Grouped by the owner that loads each one on its first in-world tick.
 	static const TCHAR* const Paths[] =
 	{
+		// First in the queue, for opening character creation while the rest loads (AcCharacterPreviewStage loads it there).
+		TEXT("/Game/Mattekar/UI/M_PreviewFigure.M_PreviewFigure"),
 		// UAcWeatherDomain: atmosphere, precipitation rig and horizon fill.
 		TEXT("/Game/Mattekar/Rendition/Sky/M_AcVolumetricCloud.M_AcVolumetricCloud"),
 		TEXT("/Game/Mattekar/Rendition/Sky/M_AcCloudShadows.M_AcCloudShadows"),
@@ -64,11 +68,18 @@ TArray<FSoftObjectPath> AcWorldEntryAssets::Gather()
 		TEXT("/Game/Mattekar/RuntimeContent/Effects/Haze/M_AcRemasteredHaze.M_AcRemasteredHaze"),
 		TEXT("/Game/Mattekar/RuntimeContent/Effects/Fire/M_AcFireBurst.M_AcFireBurst"),
 		TEXT("/Game/Mattekar/RuntimeContent/Effects/Glow/M_AcGlowSphere.M_AcGlowSphere"),
+		TEXT("/Game/Mattekar/RuntimeContent/Effects/Glow/M_AcDarkVolume.M_AcDarkVolume"),
 		TEXT("/Game/Mattekar/RuntimeContent/M_AcRemasteredGeyser.M_AcRemasteredGeyser"),
 		TEXT("/Game/Mattekar/RuntimeContent/M_CreaturePilotPbr.M_CreaturePilotPbr"),
 		TEXT("/Game/Mattekar/RuntimeContent/M_AcBodyDissolve.M_AcBodyDissolve"),
 		TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeContentSurfaceDissolve.M_RuntimeContentSurfaceDissolve"),
 		TEXT("/Game/Mattekar/RuntimeContent/M_CreaturePilotPbrDissolve.M_CreaturePilotPbrDissolve"),
+		// The twins an object fading in or out by view wears (UAcEffectsDomain::FindFrontSurfaceTwin, #9380).
+		TEXT("/Game/Mattekar/RuntimeContent/M_AcBodyDissolveFront.M_AcBodyDissolveFront"),
+		TEXT("/Game/Mattekar/RuntimeContent/M_RuntimeContentSurfaceDissolveFront.M_RuntimeContentSurfaceDissolveFront"),
+		TEXT("/Game/Mattekar/RuntimeContent/M_CreaturePilotPbrDissolveFront.M_CreaturePilotPbrDissolveFront"),
+		// UAcCreaturePilotComponent: the flare a Virindi's crystal draws.
+		TEXT("/Game/Mattekar/RuntimeContent/Effects/Creatures/NS_AcCreatureFlare.NS_AcCreatureFlare"),
 		TEXT("/Game/Mattekar/UI/M_ItemEffectRim.M_ItemEffectRim"),
 		// UAcWorldStreamer: volcanic ash clutter prototypes loaded on the first volcanic block.
 		TEXT("/Game/Mattekar/Rendition/WorldArt/VolcanicAshClutter/SM_VolcanicAshScree0.SM_VolcanicAshScree0"),
@@ -77,6 +88,14 @@ TArray<FSoftObjectPath> AcWorldEntryAssets::Gather()
 		TEXT("/Game/Mattekar/Rendition/WorldArt/VolcanicAshClutter/SM_VolcanicAshScoria1.SM_VolcanicAshScoria1"),
 		TEXT("/Game/Mattekar/Rendition/WorldArt/VolcanicAshClutter/SM_VolcanicAshCrust0.SM_VolcanicAshCrust0"),
 		TEXT("/Game/Mattekar/Rendition/WorldArt/VolcanicAshClutter/SM_VolcanicAshCrust1.SM_VolcanicAshCrust1"),
+		// The finishes silk webs and wall murals wear in a dungeon (IsDungeonFinishPending waits for any other, #9363).
+		TEXT("/Game/Mattekar/Rendition/WorldArt/SilkWebs/M_SilkScreenDungeon.M_SilkScreenDungeon"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/SilkWebs/M_SilkPassageDungeon.M_SilkPassageDungeon"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/WallMurals/MI_dawnDungeon.MI_dawnDungeon"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/WallMurals/MI_guardiansDungeon.MI_guardiansDungeon"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/WallMurals/MI_knotDungeon.MI_knotDungeon"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/WallMurals/MI_treeDungeon.MI_treeDungeon"),
+		TEXT("/Game/Mattekar/Rendition/WorldArt/WallMurals/MI_twinsDungeon.MI_twinsDungeon"),
 		// UAcWaterDomain and UAcFarTerrainDomain.
 		TEXT("/Game/Mattekar/RuntimeContent/Water/M_AcWaterSurface.M_AcWaterSurface"),
 		TEXT("/Game/Mattekar/RuntimeContent/Water/MI_AcWaterSurface_Far.MI_AcWaterSurface_Far"),
@@ -96,6 +115,13 @@ TArray<FSoftObjectPath> AcWorldEntryAssets::Gather()
 		TEXT("/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_BiomeBark_SurfaceLow.MI_BiomeBark_SurfaceLow"),
 		TEXT("/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_BiomeBark_SurfaceHigh.MI_BiomeBark_SurfaceHigh"),
 		TEXT("/Game/Mattekar/Rendition/Biome/P2/SurfaceTiers/MI_BiomeBark_SurfaceUltra.MI_BiomeBark_SurfaceUltra"),
+		// What Winter's first in-world tick wears. The season domain's own preload also brings its trees, at
+		// ordinary priority, and these waited behind them (#9380).
+		AcSeasonAssets::WinterDriftMaterial,
+		AcSeasonAssets::WinterWindowGlowMaterial,
+		AcSeasonAssets::WinterScreenGlowMaterial,
+		AcSeasonAssets::WinterBreathMaterial,
+		AcSeasonAssets::WinterGradeMaterial,
 		// The HUD's menu-bar icons (menu bar, inventory, social, journal and target HUD).
 		TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_Character.T_MenuBar_Character"),
 		TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_Magic.T_MenuBar_Magic"),
@@ -108,6 +134,8 @@ TArray<FSoftObjectPath> AcWorldEntryAssets::Gather()
 		TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_EditHud.T_MenuBar_EditHud"),
 		TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_System.T_MenuBar_System"),
 		TEXT("/Game/Mattekar/UI/MenuBarIcons/T_MenuBar_StancePeace.T_MenuBar_StancePeace"),
+		// The Classic HUD's empty item slot (AcUiClassicArt).
+		TEXT("/Game/Mattekar/UI/ClassicKit/T_ClassicKit_SlotWell.T_ClassicKit_SlotWell"),
 	};
 	TArray<FSoftObjectPath> Result;
 	Result.Reserve(UE_ARRAY_COUNT(Paths));

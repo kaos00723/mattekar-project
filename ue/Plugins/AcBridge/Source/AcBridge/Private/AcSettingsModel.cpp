@@ -430,6 +430,7 @@ FMattekarEngineSettingsValues FMattekarEngineSettingsValues::FromSettings(
 	Values.FrameRateLimit = Settings.GetFrameRateLimit();
 	if (const UMattekarGameUserSettings* MattekarSettings = Cast<UMattekarGameUserSettings>(&Settings))
 	{
+		Values.FrameRateLimit = MattekarSettings->GetForegroundFrameRateLimit();
 		Values.BackgroundFrameRateLimit = MattekarSettings->GetBackgroundFrameRateLimit();
 	}
 	float Normalized = 0.0f;
@@ -458,9 +459,10 @@ void FMattekarEngineSettingsValues::ApplyNonResolution(
 	UGameUserSettings& Settings) const
 {
 	Settings.SetVSyncEnabled(bVSync);
-	Settings.SetFrameRateLimit(FrameRateLimit);
+	Settings.SetFrameRateLimit(FMath::Max(FrameRateLimit, 0.0f));
 	if (UMattekarGameUserSettings* MattekarSettings = Cast<UMattekarGameUserSettings>(&Settings))
 	{
+		MattekarSettings->SetForegroundFrameRateLimit(FrameRateLimit);
 		MattekarSettings->SetBackgroundFrameRateLimit(BackgroundFrameRateLimit);
 	}
 	Settings.SetResolutionScaleValueEx(ResolutionScale);
@@ -491,7 +493,7 @@ void FMattekarEngineSettingsValues::Validate()
 	Resolution.X = FMath::Clamp(Resolution.X, 640, 16384);
 	Resolution.Y = FMath::Clamp(Resolution.Y, 480, 16384);
 	DisplayMode = FMath::Clamp(DisplayMode, 0, 2);
-	FrameRateLimit = MattekarFrameRate::Normalize(FrameRateLimit);
+	FrameRateLimit = MattekarFrameRate::NormalizeForeground(FrameRateLimit);
 	BackgroundFrameRateLimit = MattekarFrameRate::Normalize(BackgroundFrameRateLimit);
 	ResolutionScale = MattekarResolutionScale::Normalize(ResolutionScale);
 	ViewDistanceQuality = FMath::Clamp(ViewDistanceQuality, 0, 3);
@@ -754,7 +756,7 @@ void UAcSettingsModel::SetDefaultsDraft()
 	Draft = FMattekarLocalSettingsValues::FromSettings(*Defaults);
 	DraftEngine = CommittedEngine;
 	DraftEngine.bVSync = false;
-	DraftEngine.FrameRateLimit = 0.0f;
+	DraftEngine.FrameRateLimit = MattekarFrameRate::MatchDisplay;
 	DraftEngine.BackgroundFrameRateLimit = 0.0f;
 	DraftEngine.SetQualityLevel(2);
 	// Defaults are the High tier, including its upscaler quality mode (ADR 0042).

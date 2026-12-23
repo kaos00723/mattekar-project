@@ -1,13 +1,23 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "AcAuthoredPropComponent.h"
+#include "AcDarkChamber.h"
 #include "AcDungeonFeatures.h"
+#include "AcDungeonFrame.h"
 #include "AcDungeonGeneration.h"
 #include "AcDungeonRecipeFamily.h"
 #include "AcEnvCellPatch.h"
+#include "AcHoltburgPresentationComponent.h"
 #include "AcWorldStreamerTypes.h"
 #include "Algo/Reverse.h"
+#include "Components/StaticMeshComponent.h"
 #include "Dom/JsonValue.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
+#include "Materials/Material.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "ProceduralMeshComponent.h"
 
 static constexpr uint32 Plaster = 0x08000374;
@@ -43,6 +53,555 @@ static FAcEnvCell TileCell(uint32 Shape, double X0, double X1, double Height)
 	Cell.Patches.Add(RecipePatch(1, {FVector(X0, -5, Height), FVector(X1, -5, Height), FVector(X1, -5, Height + 3), FVector(X0, -5, Height + 3)},
 		FVector(0, 1, 0)));
 	return Cell;
+}
+
+static void CheckPartialFrame(FAutomationTestBase& Test, const UStaticMeshComponent& Shell)
+{
+	bool bDuplicate = false;
+	bool bOppositePost = false;
+	bool bPlate = false;
+	for (const USceneComponent* Part : Shell.GetAttachChildren())
+	{
+		const FVector Center = Part->GetRelativeLocation();
+		bDuplicate |= FMath::IsNearlyEqual(Center.X, -220., 1.);
+		bOppositePost |= FMath::IsNearlyEqual(Center.X, 220., 1.);
+		bPlate |= FMath::IsNearlyEqual(Center.Z, 268., 1.);
+	}
+	Test.TestFalse(TEXT("The existing post keeps its seat"), bDuplicate);
+	Test.TestTrue(TEXT("The opposite post still fits"), bOppositePost);
+	Test.TestTrue(TEXT("The wall plate can meet the existing post"), bPlate);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcDungeonTimberTest, "AcBridge.Dungeons.Generation.Recipe.PlacedTimber",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcDungeonTimberTest::RunTest(const FString&)
+{
+	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	if (!TestNotNull(TEXT("Shell stand-in"), Cube)) { return false; }
+	const auto Spawn = [&]()
+	{
+		AActor* Actor = World->SpawnActor<AActor>();
+		UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(Actor);
+		Actor->SetRootComponent(Mesh);
+		Mesh->SetStaticMesh(Cube);
+		Mesh->RegisterComponent();
+		return Mesh;
+	};
+	constexpr uint32 Post = 0x02000202;
+	UStaticMeshComponent* Shell = Spawn();
+	const auto PlacePost = [&](UStaticMeshComponent* Room)
+	{
+		UStaticMeshComponent* Source = Spawn();
+		UAcAuthoredPropComponent::Attach(*Source, Post, true, false, 0, Room);
+		return Source->GetOwner()->FindComponentByClass<UAcAuthoredPropComponent>();
+	};
+	UAcAuthoredPropComponent* Timber = PlacePost(Shell);
+	UAcAuthoredPropComponent* Other = PlacePost(Spawn());
+	if (!Timber || !Other) { AddError(TEXT("Missing timber presenters")); return false; }
+	Timber->PrepareAssets();
+	Other->PrepareAssets();
+	FlushAsyncLoading();
+	Timber->Present(.25f, true, false);
+	if (!TestEqual(TEXT("Post streams before its frame"), Timber->Parts.Num(), 1)) { return false; }
+	UMaterialInterface* Original = Timber->Parts[0]->GetMaterial(0);
+	UMaterial* Finish = UMaterial::GetDefaultMaterial(MD_Surface);
+	FAcEnvCell Cell = TileCell(12, -5., 5., 0.);
+	Cell.AcPos = FVector(20., -30., 6.);
+	Cell.AcRot = FQuat(FVector::UpVector, UE_HALF_PI);
+	FAcScenePlacement& Existing = Cell.Statics.AddDefaulted_GetRef();
+	Existing.ModelId = Post;
+	Existing.AcPos = Cell.AcPos + Cell.AcRot.RotateVector(FVector(-2.2, -4.76, 3.));
+	Existing.AcRot = Cell.AcRot * FQuat(FVector::UpVector, UE_HALF_PI);
+	FAcDungeonRecipeKit Kit;
+	FAcDungeonFrameBay& Bay = Kit.FrameBays.AddDefaulted_GetRef();
+	Bay.Shape = Cell.ShapeKey;
+	Bay.Deck = DungeonSlateSurface;
+	Bay.Wall = Plaster;
+	Kit.FrameMember = FSoftObjectPath(Cube);
+	Kit.FrameFinish = FSoftObjectPath(Finish);
+	Kit.BankFinish = FSoftObjectPath(Finish);
+	AcDungeonFrame::Attach(Kit, *Shell, Cell, 0x00010100u, {}, [](uint16) -> const FAcEnvCell* { return nullptr; });
+	CheckPartialFrame(*this, *Shell);
+	Timber->Present(.25f, true, false);
+	Other->Present(.25f, true, false);
+	if (Timber->Parts.Num() != 1 || Other->Parts.Num() != 1) { AddError(TEXT("Missing post")); return false; }
+	TestTrue(TEXT("Only the fitted cell inherits the frame finish"), Timber->Parts[0]->GetMaterial(0) == Finish &&
+		Other->Parts[0]->GetMaterial(0) == Original && Original != Finish);
+	TestTrue(TEXT("Only fitted timber gets architecture ambient"),
+		Timber->Parts[0]->LightingChannels.bChannel1 && !Other->Parts[0]->LightingChannels.bChannel1);
+	Timber->Present(.25f, false, false);
+	TestTrue(TEXT("Classic restores the original post"), Timber->Source->IsVisible() && !Timber->Parts[0]->IsVisible());
+
+	// Two walls under a passage roof, rotated relative to the placed fixtures.
+	FAcEnvCell Bend = TileCell(14, -5., 5., 0.);
+	Bend.AcRot = FQuat(FVector::UpVector, UE_HALF_PI);
+	Bend.Surfaces.Append({1001, 1002});
+	Bend.Patches.SetNum(1);
+	for (uint16 Slot = 1; Slot <= 2; ++Slot)
+	{
+		const double Z = Slot == 1 ? 0. : 1.5;
+		Bend.Patches.Add(RecipePatch(Slot, {FVector(-5,-5,Z), FVector(5,-5,Z),
+			FVector(5,-5,Z+1.5), FVector(-5,-5,Z+1.5)}, FVector::YAxisVector));
+		Bend.Patches.Add(RecipePatch(Slot, {FVector(5,-5,Z), FVector(5,5,Z),
+			FVector(5,5,Z+1.5), FVector(5,-5,Z+1.5)}, -FVector::XAxisVector));
+	}
+	Bend.Patches.Add(RecipePatch(3, {FVector(-5,-5,3), FVector(-5,5,3), FVector(5,5,3), FVector(5,-5,3)}, -FVector::UpVector));
+	Bay.Shape = Bend.ShapeKey;
+	Bay.UpperWall = 1001;
+	Bay.Roof = 1002;
+	struct FFrameCounts
+	{
+		int32 Posts = 0;
+		int32 Crossbeams = 0;
+		int32 Braces = 0;
+		int32 Boards = 0;
+	};
+	const auto CountMembers = [&](const FAcEnvCell& Cut, const FAcEnvCell* Adjacent = nullptr)
+	{
+		UStaticMeshComponent* Passage = Spawn();
+		AcDungeonFrame::Attach(Kit, *Passage, Cut, 0x00010101u, {}, [Adjacent](uint16) { return Adjacent; });
+		const FVector Half = AcDungeonFeatures::Extract(Cut).Bounds.GetExtent() * 100.;
+		FFrameCounts Counts;
+		for (USceneComponent* Part : Passage->GetAttachChildren())
+		{
+			const FVector Center = Part->GetRelativeLocation();
+			if (Part->GetUpVector().Z > .99 && FMath::IsNearlyZero(Center.Z))
+			{
+				++Counts.Boards;
+			}
+			else if (Part->GetUpVector().Z > .95 && Center.Z > 0. && Part->Bounds.GetBox().Min.Z < 20.)
+			{
+				++Counts.Posts;
+			}
+			else if (FMath::Abs(Part->GetUpVector().Z) > .1)
+			{
+				++Counts.Braces;
+				TestTrue(TEXT("Knee clears the player"), Part->Bounds.GetBox().Min.Z > 200.);
+			}
+			else if (Center.Z > 250. && FMath::Abs(Center.X) < Half.X - 30. && FMath::Abs(Center.Y) < Half.Y - 30.)
+			{
+				++Counts.Crossbeams;
+			}
+		}
+		return Counts;
+	};
+	const FFrameCounts Clear = CountMembers(Bend);
+	TestEqual(TEXT("One support under the two meeting plates"), Clear.Posts, 1);
+	TestEqual(TEXT("The crossbeam carries a return to the end wall"), Clear.Crossbeams, 2);
+	Bend.Statics.AddDefaulted_GetRef().AcPos = FVector(5., 4.8, 1.);
+	TestEqual(TEXT("Leave a furnished corner free"), CountMembers(Bend).Posts, 0);
+	Bend.Statics.AddDefaulted_GetRef().AcPos = FVector(0., 4.8, 2.5);
+	TestEqual(TEXT("Keep the main beam when a high fixture blocks the return"), CountMembers(Bend).Crossbeams, 1);
+
+	// A straight cut with a floor-mounted frame under one of the two beam seats.
+	FAcEnvCell Straight = TileCell(14, -1.67, 1.67, 0.);
+	Straight.Surfaces.Append({1001, 1002});
+	Straight.Patches.SetNum(1);
+	for (uint16 Slot = 1; Slot <= 2; ++Slot)
+	{
+		const double Z = Slot == 1 ? 0. : 1.5;
+		for (const double X : {-1.67, 1.67})
+		{
+			Straight.Patches.Add(RecipePatch(Slot, {FVector(X,-5,Z), FVector(X,5,Z),
+				FVector(X,5,Z+1.5), FVector(X,-5,Z+1.5)}, X < 0. ? FVector::XAxisVector : -FVector::XAxisVector));
+		}
+	}
+	Straight.Patches.Add(RecipePatch(3, {FVector(-1.67,-5,3), FVector(-1.67,5,3), FVector(1.67,5,3), FVector(1.67,-5,3)}, -FVector::UpVector));
+	const FFrameCounts Pair = CountMembers(Straight);
+	TestEqual(TEXT("A long cut carries a pair"), Pair.Crossbeams, 2);
+	TestEqual(TEXT("Brace only one of the two spans"), Pair.Braces, 2);
+	TestEqual(TEXT("Keep a short link open"), Pair.Posts, 0);
+	{
+		FAcDungeonRecipeKit Transition = Kit;
+		Transition.EarthThreshold = FSoftObjectPath(Cube);
+		FAcEnvCell Cut = Straight;
+		Cut.AcRot = FQuat(FVector::UpVector, UE_HALF_PI);
+		FAcEnvCellPortal& Mouth = Cut.Portals.AddDefaulted_GetRef();
+		Mouth.OtherCell = 2;
+		Mouth.bHasBounds = true;
+		Mouth.Min = FVector(-1.67, -5., 0.);
+		Mouth.Max = FVector(1.67, -5., 3.);
+		FAcEnvCell Chamber = TileCell(22, -5., 5., 0.);
+		Chamber.AcPos.X = 10.;
+		FAcEnvCellPortal& Return = Chamber.Portals.AddDefaulted_GetRef();
+		Return.OtherCell = 1;
+		Return.bHasBounds = true;
+		Return.Min = FVector(-5., -1.67, 0.);
+		Return.Max = FVector(-5., 1.67, 3.);
+		const auto Fit = [&]()
+		{
+			UStaticMeshComponent* Entry = Spawn();
+			AcDungeonFrame::Attach(Transition, *Entry, Cut, 0x00010102u, {}, [&](uint16) { return &Chamber; });
+			return Entry;
+		};
+		const int32 Plain = Fit()->GetAttachChildren().Num();
+		Chamber.Surfaces[0] = AcDarkChamber::FloorSurface;
+		UStaticMeshComponent* FramedEntry = Fit();
+		TestEqual(TEXT("Rotated earth opening adds a sill, two posts, knees and cap"),
+			FramedEntry->GetAttachChildren().Num(), Plain + 6);
+		UStaticMeshComponent* Refit = Fit();
+		int32 Posts = 0;
+		for (int32 Index = 0; Index < FramedEntry->GetAttachChildren().Num(); ++Index)
+		{
+			const USceneComponent* Part = FramedEntry->GetChildComponent(Index);
+			const USceneComponent* Repeat = Refit->GetChildComponent(Index);
+			TestTrue(TEXT("Timber seats survive regeneration"),
+				Repeat && Repeat->GetRelativeTransform().Equals(Part->GetRelativeTransform()));
+			const FVector Center = Part->GetRelativeLocation();
+			if (Center.Y > 495. && Center.Z > 20. && Part->GetUpVector().Z > .99)
+			{
+				++Posts;
+				TestTrue(TEXT("Jamb feet splay away from the passage"),
+					Center.X * Part->GetUpVector().X < 0. && FMath::Abs(Center.X) > 167.);
+			}
+		}
+		TestEqual(TEXT("Both jambs carry the cap"), Posts, 2);
+		Chamber.Statics.AddDefaulted_GetRef().AcPos = FVector(5.2, 1.72, 1.5);
+		const UStaticMeshComponent* Furnished = Fit();
+		TestEqual(TEXT("Room fixture reserves the timber"), Furnished->GetAttachChildren().Num(), Plain + 1);
+		TestTrue(TEXT("Dirt faces out of the cut and remains visual only"),
+			Furnished->GetAttachChildren().ContainsByPredicate([](const USceneComponent* Part)
+			{
+				const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Part);
+				return Mesh && Part->GetRelativeLocation().Equals(FVector(0., 500., 0.), .01) &&
+					Part->GetForwardVector().Equals(FVector::YAxisVector, .001) &&
+					Mesh->GetCollisionEnabled() == ECollisionEnabled::NoCollision;
+			}));
+		Chamber.AcPos.Z += .25;
+		TestEqual(TEXT("Do not bridge a step"), Fit()->GetAttachChildren().Num(), Plain);
+	}
+	FAcEnvCell Run = Straight;
+	Run.Portals.AddDefaulted_GetRef().OtherCell = 1;
+	Run.AcPos.Y = 10.;
+	TestEqual(TEXT("Two uprights under the braced span"), CountMembers(Run, &Straight).Posts, 2);
+	{
+		FAcDungeonRecipeKit Worn = Kit;
+		Worn.BrokenTimber = FSoftObjectPath(Cube);
+		const auto HasBreak = [&](const FAcEnvCell& Passage)
+		{
+			UStaticMeshComponent* Lining = Spawn();
+			AcDungeonFrame::Attach(Worn, *Lining, Passage, 0x00010103u, {}, [&](uint16) { return &Straight; });
+			int32 Fragments = 0;
+			int32 Ties = 0;
+			for (const USceneComponent* Part : Lining->GetAttachChildren())
+			{
+				const FVector Center = Part->GetRelativeLocation();
+				if (Center.Z < 240. || FMath::Abs(Part->GetUpVector().X) < .92) { continue; }
+				if (Part->GetRelativeScale3D().Z > 3.)
+				{
+					++Ties;
+					continue;
+				}
+				++Fragments;
+				TestTrue(TEXT("Snapped ends stay overhead"), Part->Bounds.GetBox().Min.Z > 210.);
+				TestTrue(TEXT("Each fragment still rests on a wall plate"),
+					FMath::Abs(Center.X) + Part->Bounds.BoxExtent.X >= 166.);
+			}
+			TestTrue(TEXT("Only the spare crossbar can fail"),
+				(Ties == 2 && Fragments == 0) || (Ties == 1 && Fragments == 2));
+			return Fragments > 0;
+		};
+		FAcEnvCell Passage = Run;
+		bool bFoundBreak = false;
+		for (int32 Index = 0; Index < 12 && !bFoundBreak; ++Index)
+		{
+			Passage.AcPos.Y = Index * 10.;
+			bFoundBreak = HasBreak(Passage);
+		}
+		TestTrue(TEXT("A weathered run has a failed tie"), bFoundBreak);
+		TestTrue(TEXT("The same tie fails on reload"), HasBreak(Passage));
+		Passage.AcPos.Y += 10.;
+		TestFalse(TEXT("The neighbouring span stays whole"), HasBreak(Passage));
+	}
+	Kit.RetainingBoards = FSoftObjectPath(Cube);
+	FAcScenePlacement& Lamp = Run.Statics.AddDefaulted_GetRef();
+	Lamp.ModelId = 0x020001E5;
+	Lamp.AcPos = FVector(1.5, 10., 1.5);
+	TestEqual(TEXT("Back just the upright opposite the torch"), CountMembers(Run, &Straight).Boards, 1);
+	Run.Statics.AddDefaulted_GetRef().AcPos = FVector(-1.5, 9., 1.);
+	TestEqual(TEXT("Reserve the board end for a fixture"), CountMembers(Run, &Straight).Boards, 0);
+	Run.Statics.Reset();
+	Run.AcPos.Y = 0.;
+	TestEqual(TEXT("Single shore between paired spans"), CountMembers(Run, &Straight).Posts, 1);
+	FAcScenePlacement& Across = Run.Statics.AddDefaulted_GetRef();
+	Across.ModelId = 0x020001E5;
+	Across.AcPos = FVector(1.5, 0., 1.5);
+	TestEqual(TEXT("Back a lit single shore"), CountMembers(Run, &Straight).Boards, 1);
+	Run.Statics.Reset();
+	Run.AcRot = FQuat(FVector::UpVector, UE_PI);
+	FAcScenePlacement& Torch = Run.Statics.AddDefaulted_GetRef();
+	Torch.ModelId = 0x020001F6;
+	Torch.AcPos = FVector(-1.50, -1.97, 1.50);
+	TestEqual(TEXT("A torch reserves the same wall in a reversed cut"), CountMembers(Run, &Straight).Posts, 0);
+	FAcScenePlacement& Frame = Straight.Statics.AddDefaulted_GetRef();
+	Frame.AcPos = FVector(1.50, -1.97, 1.50);
+	Frame.ModelId = 0x020001F6;
+	TestEqual(TEXT("A low torch reserves its end of the beam"), CountMembers(Straight).Braces, 1);
+	Frame.AcPos = FVector(0., 2.03, 0.);
+	Frame.ModelId = 0x020001E7;
+	const FFrameCounts Framed = CountMembers(Straight);
+	TestEqual(TEXT("Span between frames instead of doubling the header"), Framed.Crossbeams, 1);
+	TestEqual(TEXT("Leave the single span free of braces"), Framed.Braces, 0);
+	Frame.ModelId = 0x010009C8;
+	Frame.AcPos = FVector(0., 1.97, 2.80);
+	FAcScenePlacement& Second = Straight.Statics.AddDefaulted_GetRef();
+	Second.ModelId = 0x010009C8;
+	Second.AcPos = FVector(0., -1.97, 2.80);
+	Straight.AcRot = FQuat(FVector::UpVector, UE_PI);
+	const FFrameCounts Placed = CountMembers(Straight);
+	TestEqual(TEXT("Do not double the placed beams"), Placed.Crossbeams, 0);
+	TestEqual(TEXT("Brace the placed pair in a rotated cut"), Placed.Braces, 2);
+	UStaticMeshComponent* Hall = Spawn();
+	UStaticMeshComponent* Early = Spawn();
+	UStaticMeshComponent* Late = Spawn();
+	UStaticMeshComponent* Door = Spawn();
+	Kit.PassageDoorFrame = FSoftObjectPath(Cube);
+	Straight.Statics.AddDefaulted_GetRef().ModelId = 0x020001E7;
+	UAcDungeonFrameFinish::BindSupport(*Hall, *Door, 0x020001E7);
+	TestFalse(TEXT("Unfitted door stays native"), UAcHoltburgPresentationComponent::ReplacesSource(*Door));
+	UAcDungeonFrameFinish::BindSupport(*Hall, *Early, 0x010009C8);
+	TestFalse(TEXT("An unfitted hall keeps its native beam"), UAcHoltburgPresentationComponent::ReplacesSource(*Early));
+	AcDungeonFrame::Attach(Kit, *Hall, Straight, 0x00010104u, {}, [](uint16) -> const FAcEnvCell* { return nullptr; });
+	UAcDungeonFrameFinish::BindSupport(*Hall, *Late, 0x010009C8);
+	TestTrue(TEXT("Fitted door replaces the native surround"), UAcHoltburgPresentationComponent::ReplacesSource(*Door));
+	if (!TestEqual(TEXT("One surround"), Door->GetAttachChildren().Num(), 1)) { return false; }
+	const UStaticMeshComponent* Surround = Cast<UStaticMeshComponent>(Door->GetAttachChildren()[0]);
+	TestTrue(TEXT("Surround retains the retail pivot and uses the passage finish"), Surround &&
+		Surround->GetRelativeTransform().Equals(FTransform::Identity) && Surround->GetMaterial(0) == Finish);
+	for (UStaticMeshComponent* Beam : {Early, Late})
+	{
+		TestTrue(TEXT("Placed beam replaced in either stream order"), UAcHoltburgPresentationComponent::ReplacesSource(*Beam));
+		if (!TestEqual(TEXT("One replacement per placement"), Beam->GetAttachChildren().Num(), 1)) { return false; }
+		const UStaticMeshComponent* Replacement = Cast<UStaticMeshComponent>(Beam->GetAttachChildren()[0]);
+		TestTrue(TEXT("Placed beams use the frame finish and lighting"), Replacement &&
+			Replacement->GetMaterial(0) == Finish && Replacement->LightingChannels.bChannel1);
+	}
+
+	// Drop six metres. The lower end's upper course lies below the cell origin.
+	FAcEnvCell Ramp = Straight;
+	Ramp.Statics.Reset();
+	for (FAcEnvCellPatch& Patch : Ramp.Patches)
+	{
+		const FVector Along = AcEnvCellPatch::Along(Patch.Normal);
+		const FVector Up = Patch.Normal.Cross(Along);
+		TArray<FVector> Points;
+		for (const FVector2D& Point : Patch.Outline)
+		{
+			FVector Position = Patch.Normal * Patch.Distance + Along * Point.X + Up * Point.Y;
+			Position.Z += .6 * Position.Y - 3.;
+			Points.Add(Position);
+		}
+		Patch = RecipePatch(Patch.Slot, MoveTemp(Points), Patch.Normal);
+	}
+	// A straight bordering a flight is also a continuation, even when
+	// the next flat cut is beyond a bend.
+	Ramp.ShapeKey = 15;
+	FAcDungeonFrameBay Flight = Bay;
+	Flight.Shape = Ramp.ShapeKey;
+	Kit.FrameBays.Add(Flight);
+	Run.Statics.Reset();
+	TestEqual(TEXT("Resume supports after a flight"), CountMembers(Run, &Ramp).Posts, 1);
+	UStaticMeshComponent* Descent = Spawn();
+	AcDungeonFrame::Attach(Kit, *Descent, Ramp, 0x00010105u, {}, [](uint16) -> const FAcEnvCell* { return nullptr; });
+	TestEqual(TEXT("Two rails, two ties, boards and one shore"), Descent->GetAttachChildren().Num(), 6);
+	int32 Repairs = 0;
+	for (const USceneComponent* Part : Descent->GetAttachChildren())
+	{
+		const FVector Center = Part->GetRelativeLocation();
+		const double Height = Center.Z + .6 * Center.Y + 300.;
+		if (Height < 200.)
+		{
+			if (Height < 10.)
+			{
+				++Repairs;
+				TestTrue(TEXT("Board edges track the grade"), Part->GetUpVector().Equals(FVector(0., .6, 1.).GetSafeNormal(), .001));
+			}
+			else { TestTrue(TEXT("Slope shore stays plumb"), Part->GetUpVector().Z > .999); }
+			continue;
+		}
+		const double Depth = -.6 * Center.Y - Center.Z;
+		TestTrue(TEXT("Timber follows the sloping roof"), Depth > 9. && Depth < 18.);
+	}
+	TestEqual(TEXT("One uphill repair"), Repairs, 1);
+	Kit.RampCleats = FSoftObjectPath(Cube);
+	Ramp.Statics.AddDefaulted_GetRef().AcPos = Ramp.AcPos + Ramp.AcRot.RotateVector(FVector(-1.6, 1.97, -.7));
+	UStaticMeshComponent* Occupied = Spawn();
+	AcDungeonFrame::Attach(Kit, *Occupied, Ramp, 0x00010106u, {}, [](uint16) -> const FAcEnvCell* { return nullptr; });
+	TestEqual(TEXT("Clear the repair and shore but keep the floor cleats"), Occupied->GetAttachChildren().Num(), 5);
+	int32 Treads = 0;
+	for (USceneComponent* Part : Occupied->GetAttachChildren())
+	{
+		if (!Part->GetRelativeLocation().Equals(FVector(0., 0., -300.), .01)) { continue; }
+		++Treads;
+		const FTransform CleatFrame = Part->GetRelativeTransform();
+		const double HalfLength = FMath::Sqrt(500. * 500. + 300. * 300.);
+		TestTrue(TEXT("Cleats meet the upper landing"), CleatFrame.TransformPosition(FVector(0., -HalfLength, 0.)).Equals(
+			FVector(0., -500., 0.), .01));
+		TestTrue(TEXT("Cleats meet the lower landing"), CleatFrame.TransformPosition(FVector(0., HalfLength, 0.)).Equals(
+			FVector(0., 500., -600.), .01));
+		const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Part);
+		TestTrue(TEXT("Cleats leave the walking plane and camera to retail"), Mesh &&
+			Mesh->GetCollisionEnabled() == ECollisionEnabled::NoCollision && !Mesh->CanEverAffectNavigation());
+	}
+	TestEqual(TEXT("One set of cleats per flight"), Treads, 1);
+	Kit.BankScree = FSoftObjectPath(Cube);
+	UStaticMeshComponent* Banked = Spawn();
+	AcDungeonFrame::Attach(Kit, *Banked, Ramp, 0x00010107u, {}, [](uint16) -> const FAcEnvCell* { return nullptr; });
+	bool bLeftBank = false;
+	bool bRightBank = false;
+	for (const USceneComponent* Part : Banked->GetAttachChildren())
+	{
+		const FVector Foot = Part->GetRelativeLocation();
+		if (FMath::Abs(Foot.X) < 100. || FMath::Abs(Foot.Z + .6 * Foot.Y + 300.) > .01) { continue; }
+		bLeftBank |= Foot.X < 0.;
+		bRightBank |= Foot.X > 0.;
+		const double End = FMath::Abs(Foot.Y) + Part->GetRelativeScale3D().Y * 100. * Part->GetUpVector().Z;
+		TestTrue(TEXT("Bank ends before the landing"), End < 500.);
+		TestTrue(TEXT("Deposit follows grade and faces into the cut"),
+			Part->GetUpVector().Equals(FVector(0., .6, 1.).GetSafeNormal(), .001) &&
+			Foot.X * Part->GetForwardVector().X < 0.);
+		const UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Part);
+		TestTrue(TEXT("Loose soil cannot obstruct camera or movement"), Mesh &&
+			Mesh->GetCollisionEnabled() == ECollisionEnabled::NoCollision && !Mesh->CanEverAffectNavigation());
+	}
+	TestTrue(TEXT("Both banks receive loose earth"), bLeftBank && bRightBank);
+	Swap(Ramp.Surfaces[1], Ramp.Surfaces[2]);
+	TestFalse(TEXT("Reject swapped courses even on a slope"), Flight.Matches(Ramp));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcDungeonLintelTest, "AcBridge.Dungeons.Generation.Recipe.Lintel",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcDungeonLintelTest::RunTest(const FString&)
+{
+	FAcEnvCell Cell;
+	Cell.AcPos = FVector(50., -50., 0.);
+	Cell.AcRot = FQuat(FVector::UpVector, UE_DOUBLE_PI);
+	AcDungeonFeatures::FOpening Door;
+	Door.JambA = FVector(1.67, 5., 0.);
+	Door.JambB = FVector(-1.67, 5., 0.);
+	Door.Inward = FVector2D(0., -1.);
+	Door.Max.Z = 3.;
+	FAcScenePlacement& Mount = Cell.Statics.AddDefaulted_GetRef();
+	Mount.AcPos = FVector(49.95, -54.885, 3.424);
+	TestTrue(TEXT("Recess the rotated doorway beam behind the shield"),
+		FMath::IsNearlyEqual(AcDungeonFrame::LintelDepth(Cell, Door, .22), .115, .0001));
+	Mount.AcPos.Y = -55.;
+	TestEqual(TEXT("Skip a beam under a flush hanging"), AcDungeonFrame::LintelDepth(Cell, Door, .22), 0.);
+	Mount.AcPos.X = 53.;
+	TestEqual(TEXT("Keep depth beside the hanging"), AcDungeonFrame::LintelDepth(Cell, Door, .22), .22);
+	Mount.AcPos = FVector(50., -54.9, 1.5);
+	TestEqual(TEXT("Ignore props below the head"), AcDungeonFrame::LintelDepth(Cell, Door, .13), .13);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcDungeonFrameTest, "AcBridge.Dungeons.Generation.Recipe.Frame",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcDungeonFrameTest::RunTest(const FString&)
+{
+	FAcDungeonFrameBay Bay;
+	Bay.Shape = 12;
+	Bay.Wall = Plaster;
+	Bay.Deck = DungeonSlateSurface;
+	FAcEnvCell Cell = TileCell(12, -5., 5., 0.);
+	TestTrue(TEXT("Wall and level deck"), Bay.Matches(Cell));
+	Cell.Surfaces.Add(Plaster);
+	Cell.Surfaces[1] = DungeonSlateSurface;
+	TestFalse(TEXT("An unused wall binding cannot claim another finish"), Bay.Matches(Cell));
+	Cell.Patches[1].Slot = 2;
+	TestTrue(TEXT("Read drawn slots even when reordered"), Bay.Matches(Cell));
+	Bay.bUpper = true;
+	TestFalse(TEXT("An upper frame needs a ceiling"), Bay.Matches(Cell));
+	Bay.bUpper = false;
+	Bay.bFlatRoof = true;
+	FAcDungeonRecipeKit Kit;
+	Kit.FrameBays.Add(Bay);
+	Bay.bUpper = true;
+	Bay.Shape = 13;
+	Bay.Wall = 0;
+	Kit.FrameBays.Add(Bay);
+	FAcEnvCell Lid;
+	Lid.ShapeKey = 13;
+	Lid.Surfaces.Add(DungeonSlateSurface);
+	Lid.Patches.Add(RecipePatch(0, {FVector(-5, -5, 0), FVector(-5, 5, 0), FVector(5, 5, 0)}, -FVector::UpVector));
+	FAcEnvCellPortal& Above = Cell.Portals.AddDefaulted_GetRef();
+	Above.bHasBounds = true;
+	Above.Min = FVector(-5, -5, 3);
+	Above.Max = FVector(5, 5, 3);
+	Above.OtherCell = 13;
+	FAcEnvCellPortal& Below = Lid.Portals.AddDefaulted_GetRef();
+	Below.bHasBounds = true;
+	Below.Min = FVector(-5, -5, 0);
+	Below.Max = FVector(5, 5, 0);
+	Below.OtherCell = 12;
+	const auto Find = [&](uint16 Index) -> const FAcEnvCell* { return Index == 12 ? &Cell : &Lid; };
+	TestTrue(TEXT("Gallery floor and separate ceiling"), AcDungeonFrame::MatchesStack(Kit, Cell, Find));
+	TestTrue(TEXT("Lid over gallery"), AcDungeonFrame::MatchesStack(Kit, Lid, Find));
+	Lid.Surfaces[0] = Plaster;
+	TestFalse(TEXT("Other roof finish leaves floor native"), AcDungeonFrame::MatchesStack(Kit, Cell, Find));
+	Lid.Surfaces[0] = DungeonSlateSurface;
+	Cell.Surfaces[2] = DungeonSlateSurface;
+	TestFalse(TEXT("Shared lid outside gallery stays native"), AcDungeonFrame::MatchesStack(Kit, Lid, Find));
+
+	FAcDungeonFrameBay& Interior = Kit.FrameBays.AddDefaulted_GetRef();
+	Interior.Shape = 14;
+	Interior.Deck = DungeonSlateSurface;
+	Interior.bFlatRoof = true;
+	Cell.ShapeKey = Interior.Shape;
+	TestFalse(TEXT("A centre bay cannot swallow a vertical wall"), Interior.Matches(Cell));
+	Cell.Patches.SetNum(1);
+	TestTrue(TEXT("An open deck uses the paired gallery roof"), AcDungeonFrame::MatchesStack(Kit, Cell, Find));
+	Lid.Patches.Add(RecipePatch(0, {FVector(-5, -5, 0), FVector(5, -5, 0), FVector(4, -4, 1)},
+		FVector(0., 1., -1.).GetSafeNormal()));
+	TestTrue(TEXT("A recessed lid carries its sloped return"), AcDungeonFrame::MatchesStack(Kit, Lid, Find));
+	Lid.Surfaces.Add(Plaster);
+	Lid.Patches.Last().Slot = 1;
+	TestFalse(TEXT("A mixed cap leaves the open deck alone"), AcDungeonFrame::MatchesStack(Kit, Cell, Find));
+	TestFalse(TEXT("A mixed cap stays native too"), AcDungeonFrame::MatchesStack(Kit, Lid, Find));
+
+	FAcDungeonFrameBay Passage;
+	Passage.Shape = 14;
+	Passage.Deck = DungeonSlateSurface;
+	Passage.Wall = Plaster;
+	Passage.UpperWall = 1001;
+	Passage.Roof = 1002;
+	FAcEnvCell Cut = TileCell(14, -1., 1., 0.);
+	Cut.Surfaces.Append({1001, 1002});
+	Cut.Patches[1] = RecipePatch(1, {FVector(-1,-5,0), FVector(1,-5,0), FVector(1,-5,1.5)}, FVector::YAxisVector);
+	Cut.Patches.Add(RecipePatch(2, {FVector(-1,-5,1.5), FVector(1,-5,1.5), FVector(1,-5,3)}, FVector::YAxisVector));
+	TestFalse(TEXT("A passage needs its own roof"), Passage.Matches(Cut));
+	Cut.Patches.Add(RecipePatch(3, {FVector(-1,-5,3), FVector(-1,5,3), FVector(1,5,3)}, -FVector::UpVector));
+	TestTrue(TEXT("Both exposed courses under the mine roof"), Passage.Matches(Cut));
+	Kit.FrameBays.Add(Passage);
+	Cut.Portals.AddDefaulted_GetRef().OtherCell = 15;
+	FAcEnvCell Return = Cut;
+	Return.Portals[0].OtherCell = 14;
+	Return.AcRot = FQuat(FVector::UpVector, -UE_HALF_PI);
+	Return.AcPos = FVector(6., -6., 0.);
+	const auto Neighbor = [&](uint16 Id) { return Id == 15 ? &Return : &Cut; };
+	const AcDungeonFeatures::FShapeFeatures Shape = AcDungeonFeatures::Extract(Cut);
+	const auto Corners = [&]() { return AcDungeonFrame::PassageCorners(Kit, Cut, Shape, Neighbor); };
+	const TArray<FTransform> Turns = Corners();
+	if (TestEqual(TEXT("One exposed turn across rotated cells"), Turns.Num(), 1))
+	{
+		TestTrue(TEXT("At the wall end in UE cm"), Turns[0].GetLocation().Equals(FVector(100., 500., 0.), .01));
+		TestTrue(TEXT("Second face looks down the first run"), Turns[0].GetUnitAxis(EAxis::Y).Equals(FVector::XAxisVector, .001));
+	}
+	TestTrue(TEXT("Other cell does not double dress"), AcDungeonFrame::PassageCorners(Kit, Return, Shape, Neighbor).IsEmpty());
+	Return.AcRot = FQuat::Identity;
+	Return.AcPos = FVector(2., 0., 0.);
+	TestTrue(TEXT("Straight continuation stays open"), Corners().IsEmpty());
+	Return.AcRot = FQuat(FVector::UpVector, UE_HALF_PI);
+	Return.AcPos = FVector(-4., -4., 0.);
+	TestTrue(TEXT("Inside turn stays bare"), Corners().IsEmpty());
+	Cut.Surfaces.Swap(1, 2);
+	TestFalse(TEXT("Inverted wall finishes stay native"), Passage.Matches(Cut));
+	return true;
 }
 
 // A 10 x 10 m donor floor (UE cm, one material, at height 0) of four quads, and a 100 cm strip of one face.

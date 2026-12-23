@@ -18,12 +18,14 @@ namespace AcSeaSurfaceMesh
 	// The water section's box is the flat base sheet, below the displaced surface the previous frame
 	// wrote to depth. An occlusion query on that box then fails against the sheet's own crests, so the
 	// tile drops out every other frame or so (#8140). Pad it to cover the displacement.
-	void PadWaveBounds(UProceduralMeshComponent& Mesh);
+	void PadWaveBounds(FProcMeshSection& Water);
+
+	/** Give Mesh a section without copying its arrays, which SetProcMeshSection does. */
+	void SetSection(UProceduralMeshComponent& Mesh, int32 Index, FProcMeshSection&& Section);
 
 	void BuildSpraySection(const FProcMeshSection& Water, TConstArrayView<uint8> SurfProximity,
 		FProcMeshSection& OutSection);
-	void AddSpray(UProceduralMeshComponent& Mesh, UMaterialInstanceDynamic& Surface,
-		TConstArrayView<uint8> SurfProximity);
+	void AddSpray(UProceduralMeshComponent& Mesh, UMaterialInstanceDynamic& Surface, FProcMeshSection&& Spray);
 
 	// Positions and UVs are local to one ownership rectangle. UVs run south to north.
 	void Subdivide(TArray<FVector>& InOutPositions, TArray<FVector>& InOutNormals,

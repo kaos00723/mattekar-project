@@ -184,8 +184,6 @@ bool FAcNativeDecalSalvageUnansweredTest::RunTest(const FString&)
 	// but not for the rest of the session. An answer to one plugin salvage does not end the wait for the other.
 	Access::SalvageInbound(*Worker, {0xF7B0, Access::Player, PlacementSequence, 0x02B4, 18, 0, 1,
 		58, 0, 0x40140000, 2, 0});
-	TestTrue(TEXT("Rynth waits for the other plugin salvage too"),
-		Access::RynthSalvage(*Worker, Tool, First, 7.0) == AcCore::RynthLink::EActionStatus::Busy);
 	Access::PumpGameplay(*Worker, 30.0);
 	FString Reason;
 	TestFalse(TEXT("the player waits while the plugin's answer may still arrive"),

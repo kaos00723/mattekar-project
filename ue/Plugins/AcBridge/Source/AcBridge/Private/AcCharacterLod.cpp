@@ -1,10 +1,12 @@
 #include "AcCharacterLod.h"
 #include "MattekarPlayerSettings.h"
 #include "Algo/StableSort.h"
+#include "Animation/Skeleton.h"
 #include "Dom/JsonObject.h"
 #include "Engine/SkeletalMesh.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "UObject/Package.h"
 
 /** The comfort threshold below which a creature drops to coarser level Index + 1: the table, then for a level past
  *  it the last threshold halved again for each step. */
@@ -19,6 +21,13 @@ static double AcLodComfortThreshold(int32 Index)
 USkeletalMesh* AcCharacterLod::BuildMesh(const FAcRuntimeSkeletalMeshData& Detail, TConstArrayView<FAcRuntimeSkeletalMeshData> Coarser,
 	const FAcCharacterLodRule& Rule, TConstArrayView<UMaterialInterface*> Materials, USkeleton* Skeleton, FString& OutError)
 {
+	const TSharedPtr<FAcRuntimeSkeletalPrepared> Prepared = PrepareMesh(Detail, Coarser, Rule, OutError);
+	return Prepared ? BuildPreparedMesh(Detail, *Prepared, Materials, Skeleton, OutError) : nullptr;
+}
+
+TSharedPtr<FAcRuntimeSkeletalPrepared> AcCharacterLod::PrepareMesh(const FAcRuntimeSkeletalMeshData& Detail,
+	TConstArrayView<FAcRuntimeSkeletalMeshData> Coarser, const FAcCharacterLodRule& Rule, FString& OutError)
+{
 	// The engine's own pick (outside a world the crowd budget runs in) uses the same thresholds, each the finer of the
 	// comfort table and the level's measured floor, and each below the last as the builder requires.
 	TArray<FAcRuntimeSkeletalMeshLod> Levels;
@@ -31,12 +40,17 @@ USkeletalMesh* AcCharacterLod::BuildMesh(const FAcRuntimeSkeletalMeshData& Detai
 		Previous = ScreenSize;
 		Levels.Add({&Coarser[Level], static_cast<float>(ScreenSize)});
 	}
-	USkeleton* Built = nullptr;
-	USkeletalMesh* Mesh = Skeleton ? FAcRuntimeSkeletalMesh::BuildWithSkeleton(Detail, Levels, Materials, *Skeleton, OutError)
-		: FAcRuntimeSkeletalMesh::Build(Detail, Levels, Materials, Built, OutError);
+	return FAcRuntimeSkeletalMesh::Prepare(Detail, Levels, OutError);
+}
+
+USkeletalMesh* AcCharacterLod::BuildPreparedMesh(const FAcRuntimeSkeletalMeshData& Detail, FAcRuntimeSkeletalPrepared& Prepared,
+	TConstArrayView<UMaterialInterface*> Materials, USkeleton* Skeleton, FString& OutError)
+{
+	USkeleton* Drawn = Skeleton ? Skeleton : NewObject<USkeleton>(GetTransientPackage(), NAME_None, RF_Transient);
+	USkeletalMesh* Mesh = FAcRuntimeSkeletalMesh::BuildPrepared(Detail, Prepared, Materials, *Drawn, OutError);
 	if (Mesh)
 	{
-		Mesh->SetRayTracingMinLOD(FMath::Min(RayTracingMinLevel, Levels.Num()));
+		Mesh->SetRayTracingMinLOD(FMath::Min(RayTracingMinLevel, Mesh->GetLODNum() - 1));
 	}
 	return Mesh;
 }

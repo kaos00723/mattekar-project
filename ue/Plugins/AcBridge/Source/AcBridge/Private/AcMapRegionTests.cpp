@@ -1,4 +1,5 @@
 #include "MattekarMapSubsystem.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -26,7 +27,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMapShippedCatalogRegionsTest,
 bool FAcMapShippedCatalogRegionsTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	const FString ScratchDir = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("MapRegionTests"),
+	const FString ScratchDir = FPaths::Combine(AcTestScratch::Dir(), TEXT("MapRegionTests"),
 		FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT
 	{

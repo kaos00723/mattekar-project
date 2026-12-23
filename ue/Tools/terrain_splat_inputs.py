@@ -82,6 +82,8 @@ class SplatLayers(NamedTuple):
     ground: unreal.MaterialExpression
     blend_road: Callable[[unreal.MaterialExpression],
                          tuple[unreal.MaterialExpression, unreal.MaterialExpression]]
+    terrain_arr_obj: unreal.MaterialExpression
+    enhance_strength: unreal.MaterialExpression
 
 
 def build_splat_layers(mat, array_asset, idx_default, wt_default, mpc_obj):
@@ -255,6 +257,101 @@ def build_splat_layers(mat, array_asset, idx_default, wt_default, mpc_obj):
     road_s = array_sample(road_idx, 300)
     snow_s = array_sample(snow_idx, 420)
 
+    # Issue #8996: reuse the single TerrainArray SRV via a TextureObjectParameter sampled through
+    # View.MaterialTextureBilinearWrapedSampler (zero extra SRVs, zero extra material samplers)
+    # for dual-scale anti-tiling and downstream 3D triplanar cliffs. Default strength is 0 so
+    # Classic / Original View stays bit-for-bit identical; Remastered enables it at runtime.
+    enhancement_include = "/Plugin/AcBridge/Private/AcTerrainEnhancement.ush"
+    terrain_arr_obj = _expr(mat, unreal.MaterialExpressionTextureObjectParameter, -560, -460)
+    terrain_arr_obj.set_editor_property("parameter_name", "TerrainArray")
+    terrain_arr_obj.set_editor_property("texture", array_asset)
+    terrain_arr_obj.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+
+    enhance_strength = _expr(mat, unreal.MaterialExpressionScalarParameter, -560, -560)
+    enhance_strength.set_editor_property("parameter_name", "TerrainEnhancementStrength")
+    enhance_strength.set_editor_property("default_value", 0.0)
+    anti_tile_strength = _expr(mat, unreal.MaterialExpressionScalarParameter, -420, -560)
+    anti_tile_strength.set_editor_property("parameter_name", "TerrainAntiTileStrength")
+    anti_tile_strength.set_editor_property("default_value", 1.0)
+    edge_warp_strength = _expr(mat, unreal.MaterialExpressionScalarParameter, -280, -560)
+    edge_warp_strength.set_editor_property("parameter_name", "TerrainEdgeWarpStrength")
+    edge_warp_strength.set_editor_property("default_value", 1.0)
+    enhance_depth = _expr(mat, unreal.MaterialExpressionPixelDepth, -560, -380)
+
+    anti_tile = _expr(mat, unreal.MaterialExpressionCustom, -140, -240)
+    anti_tile.set_editor_property("description", "Stochastic hex terrain anti-tiling (#8996)")
+    anti_tile.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    anti_tile.set_editor_property("include_file_paths", [enhancement_include])
+    anti_tile_over_out = unreal.CustomOutput()
+    anti_tile_over_out.set_editor_property("output_name", "OverOut")
+    anti_tile_over_out.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    anti_tile.set_editor_property("additional_outputs", [anti_tile_over_out])
+    anti_tile_inputs = []
+    for input_name in ("TerrainArray", "UV", "AbsXY", "PixelDepth", "BaseType", "OverType",
+                       "WtR", "BaseIn", "OverIn", "Enhance", "AntiTile"):
+        ci = unreal.CustomInput()
+        ci.set_editor_property("input_name", input_name)
+        anti_tile_inputs.append(ci)
+    anti_tile.set_editor_property("inputs", anti_tile_inputs)
+    anti_tile.set_editor_property("code", """
+float2 UVdx = ddx(UV);
+float2 UVdy = ddy(UV);
+float3 BaseOut, OverTmp;
+AcTerrainEvaluateAntiTile(
+    TerrainArray, View.MaterialTextureBilinearWrapedSampler,
+    UV, UVdx, UVdy, LWCAbsXY, PixelDepth,
+    BaseType, OverType, WtR, BaseIn, OverIn,
+    Enhance, AntiTile, BaseOut, OverTmp);
+OverOut = OverTmp;
+return BaseOut;
+""")
+    for src, pin, dst in (
+            (terrain_arr_obj, "", "TerrainArray"),
+            (uv, "", "UV"),
+            (wmask, "", "AbsXY"),
+            (enhance_depth, "", "PixelDepth"),
+            (base_idx, "", "BaseType"),
+            (over_idx, "", "OverType"),
+            (wt_r, "", "WtR"),
+            (base_s, "RGB", "BaseIn"),
+            (over_s, "RGB", "OverIn"),
+            (enhance_strength, "", "Enhance"),
+            (anti_tile_strength, "", "AntiTile")):
+        if not MEL.connect_material_expressions(src, pin, anti_tile, dst):
+            raise RuntimeError(f"failed to connect terrain anti-tile input {dst}")
+
+    edge_warp = _expr(mat, unreal.MaterialExpressionCustom, 120, 420)
+    edge_warp.set_editor_property("description", "Organic noise-warped terrain and road blend weights (#8996)")
+    edge_warp.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    edge_warp.set_editor_property("include_file_paths", [enhancement_include])
+    edge_warp_road_out = unreal.CustomOutput()
+    edge_warp_road_out.set_editor_property("output_name", "RoadOut")
+    edge_warp_road_out.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    edge_warp.set_editor_property("additional_outputs", [edge_warp_road_out])
+    edge_warp_inputs = []
+    for input_name in ("AbsXY", "PixelDepth", "WtR", "WtG", "BaseType", "OverType", "Enhance", "EdgeWarp"):
+        ci = unreal.CustomInput()
+        ci.set_editor_property("input_name", input_name)
+        edge_warp_inputs.append(ci)
+    edge_warp.set_editor_property("inputs", edge_warp_inputs)
+    edge_warp.set_editor_property("code", """
+float OutR, OutG;
+AcTerrainWarpBlendWeights(LWCAbsXY, PixelDepth, WtR, WtG, BaseType, OverType, Enhance, EdgeWarp, OutR, OutG);
+RoadOut = OutG;
+return OutR;
+""")
+    for src, pin, dst in (
+            (wmask, "", "AbsXY"),
+            (enhance_depth, "", "PixelDepth"),
+            (wt_r, "", "WtR"),
+            (wt_g, "", "WtG"),
+            (base_idx, "", "BaseType"),
+            (over_idx, "", "OverType"),
+            (enhance_strength, "", "Enhance"),
+            (edge_warp_strength, "", "EdgeWarp")):
+        if not MEL.connect_material_expressions(src, pin, edge_warp, dst):
+            raise RuntimeError(f"failed to connect terrain edge-warp input {dst}")
+
     # Contrast-noise-modulated blend edges: AC's transitions come from noisy hand-authored per-cell
     # alpha masks (sub-0.1m organic speckle), while the control wt is a clean ramp quantized at
     # control-map res -- a plain lerp reads as a hard/clinical edge that makes decades-old imperfect
@@ -299,7 +396,7 @@ def build_splat_layers(mat, array_asset, idx_default, wt_default, mpc_obj):
         MEL.connect_material_expressions(dp, "", sq, "")
         return sq
 
-    def contrast_weight(lum_in, lum_out, weight_expr, y, bias_expr=None, normalize=False):
+    def contrast_weight(lum_in, lum_out, weight_expr, y, bias_expr=None, normalize=False, weight_pin=""):
         # w' = smoothstep(thr - S, thr + S, w), thr = (lum_in - lum_out)*Range + 0.5 [- bias]
         # normalize=True additionally rescales w' to hit 0 and 1 exactly at w = 0 / 1 (see below);
         # the road path keeps the un-normalised, signed-off edge.
@@ -326,7 +423,7 @@ def build_splat_layers(mat, array_asset, idx_default, wt_default, mpc_obj):
         ss = _expr(mat, unreal.MaterialExpressionSmoothStep, 280, y)
         MEL.connect_material_expressions(lo, "", ss, "Min")
         MEL.connect_material_expressions(hi, "", ss, "Max")
-        MEL.connect_material_expressions(weight_expr, "", ss, "Value")
+        MEL.connect_material_expressions(weight_expr, weight_pin, ss, "Value")
         if not normalize:
             return ss
         # Endpoint normalisation (issue #1102): the contrast-shifted window [thr-S, thr+S] reaches
@@ -363,21 +460,21 @@ def build_splat_layers(mat, array_asset, idx_default, wt_default, mpc_obj):
         MEL.connect_material_expressions(norm, "", normc, "")
         return normc
 
-    base_l = lum(base_s, "RGB", 620)
-    over_l = lum(over_s, "RGB", 700)
+    base_l = lum(anti_tile, "", 620)
+    over_l = lum(anti_tile, "OverOut", 700)
     road_l = lum(road_s, "RGB", 780)
-    over_w = contrast_weight(over_l, base_l, wt_r, 620, normalize=True)
+    over_w = contrast_weight(over_l, base_l, edge_warp, 620, normalize=True)
 
     # ground = lerp(base, overlay, w'(wt.R)); final = lerp(ground, road, w'(wt.G) vs GROUND lum,
     # so the road edge reacts to whatever mix it is actually cutting into)
     ground = _expr(mat, unreal.MaterialExpressionLinearInterpolate, 400, -150)
-    MEL.connect_material_expressions(base_s, "RGB", ground, "A")
-    MEL.connect_material_expressions(over_s, "RGB", ground, "B")
+    MEL.connect_material_expressions(anti_tile, "", ground, "A")
+    MEL.connect_material_expressions(anti_tile, "OverOut", ground, "B")
     MEL.connect_material_expressions(over_w, "", ground, "Alpha")
 
     def blend_road(ground):
         ground_l = lum(ground, "", 860)
-        road_w = contrast_weight(road_l, ground_l, wt_g, 780, bias_expr=r_bias)
+        road_w = contrast_weight(road_l, ground_l, edge_warp, 780, bias_expr=r_bias, weight_pin="RoadOut")
         final = _expr(mat, unreal.MaterialExpressionLinearInterpolate, 560, 0)
         MEL.connect_material_expressions(ground, "", final, "A")
         MEL.connect_material_expressions(road_s, "RGB", final, "B")
@@ -385,7 +482,8 @@ def build_splat_layers(mat, array_asset, idx_default, wt_default, mpc_obj):
         return road_w, final
 
     return SplatLayers(absolute_world, wmask, from_asset, cadd, cscale_xy, cidx_obj,
-                       cwt_obj, base_idx, over_idx, wt_r, wt_g, over_w, base_s, over_s, ground, blend_road)
+                       cwt_obj, base_idx, over_idx, wt_r, wt_g, over_w, base_s, over_s, ground,
+                       blend_road, terrain_arr_obj, enhance_strength)
 
 
 def build_puddle_affinity(mat, terrain_puddle_affinity, base_idx, over_idx, over_w, road_w):

@@ -1,8 +1,10 @@
 #include "AcCore/AcCreateObject.h"
 #include "AcCore/AcDecalReplayLog.h"
+#include "AcCore/AcEnchantmentRegistry.h"
 #include "AcCore/AcInboundMessages.h"
 #include "AcCore/AcInventoryEvents.h"
 #include "AcCore/AcLoginMessages.h"
+#include "AcCore/AcMagicCombatEvents.h"
 #include "AcCore/AcMotionMessages.h"
 #include "AcCore/AcPhysicsMessages.h"
 
@@ -314,22 +316,277 @@ namespace
 		uint32_t Sequence = 0;
 		const std::vector<uint8_t> World = Words({WorldInfoMessageType, 0x1234, 0xFEDCBA98u});
 		Log.Observe(++Sequence, In, 0, World.data(), World.size());
-		const std::vector<uint8_t> Unknown = Words({0x12345678, 1, 2, 3, 4, 5, 6, 7});
-		for (int Index = 0; Index < 4; ++Index)
+		for (uint32_t Item = 1; Item <= 4; ++Item)
 		{
-			Log.Observe(++Sequence, In, 0, Unknown.data(), Unknown.size());
+			const std::vector<uint8_t> Placed = PutInContainer(Item, Player);
+			Log.Observe(++Sequence, In, 0, Placed.data(), Placed.size());
 		}
 		assert(!Log.IsOverflowed() && Log.GetRecordCount() == 5);
-		Log.Observe(++Sequence, In, 0, Unknown.data(), Unknown.size());
+		const std::vector<uint8_t> Last = PutInContainer(5, Player);
+		Log.Observe(++Sequence, In, 0, Last.data(), Last.size());
 		// Past its capacity the log keeps only the latest WorldInfo until a character list starts it over.
 		assert(Log.IsOverflowed() && Log.GetRecordCount() == 1 && Log.GetPayloadBytes() == World.size());
-		Log.Observe(++Sequence, In, 0, Unknown.data(), Unknown.size());
+		Log.Observe(++Sequence, In, 0, Last.data(), Last.size());
 		Log.Observe(++Sequence, In, 0, World.data(), World.size());
 		const uint32_t LatestWorld = Sequence;
 		assert(Log.IsOverflowed() && Log.GetRecordCount() == 1 && Log.GetRecords()[0]->Sequence == LatestWorld);
 		const std::vector<uint8_t> List = Words({CharacterListMessageType, 0, 0});
 		Log.Observe(++Sequence, In, 0, List.data(), List.size());
 		assert(!Log.IsOverflowed() && Log.GetRecordCount() == 2 && Log.GetRecords()[0]->Sequence == LatestWorld);
+	}
+
+	std::vector<uint8_t> GameEvent(uint32_t Type, std::initializer_list<uint32_t> Payload)
+	{
+		std::vector<uint8_t> Bytes = Words({0xF7B0, Player, 1, Type});
+		const std::vector<uint8_t> Rest = Words(Payload);
+		Bytes.insert(Bytes.end(), Rest.begin(), Rest.end());
+		return Bytes;
+	}
+
+	constexpr uint32_t Additive = 0x8000;
+	constexpr uint32_t Helpful = 0x2000000;
+	constexpr uint32_t Cooldown = 0x1000000;
+
+	constexpr uint32_t Minute = 0x404E0000; // the high word of a duration of 60 seconds
+	constexpr uint32_t Endless = 0xBFF00000;
+	constexpr uint32_t Unordered = 0x7FF80000;
+
+	// One enchantment as the wire carries it.
+	std::vector<uint8_t> Enchantment(uint32_t Id, uint32_t Type = Additive, uint32_t Duration = Minute)
+	{
+		return Words({Id, 1, 100, 0, 0, 0, Duration, Player, 0, 0, 0, 0, Type, 1, 0x3F800000});
+	}
+
+	std::vector<uint8_t> Enchant(uint32_t Id, uint32_t Type = Additive, uint32_t Duration = Minute)
+	{
+		std::vector<uint8_t> Bytes = GameEvent(0x02C2, {});
+		const std::vector<uint8_t> Effect = Enchantment(Id, Type, Duration);
+		Bytes.insert(Bytes.end(), Effect.begin(), Effect.end());
+		return Bytes;
+	}
+
+	std::vector<uint8_t> EnchantBoth(uint32_t First, uint32_t Second)
+	{
+		std::vector<uint8_t> Bytes = GameEvent(0x02C4, {2});
+		for (const uint32_t Id : {First, Second})
+		{
+			const std::vector<uint8_t> Effect = Enchantment(Id);
+			Bytes.insert(Bytes.end(), Effect.begin(), Effect.end());
+		}
+		return Bytes;
+	}
+
+	void RequireDecoded(const std::vector<uint8_t>& Bytes)
+	{
+		FInboundMessage Message;
+		assert(DecodeInboundMessage(Bytes.data(), Bytes.size(), Message) == EInboundDecode::Decoded);
+	}
+
+	// A description that lists these additive enchantments.
+	std::vector<uint8_t> PlayerDescriptionWith(std::initializer_list<uint32_t> Ids)
+	{
+		std::vector<uint8_t> Bytes = Words({0xF7B0, Player, 1, 0x0013, 0, 1, 0x200, Player, 2, static_cast<uint32_t>(Ids.size())});
+		for (const uint32_t Id : Ids)
+		{
+			const std::vector<uint8_t> Effect = Enchantment(Id);
+			Bytes.insert(Bytes.end(), Effect.begin(), Effect.end());
+		}
+		const std::vector<uint8_t> Rest = Words({0, 0, 0, 0, 0});
+		Bytes.insert(Bytes.end(), Rest.begin(), Rest.end());
+		return Bytes;
+	}
+
+	void TestEnchantments()
+	{
+		RequireDecoded(Enchant(5));
+		RequireDecoded(EnchantBoth(5, 6));
+		FLog Log;
+		const uint32_t Description = Log.Observe(In, PlayerDescriptionWith({}));
+		Log.Observe(In, Enchant(5));
+		const uint32_t Other = Log.Observe(In, Enchant(6));
+		// A recast, or another layer of the spell: only the latest stays, in the first one's place.
+		Log.Observe(In, Enchant(5));
+		const uint32_t Again = Log.Observe(In, Enchant(0x10005));
+		assert((Log.Sequences() == std::vector<uint32_t>{Description, Again, Other}));
+		// It ends, by expiry or a dispel, and nothing of it is left.
+		Log.Observe(In, GameEvent(0x02C3, {0x10005}));
+		assert((Log.Sequences() == std::vector<uint32_t>{Description, Other}));
+		Log.Observe(In, GameEvent(0x02C7, {6}));
+		assert((Log.Sequences() == std::vector<uint32_t>{Description}));
+		// A new description lists what is active itself, so what ended a listed one goes with the old one.
+		Log.Observe(In, GameEvent(0x02C1, {99, 0}));
+		const uint32_t Listing = Log.Observe(In, PlayerDescriptionWith({7, 8}));
+		assert((Log.Sequences() == std::vector<uint32_t>{Listing}));
+		const uint32_t Ended = Log.Observe(In, GameEvent(0x02C3, {7}));
+		Log.Observe(In, GameEvent(0x02C3, {9})); // Not active.
+		const uint32_t Purged = Log.Observe(In, GameEvent(0x02C6, {}));
+		Log.Observe(In, GameEvent(0x02C6, {})); // Nothing left to purge.
+		assert((Log.Sequences() == std::vector<uint32_t>{Listing, Ended, Purged}));
+		const uint32_t Next = Log.Observe(In, PlayerDescriptionWith({1, 0x10001}));
+		assert((Log.Sequences() == std::vector<uint32_t>{Next}));
+		// Two layers were active: once one has ended, recasts of the spell compact again.
+		Log.Observe(In, GameEvent(0x02C3, {0x10001}));
+		for (uint32_t Cast = 0; Cast < 100; ++Cast)
+		{
+			Log.Observe(In, Enchant(1 | ((Cast % 3) << 16)));
+		}
+		assert(Log.Log.GetRecordCount() < 6);
+	}
+
+	void Apply(FEnchantmentRegistry& Registry, const std::vector<uint8_t>& Bytes)
+	{
+		FInboundMessage Message;
+		assert(DecodeInboundMessage(Bytes.data(), Bytes.size(), Message) == EInboundDecode::Decoded);
+		if (const auto* Description = std::get_if<FPlayerDescription>(&Message.Payload))
+		{
+			Registry.Reset(Description->Qualities, 0.0);
+		}
+		else
+		{
+			Registry.Apply(std::get<FMagicCombatEvent>(Message.Payload), 0.0);
+		}
+	}
+
+	std::vector<uint32_t> ActiveIds(const FEnchantmentRegistry& Registry)
+	{
+		std::vector<uint32_t> Ids;
+		for (const FActiveEnchantment& Effect : Registry.CopyEffectRecords())
+		{
+			Ids.push_back(Effect.Record.EnchantmentId);
+		}
+		for (const FActiveEnchantment& Effect : Registry.CopyCooldownRecords())
+		{
+			Ids.push_back(Effect.Record.EnchantmentId);
+		}
+		return Ids;
+	}
+
+	// The replayed records leave the sidecar's registry as the whole session does, in the same order.
+	void TestEnchantmentReplay()
+	{
+		uint32_t Seed = 1;
+		const auto Pick = [&Seed](uint32_t Count)
+		{
+			Seed = Seed * 1103515245u + 12345u;
+			return (Seed >> 16) % Count;
+		};
+		for (int Session = 0; Session < 300; ++Session)
+		{
+			FLog Log;
+			FEnchantmentRegistry Whole;
+			const auto Observe = [&Log, &Whole](const std::vector<uint8_t>& Bytes)
+			{
+				Log.Observe(In, Bytes);
+				Apply(Whole, Bytes);
+			};
+			Observe(Session % 3 ? PlayerDescriptionWith({1, 2, 0x10002, 3}) : PlayerDescription());
+			for (int Step = 0; Step < 200; ++Step)
+			{
+				// Spells 1 to 6 in two layers; 5 never ends, 6 is a cooldown and the even ones are helpful.
+				const uint32_t Spell = 1 + Pick(6);
+				const uint32_t Id = Spell | (Pick(2) << 16);
+				const uint32_t Type = (Spell == 6 ? Cooldown : Additive) | (Spell % 2 ? 0 : Helpful);
+				switch (Pick(12))
+				{
+				case 0:
+					Observe(GameEvent(0x02C6, {}));
+					break;
+				case 1:
+					Observe(GameEvent(0x0312, {}));
+					break;
+				case 2:
+					Observe(EnchantBoth(1 + Pick(2), (3 + Pick(2)) | (Pick(2) << 16)));
+					break;
+				case 3:
+				case 4:
+				case 5:
+				case 6:
+					Observe(GameEvent(0x02C3, {Id}));
+					break;
+				default:
+					Observe(Enchant(Id, Type, Spell == 5 || !Pick(8) ? Endless : (Pick(8) ? Minute : Unordered)));
+					break;
+				}
+				FEnchantmentRegistry Replayed;
+				for (const FReplayRecord* Record : Log.Log.GetRecords())
+				{
+					Apply(Replayed, Record->Bytes);
+				}
+				assert(ActiveIds(Replayed) == ActiveIds(Whole));
+				assert(Replayed.IsPresent() == Whole.IsPresent());
+			}
+		}
+	}
+
+	// #9332: a day of fighting filled the log with messages that are history, and it lost the session.
+	void TestLongSession()
+	{
+		FDecalReplayLog Log(1024 * 1024);
+		uint32_t Sequence = 0;
+		const auto Observe = [&](uint8_t Direction, const std::vector<uint8_t>& Bytes)
+		{
+			Log.Observe(++Sequence, Direction, 0, Bytes.data(), Bytes.size());
+			return Sequence;
+		};
+		const std::vector<std::vector<uint8_t>> History = {
+			GameEvent(0x01A7, {0, 0}),                       // attack done
+			GameEvent(0x01B8, {}),                           // attack commence
+			GameEvent(0x01B3, {0x00640003, 0x00000065}),     // evasion
+			GameEvent(0x01C0, {0x80000001, 0x3F800000}),     // health reply
+			GameEvent(0x01C7, {0}),                          // UseDone
+			GameEvent(0x00A0, {0x80000001, 0}),              // inventory failure
+			Words({0xF750, Player, 1, 0x3F800000}),          // sound
+			Words({0xF754, Player, 0x33000001}),             // play script
+			Words({0xF755, Player, 1, 0x3F800000}),
+		};
+		for (const std::vector<uint8_t>& Bytes : History)
+		{
+			RequireDecoded(Bytes);
+		}
+		const auto Fight = [&](int Rounds)
+		{
+			for (int Index = 0; Index < Rounds; ++Index)
+			{
+				Observe(In, History[Index % History.size()]);
+			}
+		};
+		std::vector<uint32_t> Expected;
+		Observe(In, Words({CharacterListMessageType, 0, 0}));
+		Fight(1000);
+		Expected.push_back(1);
+		Expected.push_back(Observe(Out, EnterWorld()));
+		Expected.push_back(Observe(In, PlayerDescription()));
+		Expected.push_back(Observe(In, Create(Player, 1)));
+		Expected.push_back(Observe(In, PutInContainer(0x80000001, Player)));
+		Expected.push_back(Observe(In, Enchant(5)));
+		Fight(500000);
+		assert(!Log.IsOverflowed());
+		std::vector<uint32_t> Kept;
+		for (const FReplayRecord* Record : Log.GetRecords())
+		{
+			Kept.push_back(Record->Sequence);
+		}
+		assert(Kept == Expected);
+
+		// Messages the core cannot decode are kept, the latest of them, and never push the session out.
+		const std::vector<uint8_t> Unknown = Words({0x12345678, 1, 2, 3, 4, 5, 6, 7});
+		for (int Index = 0; Index < 100000; ++Index)
+		{
+			Observe(In, Unknown);
+		}
+		assert(!Log.IsOverflowed() && Log.GetRecords().back()->Sequence == Sequence);
+		assert(Log.GetRecordCount() > 1000 && Log.GetRecordCount() < 10000);
+		for (size_t Index = 0; Index < Expected.size(); ++Index)
+		{
+			assert(Log.GetRecords()[Index]->Sequence == Expected[Index]);
+		}
+		// Nor does a list of enchantments go with them while its enchantments are active.
+		const uint32_t Both = Observe(In, EnchantBoth(7, 8));
+		for (int Index = 0; Index < 100000; ++Index)
+		{
+			Observe(In, Unknown);
+		}
+		assert(Log.GetRecords()[Expected.size()]->Sequence == Both);
 	}
 
 	void TestQualities()
@@ -381,6 +638,9 @@ int main()
 	AcCore::TestLists();
 	AcCore::TestStampsAndVendor();
 	AcCore::TestOverflow();
+	AcCore::TestEnchantments();
+	AcCore::TestEnchantmentReplay();
+	AcCore::TestLongSession();
 	AcCore::TestQualities();
 	AcCore::TestActions();
 	return 0;

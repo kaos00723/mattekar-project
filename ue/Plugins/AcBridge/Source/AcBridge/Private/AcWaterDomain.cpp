@@ -136,6 +136,7 @@ void UAcWaterDomain::Deinitialize()
 	LastMpcFarSeaRange = FLinearColor(-1.0f, -1.0f, 0.0f, 0.0f);
 	WaterWakeGate = 0.0f;
 	WaterRingGate = 0.0f;
+	bPlayerWadingWakeDrawn = false;
 	ForceUnderwaterOff();
 	DestroyUnderwaterVolume();
 	if (LegacyView) { LegacyView->ClearOriginalViewEnterSink(); }
@@ -376,10 +377,10 @@ void UAcWaterDomain::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 				CollectResidentLandblocks(Resident);
 			}
 			AcDomainProfile::FScopedMs Scope(bProfile, MsStaging);
-			// Behind the portal tunnel the water stages in thinner slices, nearest the arrival first (#8607).
+			// Behind the portal tunnel the water stages nearest the arrival first (#8607).
 			const FAcCoherentPresentationFrameV1& Presentation = Ctx.PresentationFrame();
 			const bool bHolding = TeleportGate && TeleportGate->IsHolding();
-			PumpStaging(Resident, bHolding, bHolding && Presentation.bHavePlayerLandblock ? Presentation.PlayerLandblock : 0u);
+			PumpStaging(Resident, bHolding && Presentation.bHavePlayerLandblock ? Presentation.PlayerLandblock : 0u);
 			UpdateSeaMeshLods();
 		}
 	}
@@ -433,6 +434,8 @@ void UAcWaterDomain::OnBridgeLost()
 	DestroyUnderwaterVolume();
 	BeginNewStagingGeneration(true);
 	InvalidateEnvironmentSeams();
+	PlayerWadingWake.Reset();
+	bPlayerWadingWakeDrawn = false;
 }
 
 bool UAcWaterDomain::HandleLandblockLifecycle(
@@ -559,6 +562,7 @@ void UAcWaterDomain::UpdateInteractionField(float Dt)
 		}
 		WaterWakeGate = 0.0f;
 		WaterRingGate = 0.0f;
+		bPlayerWadingWakeDrawn = false;
 		InteractionField.Reset();
 		PlayerWadingWake.Reset();
 	LastMpcWakeCollection.Reset();
@@ -576,21 +580,21 @@ void UAcWaterDomain::UpdateInteractionField(float Dt)
 	const bool bDedicated = Candidate.IsValid();
 	// ADR 0031 sections 4/5/9 quality/motion policy: player wakes at Medium+, creature wakes at
 	// High+, rings need Weather+Surface On and Medium+, reduced motion suppresses all wakes.
-	const bool bPlayerWakes = bDedicated && !bReduced &&
-		Quality >= static_cast<uint8>(EAcWaterQuality::Medium);
-	const bool bCreatureWakes = bDedicated && !bReduced &&
-		Quality >= static_cast<uint8>(EAcWaterQuality::High);
+	const AcWaterDomainInternal::FAcWaterWakePolicyV1 WakePolicy =
+		AcWaterDomainInternal::ResolveWakePolicy(bDedicated, bReduced, WaterQuality);
+	bPlayerWadingWakeDrawn = WakePolicy.bDrawPlayerWake;
+	const bool bCreatureWakes = WakePolicy.bCreatureWakes;
 	const bool bRings = bDedicated && Inputs.bRainResponse &&
 		Quality >= static_cast<uint8>(EAcWaterQuality::Medium);
-	WaterWakeGate = (bPlayerWakes || bCreatureWakes) ? 1.0f : 0.0f;
+	WaterWakeGate = (bPlayerWadingWakeDrawn || bCreatureWakes) ? 1.0f : 0.0f;
 	WaterRingGate = bRings ? 1.0f : 0.0f;
 
-	if (bPlayerWakes || bCreatureWakes)
+	if (WakePolicy.bTrackPlayer || bCreatureWakes)
 	{
 		FEnvironmentContactDemandV1 Demand;
-		Demand.bPlayerBodySweep = bPlayerWakes;
+		Demand.bPlayerBodySweep = WakePolicy.bTrackPlayer;
 		// Issue #1581: the drawn skeleton anchors the wading wake (the object position leads it).
-		Demand.bPrecisePlayerFeetKnees = bPlayerWakes;
+		Demand.bPrecisePlayerFeetKnees = WakePolicy.bTrackPlayer;
 		Demand.bCreatureBodySweeps = bCreatureWakes;
 		Demand.CreatureRadiusCm = WaterWakeCreatureRadiusCm;
 		// Include some dry bystanders in the broad phase without letting
@@ -617,8 +621,9 @@ void UAcWaterDomain::UpdateInteractionField(float Dt)
 	}
 
 	// Issue #1581: the player's wake is the wading wake (bow churn, path rings, churned foam)
-	// shaded from PlayerWadingWake, not a field stamp; it follows the player-wake policy above.
-	UpdatePlayerWadingWake(Environment, Contacts, Dt, bPlayerWakes && bDedicated);
+	// shaded from PlayerWadingWake, not a field stamp. The body is tracked wherever dedicated water
+	// is up, since the wading sound follows it; only the drawing follows the quality/motion policy.
+	UpdatePlayerWadingWake(Environment, Contacts, Dt, WakePolicy.bTrackPlayer);
 
 	FAcWaterFieldGateV1 Gate;
 	Gate.WorldEpoch = Environment.WorldEpoch;

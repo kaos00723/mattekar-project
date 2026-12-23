@@ -157,11 +157,12 @@ bool FAcTownBannersTest::RunTest(const FString& Parameters)
 	AcTownBanners::Attach(*Unrelated, 0x020006D7);
 	TestNull(TEXT("A slot that is no town's art is untouched"), Unrelated->GetOwner()->FindComponentByClass<UAcHoltburgPresentationComponent>());
 	TestNull(TEXT("... and nothing waits for it"), Unrelated->GetOwner()->FindComponentByClass<UAcTownBannerLoadComponent>());
-	// The support slot order varies by town. Holtburg's independent painting must survive the swap too.
+	// The support slot order varies by town, and Holtburg's painting is its own.
 	UMaterialInstanceDynamic* NativeFrame = nullptr;
 	UMeshComponent* Founding = MakeBanner(TEXT("surface_0x08000D13"), NativeFrame);
 	CastChecked<UStaticMeshComponent>(Founding)->GetStaticMesh()->GetStaticMaterials().Add(
 		FStaticMaterial(NativeFrame, TEXT("surface_0x080001C9")));
+	Founding->SetLightingChannels(true, false, false);
 	AcTownBanners::Attach(*Founding, AcTownBanners::HoltburgSetupId);
 	UAcTownBannerFrameLoadComponent* FrameLoad = Founding->GetOwner()->FindComponentByClass<UAcTownBannerFrameLoadComponent>();
 	if (TestNotNull(TEXT("Founding banner requests its shared frame"), FrameLoad))
@@ -172,13 +173,23 @@ bool FAcTownBannersTest::RunTest(const FString& Parameters)
 		if (TestNotNull(TEXT("Loaded frame"), Frame))
 		{
 			AcTownBanners::Attach(*Founding, AcTownBanners::HoltburgSetupId);
-			TestEqual(TEXT("One timber assembly"), Frame->Additions.Num(), 1);
+			if (TestEqual(TEXT("One cloth and one timber assembly"), Frame->Additions.Num(), 2))
+			{
+				const UStaticMeshComponent* Cloth = Frame->Additions[0];
+				UTexture* Shown = nullptr;
+				Cloth->GetMaterial(0)->GetTextureParameterValue(FMaterialParameterInfo(TEXT("Painting")), Shown);
+				TestEqual(TEXT("The cloth wears the founding painting"), GetNameSafe(Shown), FString(TEXT("T_FoundingBanner")));
+				TestEqual(TEXT("... and its finish"), BannerScalarOf(Cloth->GetMaterial(0), TEXT("Founding")), 1.0f);
+				TestTrue(TEXT("The founding cloth takes the light the retail banner takes"),
+					GetLightingChannelMaskForStruct(Cloth->LightingChannels) ==
+					GetLightingChannelMaskForStruct(Founding->LightingChannels));
+			}
 			Frame->Present(true);
-			TestTrue(TEXT("Both supports masked"), Founding->GetMaterial(0) != NativeFrame &&
-				Founding->GetMaterial(0) == Founding->GetMaterial(2));
-			TestTrue(TEXT("Cloth stays on its own slot"), Founding->GetMaterial(1) == NativeFrame);
+			TestTrue(TEXT("Retail cloth and supports masked"), Founding->GetMaterial(0) != NativeFrame &&
+				Founding->GetMaterial(0) == Founding->GetMaterial(1) && Founding->GetMaterial(0) == Founding->GetMaterial(2));
 			Frame->Present(false);
-			TestTrue(TEXT("Native timber restored"), Founding->GetMaterial(0) == NativeFrame && Founding->GetMaterial(2) == NativeFrame);
+			TestTrue(TEXT("Retail banner restored"), Founding->GetMaterial(0) == NativeFrame &&
+				Founding->GetMaterial(1) == NativeFrame && Founding->GetMaterial(2) == NativeFrame);
 		}
 	}
 	World->DestroyWorld(false);

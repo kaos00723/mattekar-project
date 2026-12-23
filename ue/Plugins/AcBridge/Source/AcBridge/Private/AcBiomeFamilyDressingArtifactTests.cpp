@@ -1,4 +1,5 @@
 #include "AcBiomeFamilyDressingArtifact.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -174,7 +175,7 @@ bool FAcBiomeFamilyDressingRuntimeTest::RunTest(const FString&)
 	}
 
 	// Open() mode: tables and directory resident, payload read at expansion, same identities.
-	const FString Dir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Automation"), TEXT("acbk_fixture"));
+	const FString Dir = FPaths::Combine(AcTestScratch::Dir(), TEXT("acbk_fixture"));
 	IFileManager::Get().DeleteDirectory(*Dir, false, true);
 	IFileManager::Get().MakeDirectory(*Dir, true);
 	const FString Path = Dir / TEXT("acbk_a0a0_1.acbk");

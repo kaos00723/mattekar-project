@@ -53,11 +53,11 @@ def save_mesh(family, name, data, material, projected_repeat_centimeters=0):
             raise RuntimeError('Failed to import authored LOD '+str(level))
         if not unreal.EditorAssetLibrary.delete_asset(scratch_path):
             raise RuntimeError('Failed to remove import scratch mesh')
-    screens = [1,.48,.20,.08] if family in ('Hilltop', 'Shelter', 'Courtyard', 'PortalPillars', 'PillarVariants', 'Tapered', 'RuinAssemblies', 'Guardian', 'GuardianPillars', 'FloatingDisc', 'FloatingBridges', 'FloatingPosts', 'LowShrine', 'LowShrineInterior', 'Spire', 'Fort', 'FracturedFort') else [1,.42,.15]
+    screens = [1,.48,.20,.08] if family in ('Hilltop', 'Shelter', 'Courtyard', 'PortalPillars', 'PillarVariants', 'Tapered', 'RuinAssemblies', 'Guardian', 'FloatingDisc', 'FloatingBridges', 'FloatingPosts', 'LowShrine', 'LowShrineInterior', 'Spire', 'Fort', 'FracturedFort') else [1,.42,.15]
     if family in ('Tower', 'FloatingTower', 'LeaningTower', 'Coastal', 'SteppedFortress', 'CrownedShrine', 'Lighthouse', 'FloatingLighthouse', 'SummitTower', 'TornTower', 'AscendingTowers', 'InlandFortress', 'CourtyardPaving'):
         screens = [1,.65,.25,.09]
     # A part cut out of a larger one keeps that part's swap distances through its own sizes.
-    if not editor.set_lod_screen_sizes(mesh, data.get('screens', screens)):
+    if not editor.set_lod_screen_sizes(mesh, data.get('screens', screens)[:mesh.get_num_lods()]):
         raise RuntimeError('Failed to set LOD screens for '+path)
     for level in range(mesh.get_num_lods()):
         settings = editor.get_lod_build_settings(mesh, level)
@@ -77,12 +77,15 @@ def swapped_material(family):
     """The hilltop's native stone or the millstone: a slot swap carrying the gated exterior stage."""
     candidate = hilltop(SOURCE/family, 2) if family == 'Hilltop' else finish(SOURCE/family, family, 8)
     weather.compose_exterior(candidate, SWAPPED)
+    if family == 'Windmill':
+        # The millstone turns on the windmill's rig; without the flag a packaged game draws the checkerboard (#9367).
+        candidate.set_editor_property('used_with_skeletal_mesh', True)
     unreal.MaterialEditingLibrary.recompile_material(candidate)
     return promote(candidate, ROOT+family+('/M_2' if family == 'Hilltop' else '/M_Millstone'))
 
 
 def build_swapped_materials():
-    """Rebuild only the two slot-swap finishes; the families' meshes are untouched."""
+    """Rebuild only the slot-swap finishes; the families' meshes are untouched."""
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world():
         raise RuntimeError('Stop PIE before rebuilding Cragstone materials')
     return [swapped_material(family) for family in ('Hilltop', 'Windmill')]

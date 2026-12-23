@@ -2,11 +2,14 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "AcHudLayoutTestViewport.h"
+#include "AcMagicWidget.h"
 #include "AcUiContrastTestHelpers.h"
 #include "AcUiKitConformance.h"
 #include "AcUiPresentation.h"
 #include "AcUiTheme.h"
 #include "Kit/AcUiButton.h"
+#include "Kit/AcUiConfirmation.h"
 #include "Kit/AcUiKitChrome.h"
 #include "Kit/AcUiKitMetrics.h"
 #include "Kit/AcUiKitStyle.h"
@@ -17,6 +20,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "UObject/GarbageCollection.h"
 #include "UObject/Package.h"
 
 // ADR 0046 P3 kit: UAcUiSection, built in a widget tree of its own (tooling reaches its header by
@@ -258,6 +262,46 @@ bool FAcUiKitSectionReaddedWhileHeldTest::RunTest(const FString& Parameters)
 			TestTrue(FString::Printf(TEXT("collapsed, it takes the header's room (%.1f of %.1f)"), Now, Expanded),
 				Now > 0.0 && Now < Expanded);
 		}
+	}
+	return true;
+}
+
+// UMG releases a removed window from inside its Slate destructor, while the section's tree still exists, so
+// the section keeps its handles then. They go when the tree does: held for good, they rooted a user widget
+// in the content, and through it the whole window (#9366). The confirmation keeps its handles the same way.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiKitSectionReleasedWithItsTreeTest,
+	"Mattekar.UI.Kit.Section.ReleasedWithItsTree",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUiKitSectionReleasedWithItsTreeTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	TArray<TPair<UClass*, TWeakObjectPtr<UUserWidget>>> Contents;
+	{
+		FHudLayoutTestViewport Viewport;
+		for (UClass* ControlClass : {UAcUiSection::StaticClass(), UAcUiConfirmation::StaticClass()})
+		{
+			UWidgetTree* Tree = NewObject<UWidgetTree>(GetTransientPackage());
+			UVerticalBox* Root = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+			Tree->RootWidget = Root;
+			UContentWidget* Control = Tree->ConstructWidget<UContentWidget>(ControlClass);
+			Root->AddChildToVerticalBox(Control);
+			UUserWidget* Content = CreateWidget<UAcMagicWidget>(Viewport.World, UAcMagicWidget::StaticClass());
+			if (!TestNotNull(TEXT("the content is created"), Content))
+			{
+				return false;
+			}
+			Control->AddChild(Content);
+			Contents.Emplace(ControlClass, Content);
+			const TSharedRef<SWidget> RootSlate = Root->TakeWidget();
+			TestTrue(TEXT("the content has a Slate widget"), Content->GetCachedWidget().IsValid());
+			static_cast<UWidget*>(Root)->ReleaseSlateResources(true);
+		}
+	}
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	for (const TPair<UClass*, TWeakObjectPtr<UUserWidget>>& Content : Contents)
+	{
+		TestFalse(FString::Printf(TEXT("%s lets its content be collected"), *Content.Key->GetName()), Content.Value.IsValid());
 	}
 	return true;
 }

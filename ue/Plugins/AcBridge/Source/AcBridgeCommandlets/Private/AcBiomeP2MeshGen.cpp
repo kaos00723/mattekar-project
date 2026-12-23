@@ -458,7 +458,23 @@ namespace AcBiomeP2AssetGenPrivate
 			// otherwise submit every blade and leaf at full detail hundreds of metres away.
 			// Always derive reductions from LOD 0, including on reimport.
 			constexpr float Fractions[] = {1.0f, 0.5f, 0.2f, 0.08f};
-			constexpr float Screens[] = {1.0f, 0.06f, 0.025f, 0.012f};
+			// Broad blades thin visibly when a level drops, so these stands swap where the change
+			// stays within the LOD audit's two pixels (docs/lod-audit.md).
+			float Screens[] = {1.0f, 0.06f, 0.025f, 0.012f};
+			if (AssetId == TEXT("forest-spreading-grass"))
+			{
+				Screens[1] = 0.037f;
+				Screens[2] = 0.0084f;
+			}
+			else if (AssetId == TEXT("forest-bent-grass"))
+			{
+				Screens[1] = 0.033f;
+				Screens[2] = 0.0114f;
+			}
+			else if (AssetId == TEXT("holtburg-lawn-clump-b") || AssetId == TEXT("holtburg-lawn-clump-c"))
+			{
+				Screens[2] = 0.0195f;
+			}
 			const int32 NumberOfModels = bThreeLods ? 3 : UE_ARRAY_COUNT(Fractions);
 			Mesh->SetNumSourceModels(NumberOfModels);
 			Mesh->SetAutoComputeLODScreenSize(false);

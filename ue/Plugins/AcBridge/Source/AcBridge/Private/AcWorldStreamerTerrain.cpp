@@ -8,8 +8,8 @@
 #include "AcBakedTerrainReader.h"
 #include "AcWaterOwnershipService.h"
 #include "AcRegionalScenery.h"
-#include "AcTerrainControlPadding.h"
 #include "AcWorldStreamerHelpers.h"
+#include "AcWorldStreamerTick.h"
 #include "AcWorldStreamerWaterFlow.h"
 #include "AcVolcanicLavaSubdivision.h"
 #include "AcWorldStreamerVolcanicClutter.h"
@@ -190,9 +190,11 @@ void UAcWorldStreamer::ShutdownTerrainGeometrySource()
 	BakedTerrain->ResetGeometrySource();
 	State().EnvCellsBin = FAcPlacementBin();
 	State().EnvCellsByCell.Empty();
+	State().RoomsSeenFromOutside.Empty();
 	State().TerrainGroundCache.Empty();
 	State().TerrainGroundCacheOrder.Empty();
 	State().WorldTerrain.Empty();
+	++State().TerrainSourceRevision;
 	State().WorldHeightTable.Empty();
 	State().WorldTerrainDeclaredCount = 0;
 	State().WorldVertexDim = 0;
@@ -603,6 +605,7 @@ struct FAcPendingTerrainBuild
 // only its own shared struct, which frees with the last reference.
 void UAcWorldStreamer::PrunePendingTerrainBuilds(const TSet<uint32>* Keep)
 {
+	if (!Keep) { BakedTerrain->ControlPrefetch.Reset(); }
 	for (auto It = State().PendingTerrainBuilds.CreateIterator(); It; ++It)
 	{
 		if (Keep && Keep->Contains(It.Key()))
@@ -673,6 +676,7 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 		}
 	}
 	const bool bPrepared = Build.IsValid();
+	FAcStreamSplit Split(AcWorldStreamerPrivate::StreamProfileEnabled());
 	if (!bPrepared)
 	{
 		Build = MakeShared<FAcPendingTerrainBuild>();
@@ -695,27 +699,35 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 		{
 			return nullptr;
 		}
+		Split.Mark(TEXT("geometry"));
 
 		// Build control textures before the static mesh so volcanic lava subdivision can read the
 		// exact baked control texels (including clipped landblocks and neighbor-blended lava cells).
-		bHasSplatControl = !bDat && Assets->SplatMaterial && BakedTerrain->HasReadableControl();
+		bHasSplatControl = UsesTerrainControl(LandblockWord);
 		UTexture2D* IdxTex = nullptr;
 		UTexture2D* WtTex = nullptr;
 		const FAcVolcanicGroundEnvelope* VolcanicEnvelopeForSubdiv = bDat ? nullptr : FindVolcanicGroundEnvelope(LandblockWord);
-		// #8264 / #8579: settled winter snow blends terrain-type cover across seams and finds paved plazas with
-		// filters over the control texels (AcTerrainControlPadding.h). Keep their neighbour gutter on every
-		// non-uniform landblock so neighbouring blocks compute the same values at their shared edge.
-		constexpr int32 DefaultControlPadding = SeasonControlPadding;
-		ControlPadding = (bHasSplatControl && VolcanicEnvelopeForSubdiv)
-			? FMath::Clamp(FMath::CeilToInt(BakedTerrain->GetControlResolution() * (60.0f / 192.0f)) + 2, DefaultControlPadding, BakedTerrain->GetControlResolution())
-			: (bHasSplatControl ? FMath::Min(DefaultControlPadding, BakedTerrain->GetControlResolution()) : 1);
 		TArray<uint8> PaddedIdx;
 		if (bHasSplatControl)
 		{
-			BuildGeneratedTerrainControlTextures(LandblockWord, LbX, LbY, ControlPadding, IdxTex, WtTex, bPadded,
-				ThermalIdx, ThermalWt, ThermalControlRes, VolcanicEnvelopeForSubdiv ? &PaddedIdx : nullptr);
+			ControlPadding = GetTerrainControlPadding(LandblockWord);
+			FAcTerrainControlPlanes Planes = BakedTerrain->ControlPrefetch.Take(
+				LandblockWord, ControlPadding, VolcanicEnvelopeForSubdiv != nullptr);
+			if (Planes.TextureSize > 0)
+			{
+				IdxTex = MakeControlTexture(Planes.TextureSize, Planes.IdxRgba.GetData(), 4, /*nearest*/ true);
+				WtTex = MakeControlTexture(Planes.TextureSize, Planes.WtRgba.GetData(), 4, /*nearest*/ false);
+				State().TerrainRoadPresence.Add(LandblockWord, Planes.bHasRoad);
+				State().TerrainObsidianPresence.Add(LandblockWord, Planes.bShowsObsidian);
+				bPadded = Planes.bPadded;
+				ThermalIdx = MoveTemp(Planes.Idx);
+				ThermalWt = MoveTemp(Planes.Wt);
+				ThermalControlRes = Planes.Resolution;
+				PaddedIdx = MoveTemp(Planes.PaddedIdx);
+			}
 		}
 
+		Split.Mark(TEXT("control"));
 		Build->IdxTex = IdxTex;
 		Build->WtTex = WtTex;
 		const bool bUsePaddedIdx = bPadded && !PaddedIdx.IsEmpty();
@@ -738,6 +750,7 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 			return nullptr;
 		}
 		Build->FillDescriptions();
+		Split.Mark(TEXT("fill"));
 	}
 	UTexture2D* IdxTex = Build->IdxTex;
 	UTexture2D* WtTex = Build->WtTex;
@@ -753,6 +766,7 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 			LandblockWord, *MeshError);
 		return nullptr;
 	}
+	Split.Mark(TEXT("mesh"));
 	// The render data owns the geometry now.
 	Build->Descriptions = AcTerrainMeshRep::FTerrainMeshDescriptions();
 
@@ -775,6 +789,11 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 		// Disable WPO past 80 m so distant BasePass and Virtual Shadow Map pages skip vertex
 		// displacement before LOD1 (128-tri base terrain) takes over cleanly without popping.
 		TerrainComponent->WorldPositionOffsetDisableDistance = 8000;
+		// The lava displacement is fixed in world space and never animates, so shadow pages it drew stay
+		// valid. Auto treats any vertex offset as motion and redraws them every frame for each nearby
+		// shadowing light (#9007). A page kept across the 80 m cutoff can hold the undisplaced shape until
+		// it is next redrawn; for this relief that is not visible.
+		TerrainComponent->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
 	}
 	// The terrain heightfield is single-sided (M_AcTerrainSplat); without two-sided shadow
 	// casting its backfaces are culled from shadow depths and AC's buried authored glow-lights
@@ -795,6 +814,7 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 	TerrainComponent->SetCollisionResponseToAllChannels(ECR_Ignore);
 	TerrainComponent->SetCollisionResponseToChannel(ECC_Camera, ECR_Block);
 	TerrainComponent->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Block); // WeatherBlocker
+	Split.Mark(TEXT("actor"));
 	if (bDat)
 	{
 		ApplyDatTerrainMaterial(*TerrainComponent, LandblockWord);
@@ -819,6 +839,7 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 		KickTerrainMeshRepresentation(LandblockWord, TerrainComponent, TerrainMesh,
 			MoveTemp(RepPositions), MoveTemp(RepIndices), MoveTemp(CarveCells));
 	}
+	Split.Mark(TEXT("representation"));
 
 	// Per-landblock splat MID: reuse M_AcTerrainSplat + the shared type array, but this block's own control
 	// textures, mapping world XY -> 0..1 across THIS block (same formula as the region MID with nx=ny=1).
@@ -861,90 +882,13 @@ AActor* UAcWorldStreamer::SpawnTerrainGenerated(uint32 LandblockWord, bool* bOut
 		}
 	}
 
+	Split.Mark(TEXT("material"));
+	if (Split.GetTotalMs() > 0.0)
+	{
+		UE_LOG(LogAcWorldStream, Log, TEXT("[terrain-spawn] 0x%04X %.2fms%s"), LandblockWord, Split.GetTotalMs(), *Split.GetParts());
+	}
 	UE_LOG(LogAcWorldStream, Verbose, TEXT("generated terrain landblock 0x%04X at (%.0f,%.0f)"), LandblockWord, Location.X, Location.Y);
 	return Actor;
-}
-
-void UAcWorldStreamer::BuildGeneratedTerrainControlTextures(uint32 LandblockWord, int32 LbX, int32 LbY,
-	int32 ControlPadding, UTexture2D*& OutIdxTex, UTexture2D*& OutWtTex, bool& bOutPadded,
-	TArray<uint8>& OutThermalIdx, TArray<uint8>& OutThermalWt, int32& OutThermalControlRes,
-	TArray<uint8>* OutPaddedIdx)
-{
-	// Fast path: a uniform (v3 kind-0) block whose 8 neighbors are all uniform with identical
-	// bytes needs no gutter -- a 1x1 clamped texture IS the constant map. (46% of Dereth is
-	// uniform ocean/inland, and almost all of it sits next to identical uniform blocks.)
-	const FAcBakedTerrainReader::FAcControlV3Entry* Center = BakedTerrain->FindControlRecord(LandblockWord);
-	bool bUniformIsland = (Center != nullptr && Center->Kind == 0);
-	if (bUniformIsland)
-	{
-		for (int32 Dy = -1; Dy <= 1 && bUniformIsland; ++Dy)
-			for (int32 Dx = -1; Dx <= 1 && bUniformIsland; ++Dx)
-			{
-				if (Dx == 0 && Dy == 0) { continue; }
-				const int32 Nx = static_cast<int32>(LbX) + Dx, Ny = static_cast<int32>(LbY) + Dy;
-				if (Nx < 0 || Nx > 255 || Ny < 0 || Ny > 255) { continue; } // world border: clamp is fine
-				const FAcBakedTerrainReader::FAcControlV3Entry* N = BakedTerrain->FindControlRecord((static_cast<uint32>(Nx) << 8) | static_cast<uint32>(Ny));
-				if (N != nullptr && (N->Kind != 0 || FMemory::Memcmp(N->Uniform, Center->Uniform, 4) != 0))
-				{
-					bUniformIsland = false;
-				}
-			}
-	}
-	if (bUniformIsland)
-	{
-		uint8 UniformWtRgba[4];
-		PackUniformControlWeightRgba(Center->Uniform, UniformWtRgba);
-		OutIdxTex = MakePaddedControlIdxTexture(TArray<uint8>(Center->Uniform, 2), TArray<uint8>(Center->Uniform + 2, 2), 1, 2, MakeControlTexture); // plaza channels too (#8579)
-		OutWtTex = MakeControlTexture(1, UniformWtRgba, 4, /*nearest*/ false);
-		OutThermalIdx.Append(Center->Uniform, 2);
-		OutThermalWt.Append(Center->Uniform + 2, 2);
-		OutThermalControlRes = 1;
-		State().TerrainRoadPresence.Add(LandblockWord, AcWorldStreamerPrivate::ControlPlaneHasRoad(OutThermalWt, 2));
-	}
-	else
-	{
-		TArray<uint8> CIdx, CWt;
-		if (ReadControlPlanes(LandblockWord, CIdx, CWt))
-		{
-			const int32 N = BakedTerrain->GetControlResolution(), Bpt = BakedTerrain->GetControlBytesPerTexel(), M = N + 2 * ControlPadding;
-
-			OutThermalIdx = CIdx;
-			OutThermalWt = CWt;
-			OutThermalControlRes = N;
-			State().TerrainRoadPresence.Add(LandblockWord, AcWorldStreamerPrivate::ControlPlaneHasRoad(CWt, Bpt));
-			TArray<uint8> PIdx, PWt;
-			PIdx.SetNumUninitialized(static_cast<int64>(M) * M * Bpt);
-			PWt.SetNumUninitialized(static_cast<int64>(M) * M * Bpt);
-			CopyTerrainControlSection(PIdx, CIdx, N, Bpt, ControlPadding, 0, 0, true);
-			CopyTerrainControlSection(PWt, CWt, N, Bpt, ControlPadding, 0, 0, true);
-			// Neighbor gutters. For each of the 8 neighbors, copy the strip of its plane that
-			// abuts this block; a missing/unreadable neighbor falls back to this block's own edge.
-			// Cost note: this is up to 8 extra seek+inflate reads (~64 KB planes at res 128) per
-			// non-uniform block spawn, on the game thread -- ~9x the old single read. Amortized by
-			// gradual streaming and the uniform fast path above; if terrain stream-in ever hitches
-			// in profiling, a small LRU of decoded planes is the obvious lever.
-			TArray<uint8> NIdx, NWt;
-			for (int32 Dy = -1; Dy <= 1; ++Dy)
-				for (int32 Dx = -1; Dx <= 1; ++Dx)
-				{
-					if (Dx == 0 && Dy == 0) { continue; }
-					const int32 NbX = static_cast<int32>(LbX) + Dx, NbY = static_cast<int32>(LbY) + Dy;
-					const bool bHaveNb = NbX >= 0 && NbX <= 255 && NbY >= 0 && NbY <= 255 &&
-						ReadControlPlanes((static_cast<uint32>(NbX) << 8) | static_cast<uint32>(NbY), NIdx, NWt);
-					const TArray<uint8>& SIdx = bHaveNb ? NIdx : CIdx;
-					const TArray<uint8>& SWt = bHaveNb ? NWt : CWt;
-					CopyTerrainControlSection(PIdx, SIdx, N, Bpt, ControlPadding, Dx, Dy, bHaveNb);
-					CopyTerrainControlSection(PWt, SWt, N, Bpt, ControlPadding, Dx, Dy, bHaveNb);
-				}
-			OutIdxTex = MakePaddedControlIdxTexture(PIdx, PWt, M, Bpt, MakeControlTexture);
-			OutWtTex = MakePaddedControlWeightTexture(PIdx, PWt, M, Bpt, MakeControlTexture);
-			if (OutPaddedIdx)
-			{
-				*OutPaddedIdx = MoveTemp(PIdx);
-			}
-			bOutPadded = true;
-		}
-	}
 }
 
 void UAcWorldStreamer::BindGeneratedTerrainSplatMaterial(uint32 LandblockWord, int32 LbX, int32 LbY,
@@ -957,7 +901,7 @@ void UAcWorldStreamer::BindGeneratedTerrainSplatMaterial(uint32 LandblockWord, i
 		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(
 			Assets->ResolveSurfaceShaderVariant(Assets->SplatMaterial,
 				VolcanicEnvelope != nullptr,
-				false), Actor);
+				State().TerrainObsidianPresence.FindRef(LandblockWord)), Actor);
 		if (MID)
 		{
 			BindSeaExposure(*MID);
@@ -1381,7 +1325,8 @@ namespace
 			}));
 }
 
-AActor* UAcWorldStreamer::SpawnTerrain(uint32 LandblockWord, bool* bOutDefinitiveAssetFailure)
+AActor* UAcWorldStreamer::SpawnTerrain(uint32 LandblockWord, bool* bOutDefinitiveAssetFailure,
+	int32 PlayerLandblock)
 {
 	if (bOutDefinitiveAssetFailure) { *bOutDefinitiveAssetFailure = false; }
 	// Prefer the full-world generated heightmesh (ADR 0003); fall back to an imported region mesh if the
@@ -1393,6 +1338,14 @@ AActor* UAcWorldStreamer::SpawnTerrain(uint32 LandblockWord, bool* bOutDefinitiv
 		if (AActor* Gen = SpawnTerrainGenerated(LandblockWord, &bPending))
 		{
 			Gen->Tags.AddUnique(TEXT("AcTerrainSurface"));
+			if (PlayerLandblock >= 0 && !UsesDatOutdoors(LandblockWord) && Assets &&
+				Assets->GetRequestedWorldArtTerrainRendition() == 2)
+			{
+				if (UAcRegionalScenerySubsystem* Regional = Gen->GetWorld() ? Gen->GetWorld()->GetSubsystem<UAcRegionalScenerySubsystem>() : nullptr)
+				{
+					Regional->DeferOuterTerrainVisibilityIfPending(LandblockWord, *Gen, static_cast<uint32>(PlayerLandblock));
+				}
+			}
 			return Gen;
 		}
 		if (bPending)

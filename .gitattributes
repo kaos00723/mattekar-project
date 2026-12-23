@@ -13,6 +13,8 @@
 *.uasset binary
 *.umap binary
 *.glb binary
+# Mesh payloads have no text diff: as text they make a review's diff invalid UTF-8.
+*.mesh.bin -diff
 # Exact accepted urn payload bytes; authored world-art binaries use LFS below.
 ue/SourceArt/Mattekar/Rendition/WorldArt/Sho/GlazedUrn/** -text
 ue/SourceArt/Mattekar/Rendition/WorldArt/Sho/GlazedUrn/*.mesh.json filter=lfs -diff merge=lfs -text
@@ -45,6 +47,7 @@ ue/SourceArt/Mattekar/Rendition/WorldArt/Dungeons/OlthoiCeiling/*.mesh.json filt
 ue/SourceArt/Mattekar/Rendition/WorldArt/Dungeons/AcademyRug/*.mesh.json filter=lfs -diff merge=lfs -text
 ue/SourceArt/Mattekar/Rendition/WorldArt/Dungeons/AcademyWorldMap/*.mesh.json filter=lfs -diff merge=lfs -text
 ue/SourceArt/Mattekar/Rendition/WorldArt/Dungeons/DrudgeCitadel/Meshes/*.mesh.bin filter=lfs -diff merge=lfs -text
+ue/SourceArt/Mattekar/Rendition/WorldArt/Dungeons/Mines/*.mesh.bin filter=lfs -diff merge=lfs -text
 ue/SourceArt/Mattekar/Rendition/WorldArt/Dungeons/TombOfTheDead/Meshes/*.mesh.bin filter=lfs -diff merge=lfs -text
 ue/SourceArt/Mattekar/Rendition/WorldArt/Dungeons/TombOfTheDead/Passage/Meshes/*.mesh.bin filter=lfs -diff merge=lfs -text
 ue/SourceArt/Mattekar/Rendition/WorldArt/Dungeons/TombOfTheDead/Fitted/Meshes/*.mesh.bin filter=lfs -diff merge=lfs -text
@@ -153,6 +156,12 @@ ue/SourceArt/Mattekar/Rendition/Holtburg/FishingProps/** -text
 ue/SourceArt/Mattekar/Rendition/Holtburg/FishingProps/*.mesh.json filter=lfs -diff merge=lfs -text
 ue/SourceArt/Mattekar/Rendition/Holtburg/ShackGear/** -text
 ue/SourceArt/Mattekar/Rendition/Holtburg/ShackGear/*.mesh.json filter=lfs -diff merge=lfs -text
+ue/SourceArt/Mattekar/Rendition/Holtburg/GlassBottles/** -text
+ue/SourceArt/Mattekar/Rendition/Holtburg/GlassBottles/*.mesh.json filter=lfs -diff merge=lfs -text
+ue/SourceArt/Mattekar/Rendition/Holtburg/GlassBottles/*.png filter=lfs diff=lfs merge=lfs -text
+ue/SourceArt/Mattekar/Rendition/Holtburg/HoneyJar/** -text
+ue/SourceArt/Mattekar/Rendition/Holtburg/HoneyJar/*.mesh.json filter=lfs -diff merge=lfs -text
+ue/SourceArt/Mattekar/Rendition/Holtburg/HoneyJar/*.png filter=lfs diff=lfs merge=lfs -text
 ue/SourceArt/Mattekar/Rendition/Holtburg/TealJar/** -text
 ue/SourceArt/Mattekar/Rendition/Holtburg/TealJar/*.mesh.json filter=lfs -diff merge=lfs -text
 ue/SourceArt/Mattekar/Rendition/Holtburg/TealJar/*.png filter=lfs diff=lfs merge=lfs -text

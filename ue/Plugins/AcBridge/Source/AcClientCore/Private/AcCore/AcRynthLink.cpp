@@ -1,5 +1,7 @@
 #include "AcCore/AcRynthLink.h"
 
+#include "AcCore/AcInventoryEvents.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -431,6 +433,48 @@ namespace AcCore::RynthLink
 		return Value >= 0.0f && Value <= 1.0f; // False for NaN too.
 	}
 
+	// A vendor order's lines: each an amount (the low 24 bits of the game's word, so never negative there) and an item.
+	static bool DecodeVendorLines(FPayloadReader& Reader, FAction& Out)
+	{
+		uint32_t Count = 0;
+		if (!Reader.U32(Out.Object) || !Reader.U32(Count) || !Out.Object || !Count || Count > MaxVendorLines)
+		{
+			return false;
+		}
+		constexpr uint32_t MaxAmount = MaxVendorOrderAmount;
+		Out.Items.resize(Count);
+		Out.Amounts.resize(Count);
+		for (uint32_t Index = 0; Index < Count; ++Index)
+		{
+			if (!Reader.U32(Out.Amounts[Index]) || !Reader.U32(Out.Items[Index]) || !Out.Items[Index] ||
+				!Out.Amounts[Index] || Out.Amounts[Index] > MaxAmount)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// One side of the game's Trade object: each item with a word that is always 0.
+	static bool DecodeTradeSide(FPayloadReader& Reader, std::vector<uint32_t>& Out)
+	{
+		uint32_t Count = 0;
+		if (!Reader.U32(Count) || Count > MaxRynthTradeItems)
+		{
+			return false;
+		}
+		Out.resize(Count);
+		for (uint32_t& Item : Out)
+		{
+			uint32_t Properties = 0;
+			if (!Reader.U32(Item) || !Reader.U32(Properties) || !Item || Properties)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	static bool DecodeActionFields(uint32_t Type, FPayloadReader& Reader, FAction& Out)
 	{
 		switch (Type)
@@ -465,6 +509,7 @@ namespace AcCore::RynthLink
 		case ActionType::Drop:
 		case ActionType::Identify:
 		case ActionType::StopViewingContents:
+		case ActionType::TradeOpen:
 			return Reader.U32(Out.Object) && Out.Object;
 		case ActionType::QueryHealth:
 			// Zero stops the query.
@@ -486,7 +531,44 @@ namespace AcCore::RynthLink
 		case ActionType::RecallMansion:
 		case ActionType::RecallMarketplace:
 		case ActionType::RecallAllegianceHometown:
+		case ActionType::TradeClose:
+		case ActionType::TradeDecline:
+		case ActionType::TradeReset:
 			return true;
+		case ActionType::VendorBuy:
+			return DecodeVendorLines(Reader, Out) && Reader.U32(Out.Second);
+		case ActionType::VendorSell:
+			return DecodeVendorLines(Reader, Out);
+		case ActionType::TradeAdd:
+		{
+			// The slot is only a request: the server fills them in order.
+			uint32_t Slot = 0;
+			return Reader.U32(Out.Object) && Reader.U32(Slot) && Out.Object;
+		}
+		case ActionType::TradeAccept:
+		{
+			// The game's Trade object. The session sends its own: which trade, who and what is offered are kept, to compare.
+			uint32_t Word = 0;
+			uint32_t Stamp[2]{};
+			if (!Reader.U32(Out.Object) || !Out.Object || !Reader.U32(Stamp[0]) || !Reader.U32(Stamp[1]))
+			{
+				return false;
+			}
+			std::memcpy(&Out.Stamp, Stamp, sizeof(Out.Stamp));
+			constexpr uint32_t RegisteredStage = 2; // The game's stage for a trade with a partner.
+			if (!Reader.U32(Word) || Word != RegisteredStage)
+			{
+				return false;
+			}
+			for (int32_t Index = 0; Index < 3; ++Index) // Flags: whether the player began it, and both acceptances.
+			{
+				if (!Reader.U32(Word) || Word > 1)
+				{
+					return false;
+				}
+			}
+			return DecodeTradeSide(Reader, Out.Items) && DecodeTradeSide(Reader, Out.PartnerItems);
+		}
 		case ActionType::AnswerConfirmation:
 			return Reader.U32(Out.Object) && Reader.U32(Out.Second) && Reader.U32(Out.Third) && Out.Third <= 1;
 		case ActionType::Salvage:

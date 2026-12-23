@@ -1,4 +1,5 @@
 #include "AcBiomeCompactCoverageArtifact.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -154,7 +155,7 @@ bool FAcBiomeCompactCoverageRuntimeTest::RunTest(const FString&)
 	// Open() must expand the same bytes from disk to the same placements and identity,
 	// reading the block payload lazily rather than holding it resident.
 	{
-		const FString Path = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Automation"),
+		const FString Path = FPaths::Combine(AcTestScratch::Dir(),
 			TEXT("acbc_open_fixture.acbc"));
 		TestTrue(TEXT("fixture written"), FFileHelper::SaveArrayToFile(Bytes, *Path));
 		TSharedPtr<const FAcBiomeCompactCoverageArtifact, ESPMode::ThreadSafe> Opened =
@@ -198,7 +199,7 @@ bool FAcBiomeCompactCoverageRuntimeTest::RunTest(const FString&)
 			TestFalse(FString::Printf(TEXT("%s is not a chunk name"), Bad),
 				FAcBiomeCompactCoverageArtifact::ParseChunkFileName(Bad, Origin, Side));
 		}
-		const FString TierDir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Automation"),
+		const FString TierDir = FPaths::Combine(AcTestScratch::Dir(),
 			TEXT("acbc_tier_fixture"));
 		IFileManager::Get().DeleteDirectory(*TierDir, false, true);
 		IFileManager::Get().MakeDirectory(*TierDir, true);
@@ -282,7 +283,7 @@ bool FAcBiomeCompactCoverageRuntimeTest::RunTest(const FString&)
 		TestFalse(TEXT("incomplete block that admits candidates fails closed"),
 			FAcBiomeCompactCoverageArtifact::Parse(AdmittingIncomplete, Rejected).IsValid());
 		// Open() never expands an Incomplete block, so it must verify the payload up front.
-		const FString Path = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Automation"),
+		const FString Path = FPaths::Combine(AcTestScratch::Dir(),
 			TEXT("acbc_open_incomplete.acbc"));
 		TestTrue(TEXT("incomplete fixture written"), FFileHelper::SaveArrayToFile(AdmittingIncomplete, *Path));
 		FString OpenRejected;

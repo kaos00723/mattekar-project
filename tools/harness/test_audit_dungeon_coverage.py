@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from tools.commit_charge import AvailableMemory
 from tools.world_art import audit_dungeon_coverage as audit
 
 STONE, TIMBER, OTHER = 0x08000166, 0x08000167, 0x08000200
@@ -31,7 +32,8 @@ class DungeonCoverageTest(unittest.TestCase):
         bridge.is_pie_running.return_value = True
         bridge.exec_console.return_value = "AC_DUNGEON_COVERAGE_STARTED"
         with tempfile.TemporaryDirectory() as temp, patch.object(audit.profile, "REPO", Path(temp)), \
-                patch.dict(sys.modules, {"tools.harness.editor_bridge": editor}), patch.object(audit.time, "sleep") as wait:
+                patch.dict(sys.modules, {"tools.harness.editor_bridge": editor}), patch.object(audit.time, "sleep") as wait, \
+                patch.object(audit, "available_memory", return_value=None):
             folder = Path(temp) / "ue/Saved/DungeonCoverage"
 
             def finish_after_retry(seconds):
@@ -42,6 +44,15 @@ class DungeonCoverageTest(unittest.TestCase):
             with patch.object(Path, "read_text", side_effect=["0/1", PermissionError()]):
                 result = audit.request_native([(None, None, BLOCK | 1)], {BLOCK | 1: []})
             self.assertEqual(result, {BLOCK | 1: row(BLOCK | 1)})
+
+    def test_a_request_stops_before_commit_runs_out(self):
+        # An audit that ran on exhausted Windows commit and killed the editor (#9125).
+        editor = Mock(spec=["EditorBridge"])
+        low = AvailableMemory(physical_bytes=2**36, commit_bytes=(audit.MIN_COMMIT_GB - 1) * 2**30)
+        with patch.dict(sys.modules, {"tools.harness.editor_bridge": editor}), \
+                patch.object(audit, "available_memory", return_value=low), self.assertRaisesRegex(RuntimeError, "commit"):
+            audit.request_native([(None, None, BLOCK | 1)], {BLOCK | 1: []})
+        editor.EditorBridge.assert_not_called()
 
     def setUp(self):
         # Three rooms in the set: two open onto a passage (one context), one onto a cave. A cave alone is not in it.

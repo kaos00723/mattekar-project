@@ -54,8 +54,9 @@ def author(payload):
             variant = (u.load_asset(path) if ASSETS.does_asset_exist(path) else
                        u.AssetToolsHelpers.get_asset_tools().duplicate_asset(name, SHARED, native))
             EDIT.set_material_instance_parent(variant, master)
-            EDIT.set_material_instance_scalar_parameter_value(variant, "TundraContactDetailUvScale",
-                                                              1/145 if family == "Common" else 0.)
+            EDIT.set_material_instance_scalar_parameter_value(variant, "TundraContactDetailUvScale", 1/145)
+            EDIT.set_material_instance_static_switch_parameter_value(
+                variant, "ObsidianLayerEnabled", family == "NoVolcanic")
             EDIT.update_material_instance(variant)
             if errors := u.AcHoltburgPreviewLibrary.verify_material_shader_maps(variant):
                 raise RuntimeError(str(errors))

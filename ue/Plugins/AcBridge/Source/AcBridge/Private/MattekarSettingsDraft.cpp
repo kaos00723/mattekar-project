@@ -546,7 +546,7 @@ void UMattekarSettingsSubsystem::SetDraftResolution(FIntPoint Value)
 void UMattekarSettingsSubsystem::SetDraftFrameRateLimit(float Value)
 {
 	if (SettingsModel == nullptr || bDisplayConfirmationPending) { return; }
-	SettingsModel->EditDraftEngine().FrameRateLimit = MattekarFrameRate::Normalize(Value);
+	SettingsModel->EditDraftEngine().FrameRateLimit = MattekarFrameRate::NormalizeForeground(Value);
 	SettingsModel->RefreshDirty();
 }
 

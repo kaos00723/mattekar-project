@@ -151,6 +151,7 @@ private:
 	void Enqueue(const std::vector<uint8_t>& Frame);
 	// The history's inbound records as SERVER_MESSAGE frames.
 	void AppendHistory(std::vector<uint8_t>& Out) const;
+	void KeepHistory(uint8 Direction, uint16 Queue, const uint8* Bytes, size_t Size);
 	void Replay(bool bRynthReplays);
 	std::string MakeHello(const FString& Token) const;
 

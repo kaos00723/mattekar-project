@@ -157,6 +157,7 @@ void UAcObjectMirror::BeginActorRetire(uint32 ObjectId, uint64 SourceFrameIndex)
 	Retiring.HostGeneration = ActorHostGenerations.FindRef(ObjectId);
 	Retiring.RetireSourceFrameIndex = SourceFrameIndex;
 	Retiring.Actor = Actor;
+	ActorsHiddenInUnseenRooms.Remove(Actor);
 	if (AActor* RetiringActor = Actor.Get())
 	{
 		if (RetiringActor->IsA<ASkeletalMeshActor>())
@@ -282,6 +283,8 @@ void UAcObjectMirror::OnBridgeLost()
 	CorpseFootprintHolds.Reset();
 	HeldObjectParents.Reset();
 	CorpsesHiddenForDeath.Reset();
+	ActorsHiddenInUnseenRooms.Reset();
+	ObjectsInUnseenRooms.Reset();
 	RemoteSmoothers.Reset();
 	ServerPathFollowers.Reset();
 	ServerPathOffsets.Reset();
@@ -860,14 +863,12 @@ void UAcObjectMirror::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	{
 		TickMirroredObject(Presentation.Objects[i], Pass);
 	}
+	// Before the corpse handoff, so what this releases the handoff can still hide.
+	HideObjectsInUnseenRooms(Presentation, WeatherStreamer);
 	for (const TPair<uint32, uint32>& Handoff : Presentation.HiddenCorpses)
 	{
-		const AActor* Dying = FindDyingCreatureActor(Handoff.Value);
-		if (!Dying)
-		{
-			Dying = FindMirroredActor(Handoff.Value);
-		}
-		if (AActor* Actor = FindMirroredActor(Handoff.Key); Actor && !Actor->IsHidden() && Dying && !Dying->IsHidden())
+		if (AActor* Actor = FindMirroredActor(Handoff.Key);
+			Actor && !Actor->IsHidden() && IsCorpseHeldForDeath(Presentation, Handoff.Key))
 		{
 			Actor->SetActorHiddenInGame(true);
 			CorpsesHiddenForDeath.Add(Actor);

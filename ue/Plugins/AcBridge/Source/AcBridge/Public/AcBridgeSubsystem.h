@@ -175,7 +175,8 @@ public:
 	 *  is armed for a targeted use (a healing kit), both pick as its click does: the player's own body
 	 *  under the cursor first (#7464). */
 	uint32 PickUseTargetUnderCursor(uint32 PlayerObjectId, FAcWorldPickReport* OutReport = nullptr) const;
-	uint32 PickUseTargetAtScreenPosition(uint32 PlayerObjectId, const FVector2D& ScreenPosition) const;
+	uint32 PickUseTargetAtScreenPosition(uint32 PlayerObjectId, const FVector2D& ScreenPosition,
+		FAcWorldPickReport* OutReport = nullptr) const;
 	/** Pick a non-self creature/player at an explicit Slate screen position. Drag/drop owns
 	 * the pointer, so the player controller's cached mouse position is stale during this call. */
 	uint32 PickInventoryGiveTargetUnderCursor(

@@ -172,8 +172,8 @@ void UAcCreaturePilotComponent::UpdateMarkings()
 	FAcMarkingMapEntry& MapEntry = Caches.Maps.FindOrAdd(MapKey);
 	if (!MapEntry.Map.IsValid() && !MapEntry.Pending.IsValid() && !MapEntry.bFailed)
 	{
-		TArray<FAcMarkingTriangle> Local, Authored;
-		TArray<FTransform> Pose;
+		TArray<FAcMarkingTriangle> Local;
+		TArray<FTransform> Pose, RenderPose;
 		FString Error;
 		if (!AcGatherLocalMarkingTriangles(*Driver->GetSkeletalMeshAsset(), Local))
 		{ Error = TEXT("the Local mesh keeps no CPU geometry"); }
@@ -182,22 +182,24 @@ void UAcCreaturePilotComponent::UpdateMarkings()
 		else if (Fit.SolveBind(Pose, Error, FitSettings))
 		{
 			// At the bind every joint holds, so each seam ghost rests on its source bone.
-			TArray<FTransform> RenderPose;
 			AcCreaturePilotSeams::PoseRender(Pose, {}, Fit.GetBoneParts(), SeamGhosts, RenderPose);
-			AcGatherAuthoredMarkingTriangles(*RenderData, RenderPose, RenderBoneParts, RenderCapStart, Authored);
 		}
-		if (Authored.IsEmpty())
+		if (RenderPose.IsEmpty())
 		{
 			MapEntry.bFailed = true;
 			UE_LOG(LogAcCharacter, Warning, TEXT("AC_CREATURE_PILOT markings unavailable for setup 0x%08X: %s"), TargetSetupId, *Error);
 			return;
 		}
 		const int32 MapSize = bFarPayload ? FarMarkingMapSize : MarkingMapSize;
-		MapEntry.Pending = Async(EAsyncExecution::ThreadPool, [Authored = MoveTemp(Authored), Local = MoveTemp(Local),
-			SetupId = TargetSetupId, Shifts = Palette->MarkShifts, MapSize]()
+		// The worker poses the body itself: a Near one's tens of thousands of triangles held the game thread for a frame
+		// (#9356). It keeps the body's load alive until it is done.
+		MapEntry.Pending = Async(EAsyncExecution::ThreadPool, [Body = RenderData, RenderPose = MoveTemp(RenderPose),
+			BoneParts = RenderBoneParts, CapStart = RenderCapStart, Local = MoveTemp(Local), SetupId = TargetSetupId,
+			Shifts = Palette->MarkShifts, MapSize]()
 		{
-			// Retail parts carry tens of triangles, so a scan per texel stays cheap; the log keeps it measured.
 			const double Start = FPlatformTime::Seconds();
+			TArray<FAcMarkingTriangle> Authored;
+			AcGatherAuthoredMarkingTriangles(*Body, RenderPose, BoneParts, CapStart, Authored);
 			FAcCreatureMarkingMap Map = AcBuildCreatureMarkingMap(Authored, Local, MapSize, Shifts);
 			UE_LOG(LogAcCharacter, Display, TEXT("AC_CREATURE_PILOT markings correspondence for setup 0x%08X built in %.0f ms at %d px (%d authored, %d Local triangles)"),
 				SetupId, (FPlatformTime::Seconds() - Start) * 1000.0, MapSize, Authored.Num(), Local.Num());

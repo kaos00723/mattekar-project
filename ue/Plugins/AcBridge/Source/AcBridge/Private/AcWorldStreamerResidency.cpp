@@ -4,8 +4,11 @@
 
 #include "AcWorldStreamer.h"
 #include "AcWorldStreamerState.h"
+#include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
+#include "AcCompositePartArt.h"
 #include "AcWorldStreamerHelpers.h"
+#include "AcWorldStreamerTick.h"
 #include "AcGroundWindow.h"
 #include "AcAssetLibrary.h"
 #include "AcParticleCells.h"
@@ -199,4 +202,98 @@ void UAcWorldStreamer::PublishParticleCellAdmission(const FWorldPresentationCont
 	static const TSet<uint32> EmptyExterior;
 	OutCells.ConsumeRealized(World.bSuppressOverworld ? EmptyExterior : GetRealizedExteriorLandblocksCached(),
 		State().RealizedEnvCellScratch, World.SourceEpoch.BridgeEpoch, World.SourceEpoch.WorldEpoch);
+}
+
+const TArray<uint32>& UAcWorldStreamer::DistinctPlacementModels(uint32 CacheKey,
+	const TArray<FAcScenePlacement>& Placements, TMap<uint32, FAcDistinctPlacementModels>& Cache)
+{
+	FAcDistinctPlacementModels* Entry = Cache.Find(CacheKey);
+	if (Entry != nullptr && Entry->PlacementCount == Placements.Num())
+	{
+		return Entry->Models;
+	}
+	// Entries are a few words each; bound the map so a long wander cannot grow it without limit
+	// (a rebuild is one pass over the block's placements).
+	if (Entry == nullptr && Cache.Num() >= 4096) { Cache.Reset(); }
+	Entry = &Cache.FindOrAdd(CacheKey);
+	Entry->PlacementCount = Placements.Num();
+	Entry->Models.Reset();
+	TSet<uint32> Seen;
+	for (const FAcScenePlacement& Placement : Placements)
+	{
+		AcCompositePartArt::AddModels(Placement.ModelId, Seen, Entry->Models);
+	}
+	return Entry->Models;
+}
+
+void UAcWorldStreamer::TouchPlacementMeshResidency(uint32 CacheKey,
+	const TArray<FAcScenePlacement>& Placements, TMap<uint32, FAcDistinctPlacementModels>& Cache)
+{
+	for (const uint32 ModelId : DistinctPlacementModels(CacheKey, Placements, Cache))
+	{
+		Assets->TouchStreamedSetupMeshResidency(ModelId);
+	}
+}
+
+bool UAcWorldStreamer::TouchStreamedResidencyWindow(const TSet<uint32>& DesiredScene,
+	const TArray<uint32>& OrderedDesiredScenery, const TSet<uint32>& DesiredEnvCells)
+{
+	bool bComplete = true;
+	for (const uint32 Word : DesiredScene)
+	{
+		if (const TArray<FAcScenePlacement>* Placements = ResolveScenePlacements(Word))
+		{
+			TouchPlacementMeshResidency(Word, *Placements, State().SceneDistinctModels);
+		}
+		else { bComplete = false; }
+	}
+	for (const uint32 Word : OrderedDesiredScenery)
+	{
+		if (const TArray<FAcScenePlacement>* Placements =
+				ResolvePlacementBlock(Word, State().SceneryBin, State().LandblockScenery))
+		{
+			// A model with a default rig may be using its authored static mesh this generation.
+			TouchPlacementMeshResidency(Word, *Placements, State().SceneryDistinctModels);
+		}
+		else { bComplete = false; }
+	}
+	// A desired cell absent from the table (a PVS index with no record) has nothing to keep.
+	for (const uint32 FullId : DesiredEnvCells)
+	{
+		if (const FAcEnvCell* Cell = State().EnvCellsByCell.Find(FullId))
+		{
+			TouchPlacementMeshResidency(FullId, Cell->Statics, State().EnvCellDistinctModels);
+		}
+	}
+	return bComplete;
+}
+
+static bool AreLandblockSetsEqual(const TSet<uint32>& A, const TSet<uint32>& B)
+{
+	if (A.Num() != B.Num()) { return false; }
+	for (const uint32 Word : A)
+	{
+		if (!B.Contains(Word)) { return false; }
+	}
+	return true;
+}
+
+bool UAcWorldStreamer::KeepStreamedWindowResident(const FAcWorldStreamerTickState& Tick)
+{
+	if (State().bLastTouchPassComplete &&
+		State().StreamedTouchRetainedFrames < StreamedTouchRetainLimit &&
+		AreLandblockSetsEqual(Tick.DesiredScene, State().LastTouchedSceneWindow) &&
+		AreLandblockSetsEqual(Tick.DesiredScenery, State().LastTouchedSceneryWindow) &&
+		AreLandblockSetsEqual(Tick.DesiredEnvCells, State().LastTouchedEnvCellWindow))
+	{
+		++State().StreamedTouchRetainedFrames;
+		return true;
+	}
+	State().StreamedTouchRetainedFrames = 0;
+	State().bLastTouchPassComplete = TouchStreamedResidencyWindow(
+		Tick.DesiredScene, Tick.OrderedDesiredScenery, Tick.DesiredEnvCells);
+	State().LastTouchedSceneWindow = Tick.DesiredScene;
+	State().LastTouchedSceneryWindow = Tick.DesiredScenery;
+	State().LastTouchedEnvCellWindow = Tick.DesiredEnvCells;
+	return false;
 }

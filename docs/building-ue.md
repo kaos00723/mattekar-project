@@ -10,8 +10,8 @@ the "why it broke" reference. Running the whole stack is [running.md](running.md
   `<CompilerVersion>Latest</CompilerVersion>` (a UBT channel keyword: the newest
   installed MSVC, preferring the release channel, still excluding the engine's banned
   list in `Engine/Config/Windows/Windows_SDK.json` `BannedVisualCppVersions`),
-  `SourceFileWorkingSet Provider=None` (no `git status` working-set probes over the
-  engine tree, which hang), and `bDisableWaitOnMem=true` (below). Project scope is the
+  and `SourceFileWorkingSet Provider=None` (no `git status` working-set probes over the
+  engine tree, which hang). Project scope is the
   highest-precedence XmlConfig layer, so it outranks a stale user-scope `%APPDATA%` pin.
   Do not replace `Latest` with an exact MSVC pin (it breaks every machine without that
   build), and do not pass `-CompilerVersion=` on a PowerShell command line (PS 5.1
@@ -99,7 +99,8 @@ Default mode is `ui`.
   `EditorAppToolset.CaptureViewport` (its `bShowUI` is editor gizmos, **not** the HUD)
   and `SlateInspectorToolset.Screenshot`, reached through `list_toolsets` /
   `describe_toolset` / `call_tool`.
-- **`-game`:** the same console command works. The maintainers' unreal-mcp proxy launches
+- **`-game`:** the same console command works, but `viewport` is read in the next drawn frame, so its
+  file is written just after the command returns (watch the log). The maintainers' unreal-mcp proxy launches
   it with `launch_game {mcp:true}` and exposes `game_ac_screenshot`, which returns the
   written path.
 - **`AC_SCREENSHOT=<mode>`** takes a dev one-shot ~5 s after the mirror populates (into
@@ -141,18 +142,23 @@ written.
   the debris (not `reset --hard` + `clean`), redo the command with plain git (it downloads
   the LFS objects), check `git lfs fsck` and that the stash holds nothing the new tree
   lacks before dropping it, rebuild.
-- **One `cl.exe` with the CPU idle means commit is exhausted, not a slow build.** UE 5.8
-  always uses `UBAExecutor` (`bAllowUBAExecutor=false` only disables UBA detouring; it
-  does not bring back a classic parallel executor). Parallelism follows **commit
-  charge**: UBT's init cap (`Utils.GetMaxActionsToExecuteInParallel`) and UBA's runtime
-  memory gate read system memory *load*, which on Windows tracks committed memory. A
-  process leaking commit (usually a `svchost`: the DNS Client and AppX Deployment services
-  have both been seen) serializes
-  the build even with physical RAM free. `bDisableWaitOnMem=true` removes UBA's runtime
-  wait (the init cap still applies). `tools/run_ubt.py` and `tools/run_uat.py` run
-  `tools/commit_charge.py` as a preflight and warn at >= 85% commit; the fix is to find
-  and restart the committer (the warning prints a check that lists the top processes and,
-  for a `svchost`, the services it hosts), not to touch the build config.
+- **One `cl.exe` with the CPU idle means committed memory is high, even with RAM free.**
+  UE 5.8 always uses `UBAExecutor` (`bAllowUBAExecutor=false` only disables UBA detouring).
+  UBA starts no further compile while committed memory, plus what it predicts for the
+  running and next compiles, is above 85% of the commit limit, and kills the newest compile
+  above 95%; it always lets one run. The limit is RAM plus the page file's **current** size.
+  A page file Windows manages starts small and grows only under pressure, so several open
+  editors can pass the 85% line with tens of GB of RAM free. The log still says "Executing up
+  to 16 processes": that initial cap follows free physical RAM, not commit.
+  - **Fix:** set a larger fixed page file ([setup.md](setup.md#page-file)), or close or
+    restart an editor that has grown. Less often a service is leaking (a `svchost`: the DNS
+    Client and AppX Deployment services have both been seen).
+  - `tools/run_ubt.py` and `tools/run_uat.py` run `tools/commit_charge.py` first. It warns
+    when less than 8 GiB is left below the 85% line, and prints a check that lists the top
+    processes and the services they host. It never blocks the build.
+  - The percentages are `MemStartWaitPercent` and `MemStartKillPercent` in the engine's
+    `UbaHost.toml`. Do not turn that watchdog off: when commit really runs out, compiles fail
+    or an editor crashes. `bDisableWaitOnMem` does nothing on this engine.
 - **PIE hides asset hot-reloads.** Texture/mesh/material edits do NOT hot-reload into a
   running PIE session (only CVars and Live-Coded C++ do), so a live asset edit that
   shows "no change" is **not** a valid negative result: restart PIE before concluding
@@ -275,6 +281,12 @@ written.
     in open sky without bleeding wind motion onto foreground trees or roofs.
     Changes `DiaphragmDOF.{h,cpp}`, `DOFCommon.ush`, `VolumetricRenderTarget.{h,cpp,usf}`, and
     `DeferredShadingRenderer.cpp`: rebuild Renderer.
+  - `fix/editor-layout-per-project` -- a project whose `EditorPerProjectUserSettings` sets
+    `[Slate] bEditorLayoutPerProject` (ours does) keeps the editor's current panel layout in
+    `<project>/Saved/Config/EditorLayout.json`, first copied from the
+    `%LOCALAPPDATA%/UnrealEngine/Editor/EditorLayout.json` every project shares, which it then
+    leaves alone. Without the patch the key does nothing and checkouts keep overwriting each
+    other's panels (#9310). One file, `LayoutService.cpp`: rebuild Slate.
   - `fix/runtime-df-memory-resident-streaming` -- non-editor
     `FDistanceFieldSceneData::AsyncUpdate` streams mips from resident bulk data, which
     MattekarMeshRepresentation builds at runtime with in-memory `StreamableMips`. Without
@@ -374,6 +386,14 @@ written.
     Stock UE rounded the depth up to a power of two below the max, so Shoushi's 159 MB of bricks
     took a 256 MB atlas; it now takes 160 MB. Lowering the max instead would drop the
     full-resolution mips of nearby meshes once the atlas passes it. `.cpp`-only (`Renderer`).
+  - `fix/editor-pso-precaching-9327` -- `r.PSOPrecaching.Editor` (off in the engine, on in
+    `DefaultEngine.ini`) lets an editor build compile pipeline states in the background, as a
+    packaged game does. Stock UE never does in the editor, so PIE froze for 5-15 s when a region's
+    terrain was first drawn (#9327). `r.PSOPrecache.ProxyCreationStrategy` picks, live, what an
+    object does while its pipelines compile: 0 draws and the frame waits, 1 stays out until they are
+    ready, 2 wears the fallback material. Procedural meshes never ask for their own pipelines; ask
+    ahead for them as `AcRegionalScenery.cpp` does. All inside `WITH_EDITOR`, `.cpp`-only
+    (`RHI`, `Engine`).
 
   **Upgrading to a new upstream tag:** in `engine/` (Git Bash), with `release` checked
   out and fast-forwarded, fetch the tag and take the patched files from git. `<cur>` is

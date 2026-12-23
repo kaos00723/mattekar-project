@@ -10,6 +10,8 @@
 void UAcStaticParticleComponent::SetSessionDriven()
 {
 	bSessionDriven = true;
+	// Registration would otherwise switch the tick on.
+	PrimaryComponentTick.bStartWithTickEnabled = false;
 	SetComponentTickEnabled(false);
 	for (const TPair<uint32, FAcStaticParticleEmitter>& Entry : Emitters)
 	{

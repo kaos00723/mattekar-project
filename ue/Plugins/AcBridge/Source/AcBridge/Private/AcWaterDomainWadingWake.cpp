@@ -265,11 +265,11 @@ void UAcWaterDomain::UpdatePlayerWadingWake(const FAcEnvironmentPresentationStat
 				}
 			}
 			UE_LOG(LogAcWaterDomain, Log,
-				TEXT("AC_WADE body=%d waterline=%d depth=%.1f depth01=%.2f speed=%.0f intensity=%.2f active=%d"),
+				TEXT("AC_WADE body=%d waterline=%d depth=%.1f depth01=%.2f speed=%.0f intensity=%.2f active=%d drawn=%d"),
 				Sample.bBodyValid ? 1 : 0, Sample.bWaterlineValid ? 1 : 0,
 				PlayerWadingWake.GetDepthCm(), PlayerWadingWake.GetDepth01(),
 				PlayerWadingWake.GetSpeedCmPerSecond(), PlayerWadingWake.GetIntensity(),
-				PlayerWadingWake.IsActive(Sample.ClockSeconds) ? 1 : 0);
+				PlayerWadingWake.IsActive(Sample.ClockSeconds) ? 1 : 0, bPlayerWadingWakeDrawn ? 1 : 0);
 		}
 	}
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AcWaterBuild.h"
 #include "AcWaterInteractionField.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
@@ -20,6 +21,27 @@
 // Shared across the staging and rendition-participant TUs (formerly a file-local
 // DEFINE_LOG_CATEGORY_STATIC in the monolith); defined once in AcWaterDomainStaging.cpp.
 DECLARE_LOG_CATEGORY_EXTERN(LogAcWaterDomain, Log, All);
+
+namespace AcWaterDomainInternal
+{
+	struct FAcWaterWakePolicyV1
+	{
+		/** Follow the player's body through the water. The wading sound needs it, so no graphics or
+		 *  motion setting turns it off (issue #9299). */
+		bool bTrackPlayer = false;
+		bool bDrawPlayerWake = false;
+		bool bCreatureWakes = false;
+	};
+
+	inline FAcWaterWakePolicyV1 ResolveWakePolicy(bool bDedicated, bool bReducedMotion, EAcWaterQuality Quality)
+	{
+		FAcWaterWakePolicyV1 Policy;
+		Policy.bTrackPlayer = bDedicated;
+		Policy.bDrawPlayerWake = bDedicated && !bReducedMotion && Quality >= EAcWaterQuality::Medium;
+		Policy.bCreatureWakes = bDedicated && !bReducedMotion && Quality >= EAcWaterQuality::High;
+		return Policy;
+	}
+}
 
 struct UAcWaterDomain::FCandidate
 {
@@ -164,6 +186,12 @@ struct UAcWaterDomain::FCompletion
 	uint32 Landblock = 0;
 	bool bCancelled = false;
 	bool bHasOwnershipBinding = false;
+	bool bSeaMesh = false;
+	// Built on the worker for a completion with an ownership binding.
+	bool bHasPlanes = false;
+	AcWaterBuild::FPlanes Planes;
+	AcWaterBuild::FSurface Surface;
+	FString SurfaceError;
 };
 
 struct UAcWaterDomain::FAsyncState
@@ -317,12 +345,9 @@ namespace AcWaterDomainInternal
 		const TArray<TWeakObjectPtr<class UProceduralMeshComponent>>& NearComponents,
 		const TArray<TWeakObjectPtr<class UProceduralMeshComponent>>& FarComponents,
 		bool bUseFar);
-	class UProceduralMeshComponent* BuildCoarseFarSeaComponent(
-		AActor& Actor, USceneComponent& Root, UMaterialInterface& FarSurfaceMaterial,
-		const TArray<FVector>& CoarsePositions, const TArray<int32>& CoarseTriangles,
-		const TArray<FVector>& CoarseNormals, const TArray<FVector2D>& CoarseUVs,
-		TFunctionRef<void(UMaterialInstanceDynamic*)> ConfigureSurfaceMid,
-		FString& OutError);
+	/** A registered water component of Root that draws Section with Material and touches nothing else. */
+	class UProceduralMeshComponent& AddWaterMesh(
+		AActor& Actor, USceneComponent& Root, UMaterialInstanceDynamic& Material, FProcMeshSection&& Section);
 
 	constexpr int32 MaxWaterWaveBandsV1 = 3;
 	// Issue #1164: the runtime-only body class of a terrain-derived water region (the open sea,
@@ -331,10 +356,6 @@ namespace AcWaterDomainInternal
 	// scaling (deep sea vs shallows vs standing water) rides the shore texture's B channel, not
 	// separate classes, so adjacent types ramp instead of switching recipe at a hard edge.
 	constexpr uint8 TerrainDerivedSeaBodyClass = 8;
-	// Issue #1164: game-thread bound on how many terrain-derived regions one staging pump builds
-	// (planes + sheet + MID each); a cold region crossing has ~225 resident landblocks.
-	constexpr int32 MaximumTerrainDerivedStagesPerPump = 4;
-
 	// Landblock words ascending, or with a focus (the arrival while a loading hold covers the world, #8607)
 	// nearest it first (Chebyshev distance), then ascending.
 	inline void SortNearestFirst(TArray<uint32>& Landblocks, uint32 Focus)

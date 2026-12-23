@@ -77,11 +77,15 @@ def terrain_variants(scene):
         season["apply_settled_snow"](terrain)
         terrain = packager.material(terrain,scene.path.name+"/M_Terrain")
     variants = {}
-    for tier in ("Off", "Low", "High", "Ultra"):
-        original = u.load_asset(f"{runtime}/SurfaceShaderVariants/MI_AcSurfaceTerrain_Common_{tier}")
-        if original and original.get_editor_property("parent") == master:
-            variant = clone(original)
-            editing.set_material_instance_parent(variant, terrain)
-            variants[original] = (packager.save_copy(variant,scene.path.name+"/MI_Terrain_"+tier)
-                                  if packager else variant)
+    # NoVolcanic is the ground near obsidian plains; it differs from Common only in keeping that layer.
+    for family, prefix in (("Common", ""), ("NoVolcanic", "NoVolcanic_")):
+        for tier in ("Off", "Low", "High", "Ultra"):
+            original = u.load_asset(f"{runtime}/SurfaceShaderVariants/MI_AcSurfaceTerrain_{family}_{tier}")
+            if original and original.get_editor_property("parent") == master:
+                variant = clone(original)
+                editing.set_material_instance_parent(variant, terrain)
+                editing.set_material_instance_static_switch_parameter_value(
+                    variant, "TundraCompositionEnabled", False)
+                variants[original] = (packager.save_copy(variant,scene.path.name+"/MI_Terrain_"+prefix+tier)
+                                      if packager else variant)
     return variants

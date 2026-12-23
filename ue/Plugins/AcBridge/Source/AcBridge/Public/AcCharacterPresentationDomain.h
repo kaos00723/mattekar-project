@@ -11,6 +11,7 @@
 #include "AcCharacterPresentationDomain.generated.h"
 
 class UAcAssetLibrary;
+class UAcCreaturePilotSetComponent;
 class UAcBridgeSubsystem;
 class UAcWorldStreamer;
 class UAcLegacyViewDomain;
@@ -85,8 +86,8 @@ class ACBRIDGE_API UAcCharacterPresentationDomain final : public UAcDomain
 	GENERATED_BODY()
 
 public:
-	/** False while a known character in this landblock waits on its Restored outfit (pieces
-	 *  rounding or the build allowance spent), so portal space holds until it can arrive Restored. */
+	/** False while a known character in this landblock waits on its Restored outfit (pieces rounding or the
+	 *  build allowance spent) or on its composition, so portal space holds until it can arrive complete. */
 	bool AreRestoredOutfitsReady(uint32 LandblockWord) const
 	{
 		return !PendingRestoredLandblocks.Contains(static_cast<uint16>(LandblockWord & 0xFFFFu));
@@ -272,6 +273,7 @@ private:
 	friend class FAcEmptyPartSwapCompositionTest;
 	friend class FAcPartTextureRemapCompositionTest;
 	friend class FAcCorpseAppearanceCacheTest;
+	friend class FAcCreatureReplacementTickTest;
 	friend class FAcCharacterAttachmentTest;
 	friend class FAcRuntimeSkeletalObservedDemandTest;
 	friend class FAcMirroredStaticWeatherTest;
@@ -284,7 +286,11 @@ private:
 	 *  under the budget and starts queued reads (ADR 0057 phase 3). */
 	void UpdateCreaturePayloads();
 	void ClearCreatureReplacements();
-	TMap<uint64,TWeakObjectPtr<AActor>> CreatureReplacements;
+	/** Once a frame: a registration ticks only while the frame holds an object of its setup, or it still has a creature
+	 *  or a payload to look after. Runs before actor components' late tick, so a creature binds the frame it arrives. */
+	void UpdateCreatureReplacementTicks(const FAcCoherentPresentationFrameV1& Presentation);
+	/** By AcCreaturePilotRegistrationKey; each component sits on a host actor of its own. */
+	TMap<uint64,TWeakObjectPtr<UAcCreaturePilotSetComponent>> CreatureReplacements;
 	/** The payload loader every registration shares: each payload loads on first sight and once for all rows naming
 	 *  it (#4776). Fresh for each registration pass, so a directory that failed is tried again after a re-register. */
 	TSharedPtr<FAcCreaturePilotPayloadLoads> CreaturePayloads;
@@ -313,6 +319,16 @@ private:
 	uint32 PresentingCellId = 0;
 	uint32 PresentingObjectFlags = 0;
 	uint32 PresentingWeenieClassId = 0;
+	/** The outfit that object draws now, which it keeps while the one it changed into is built (#9280); null when it has
+	 *  none or has kept it too long. Set and cleared by ApplyCommittedCharacterRigSteady, as is whether it was kept. */
+	USkeletalMesh* PresentingHeldOutfit = nullptr;
+	bool bPresentedHeldOutfit = false;
+	/** That object's outfit is being put together off the game thread. */
+	bool bPresentingOutfitBuilding = false;
+	/** Objects this domain keeps unseen while a new character's first outfit is put together: the character and what it
+	 *  holds (#9372). */
+	TSet<uint32> HiddenForOutfit;
+	void HideCharactersAwaitingOutfits(const struct FAcCoherentPresentationFrameV1& Presentation);
 	TMap<uint32, FAcReviewClip> ReviewClips;
 	/** Cleared overrides whose actor still carries the review clip; the next apply drops it so a
 	 *  source-cursor gap holds the live rig rather than the review pose. */
@@ -337,6 +353,8 @@ private:
 	 *  rebuilt on each complete frame before presentation (an incomplete frame keeps the last),
 	 *  read by the teleport gate after it (ADR 0010 order). */
 	TSet<uint16> PendingRestoredLandblocks;
+	/** Time this tick spent composing characters while the portal tunnel covers the world. */
+	double HoldComposeSpentSeconds = 0.0;
 
 	// Restored Characters (issue #2722). Gated per object on Characters resolving to a Local Restored
 	// provider for the Setup: a character or creature with a joint table presents an outfit of
@@ -451,8 +469,9 @@ private:
 	TOptional<TMap<uint16,FLinearColor>> ComputeRuntimePaletteTexels(const struct FAcRuntimeSlotPalettes& Paint);
 	/** Refreshes per-instance composition when its inputs change. Part swaps and texture overrides still
 	 *  apply during palette overflow. Native publishes shifts as a unit per object, so complete rows can
-	 *  supply a color measurement even when another object's palette did not fit. */
-	void MaintainRuntimeRigComposition(struct FAcActorMirrorState& State, AActor* Actor, uint32 SetupId,
+	 *  supply a color measurement even when another object's palette did not fit. False when the portal
+	 *  tunnel's allowance for this frame is spent and the refresh waits for a later one (#9240). */
+	bool MaintainRuntimeRigComposition(struct FAcActorMirrorState& State, AActor* Actor, uint32 SetupId,
 		const TArray<int32>* SwapIdx, const TArray<int32>* OverrideIdx,
 		const TArray<int32>* ShiftIdx, const struct AcBridgeFrame* Frame,
 		const TArray<uint32>& PalHashes, bool bNoDraw, TConstArrayView<AcCore::FTextureMapChange> PartTextureChanges,

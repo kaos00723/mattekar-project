@@ -4,6 +4,7 @@
 
 #include "AcCharacterPresentationDomain.h"
 #include "AcCharacterTextureRemaps.h"
+#include "AcDomainProfile.h"
 #include "AcRuntimeTexture.h"
 #include "AcPartFollowerComponent.h"
 #include "AcRestoredOutfits.h"
@@ -609,6 +610,7 @@ UMaterialInstanceDynamic* UAcCharacterPresentationDomain::ResolveRuntimeRecolorM
 		RuntimeComposeTextureCache.Reset();
 	}
 	UMaterialInstanceDynamic* MID = nullptr;
+	AcDomainProfile::FStep Step(TEXT("palette texture"));
 	const bool bClipmap = (Slot.Binding.TextureVariant & (1u << 30)) != 0;
 	const bool bInvAlpha = (Slot.Binding.TextureVariant & (1u << 31)) != 0;
 	UTexture2D* Texture = BuildRuntimeRecolorTexture(Map, Pal, bClipmap, bInvAlpha);
@@ -792,6 +794,7 @@ bool UAcCharacterPresentationDomain::ApplyRuntimeTextureOverrides(
 						}
 					}
 				}
+				AcDomainProfile::FStep Step(TEXT("override material"));
 				FAcRuntimeMaterialInstance Instance;
 				FString Error;
 				if (FAcRuntimeMaterialBinding::CreateTransientWithTexture(

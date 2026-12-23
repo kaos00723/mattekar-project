@@ -1,20 +1,16 @@
-"""Warn when Windows commit charge is high enough to throttle a UBT build.
+"""Warn when committed memory is high enough to make a UE build run few compiles at once.
 
-UE 5.8 builds run under Unreal Build Accelerator (ParallelExecutor was removed;
-see ue/Saved/UnrealBuildTool/BuildConfiguration.xml). Both UBT's init-time
-parallelism cap (Utils.GetMaxActionsToExecuteInParallel, via
-GC.GetGCMemoryInfo) and UBA's runtime memory gate key on system memory
-*load* -- which on Windows tracks commit charge, not physical-free. A process
-leaking committed memory (usually a svchost service: the DNS Client and the AppX
-Deployment Service have both been seen) can drive commit near its limit while tens of GB of physical RAM stay free, and
-the build then serializes to about one cl.exe with the CPU idle.
+UE 5.8 builds run under Unreal Build Accelerator (UBA). Its scheduler starts no further
+compile while committed memory, plus what it predicts for the running and next compiles, is
+above 85% of the commit limit, and kills the newest compile above 95%; it always lets one
+run. The limit is RAM plus the page file's CURRENT size, so a page file that Windows manages
+(small until commit nears the limit) lets a few open editors serialize a build while tens of
+GB of RAM are free. See docs/building-ue.md.
 
-bDisableWaitOnMem=true removes UBA's runtime wait, but the init cap still reads
-commit, and a badly leaking box can starve everything. So this preflight prints
-a warning (it never blocks the build) when committed memory is at or above a
-threshold, and points at a read-only process check that names the services each
-top process hosts, so the cause gets fixed rather than blamed on "the build
-being slow". It never restarts anything itself.
+This preflight prints a warning (it never blocks the build) when little room is left below
+that line. It names the usual fixes, a larger fixed page file or closing an editor, then a
+read-only process check for the less common cause: a leaking service (the DNS Client and the
+AppX Deployment Service have both been seen). It never restarts anything itself.
 
 Windows-only in effect; on other platforms every entry point is a no-op.
 """
@@ -25,8 +21,12 @@ import ctypes
 import sys
 from typing import NamedTuple
 
-DEFAULT_THRESHOLD = 0.85
-_GIB = 1024.0 * 1024.0 * 1024.0
+_GIB = 1024 ** 3
+# MemStartWaitPercent in the engine's UbaHost.toml, which is not in this repository.
+OVERLAP_FRACTION = 0.85
+# Warn before the line, not at it: UBA counts the compiles it is about to start. A module
+# compile commits up to about 3 GiB, so less room than this runs two or three at a time.
+WARN_ROOM_BYTES = 8 * _GIB
 # #3911: one svchost hosts several services, so the check names them rather than
 # the warning guessing which one leaks. A PowerShell pipeline, printed to paste.
 REMEDY = ("Get-Process | Sort-Object PrivateMemorySize64 -Descending "
@@ -47,6 +47,16 @@ class CommitStatus(NamedTuple):
         if self.limit_bytes <= 0:
             return 0.0
         return self.committed_bytes / self.limit_bytes
+
+    @property
+    def overlap_limit_bytes(self) -> int:
+        """Committed bytes at which UBA stops running compiles side by side."""
+        return int(self.limit_bytes * OVERLAP_FRACTION)
+
+    @property
+    def room_bytes(self) -> int:
+        """Bytes left below that line; negative once past it."""
+        return self.overlap_limit_bytes - self.committed_bytes
 
 
 class AvailableMemory(NamedTuple):
@@ -106,57 +116,47 @@ def commit_status() -> CommitStatus | None:
     return CommitStatus(int(committed), int(status.ullTotalPageFile))
 
 
-def format_warning(status: CommitStatus, threshold: float) -> str | None:
-    """A one-and-a-bit line warning if over threshold, else None."""
-    if status.fraction < threshold:
+def _describe(status: CommitStatus) -> str:
+    room = status.room_bytes / _GIB
+    left = f"{room:.1f} GiB left" if room >= 0 else f"{-room:.1f} GiB past it"
+    return (f"{status.committed_bytes / _GIB:.1f} of {status.limit_bytes / _GIB:.1f} GiB "
+            f"committed ({status.fraction * 100:.0f}%); compiles stop overlapping at "
+            f"{status.overlap_limit_bytes / _GIB:.1f} GiB ({left})")
+
+
+def format_warning(status: CommitStatus) -> str | None:
+    """The warning to print when little room is left for parallel compiles, else None."""
+    if status.limit_bytes <= 0 or status.room_bytes >= WARN_ROOM_BYTES:
         return None
-    return (f"[commit] WARNING: committed memory at "
-            f"{status.fraction * 100:.0f}% "
-            f"({status.committed_bytes / _GIB:.0f} of "
-            f"{status.limit_bytes / _GIB:.0f} GiB) -- above "
-            f"{threshold * 100:.0f}%. UBT parallelism follows commit charge, "
-            f"so a build may run near-serial with the CPU idle. Find the "
-            f"committer (for a svchost, Services names what it hosts) and "
-            f"restart it. In PowerShell:\n[commit]   {REMEDY}")
+    return (f"[commit] WARNING: this build may run few compiles at once: {_describe(status)}.\n"
+            f"[commit]   Usual fix: set a larger fixed page file (docs/setup.md, \"Page file\"), "
+            f"or close or restart an editor that has grown.\n"
+            f"[commit]   Less often a service leaks. List the top processes in PowerShell:\n"
+            f"[commit]   {REMEDY}")
 
 
-def warn(threshold: float = DEFAULT_THRESHOLD) -> CommitStatus | None:
-    """Print a warning to stderr when commit is high. Never raises; never blocks.
+def warn() -> CommitStatus | None:
+    """Print a warning to stderr when room is short. Never raises; never blocks.
 
     Returns the status it read (or None when unavailable) so callers can log.
     """
     try:
         status = commit_status()
+        message = format_warning(status) if status is not None else None
+        if message:
+            print(message, file=sys.stderr, flush=True)
+        return status
     except Exception:  # a preflight must never break a build
         return None
-    if status is None:
-        return None
-    message = format_warning(status, threshold)
-    if message:
-        print(message, file=sys.stderr, flush=True)
-    return status
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = list(sys.argv[1:] if argv is None else argv)
-    threshold = DEFAULT_THRESHOLD
-    if args:
-        try:
-            threshold = float(args[0])
-        except ValueError:
-            print("usage: py tools/commit_charge.py [threshold_fraction]",
-                  file=sys.stderr)
-            return 2
+def main() -> int:
     status = commit_status()
     if status is None:
         print("[commit] commit charge unavailable on this platform")
         return 0
-    print(f"[commit] committed {status.committed_bytes / _GIB:.1f} of "
-          f"{status.limit_bytes / _GIB:.1f} GiB "
-          f"({status.fraction * 100:.0f}%)")
-    message = format_warning(status, threshold)
-    if message:
-        print(message, file=sys.stderr, flush=True)
+    print(f"[commit] {_describe(status)}", flush=True)
+    warn()
     return 0
 
 

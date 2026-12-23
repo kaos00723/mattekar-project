@@ -15,6 +15,7 @@
 #include "AcFrameContext.h"
 #include "AcBridgeLog.h"
 #include "AcTeleportGateInternal.h"
+#include "AcHoldAssetPacer.h"
 #include "AcHoldPacing.h"
 #include "AcNativePresentationAudit.h"
 #include "AcNativeSessionTypes.h"
@@ -158,6 +159,7 @@ void UAcTeleportGate::Initialize(UAcBridgeSubsystem& Owner)
 	Assets = Owner.GetDomain<UAcAssetLibrary>();
 	BiomeDressing = Owner.GetDomain<UAcBiomeDressingDomain>();
 	Characters = Owner.GetDomain<UAcCharacterPresentationDomain>();
+	AssetPacer = MakeShared<FAcHoldAssetPacer>();
 }
 
 void UAcTeleportGate::Deinitialize()
@@ -165,6 +167,7 @@ void UAcTeleportGate::Deinitialize()
 	// (No UnlockFOV: this domain no longer locks the camera FOV at all -- the exit is a screen-space
 	// remap. Calling it unconditionally would clear a lock some OTHER system owns.)
 	DespawnPortal();
+	AssetPacer.Reset();
 	Subsystem = nullptr;
 	Streamer = nullptr;
 	Mirror = nullptr;
@@ -376,16 +379,25 @@ double UAcTeleportGate::GetHoldBudgetScale() const
 	return bHolding ? AcHoldPacing::GetBudgetScale() : 1.0;
 }
 
+void UAcTeleportGate::StopPacingAssets()
+{
+	if (AssetPacer)
+	{
+		AssetPacer->Tick(false, 1.0);
+	}
+}
+
 void UAcTeleportGate::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 {
 	UWorld* World = Ctx.World;
 	if (World == nullptr || Subsystem == nullptr)
 	{
+		StopPacingAssets();
 		return;
 	}
-	// The destination's assets load through the engine's per-frame async slice; under a Frame Rate
-	// Limit, give it the rest of the scaled slice while the hold covers the world (#4480).
-	AcHoldPacing::AdvanceAsyncLoading(GetHoldBudgetScale());
+	// The destination's assets load through this slice while the hold covers the world, not the engine's own:
+	// it spreads their uploads (#9364) and grows with a Frame Rate Limit's frames (#4480).
+	AssetPacer->Tick(bHolding, GetHoldBudgetScale());
 
 	bool bWorldEntry = false;
 	TrackOutOfWorldFrames(Ctx, bWorldEntry);
@@ -631,6 +643,10 @@ void UAcTeleportGate::BeginTransitionHold(UWorld* World, const FAcFrameContextV2
 		// hold re-drives it to 0 via UpdatePortal.)
 	}
 	bHolding = true;
+	if (AssetPacer)
+	{
+		AssetPacer->BeginHold();
+	}
 	++HoldsBegun;
 	if (Subsystem != nullptr)
 	{
@@ -991,6 +1007,7 @@ void UAcTeleportGate::TickHoldRelease(UWorld* World, const FAcTeleportState& T, 
 
 void UAcTeleportGate::OnBridgeLost()
 {
+	StopPacingAssets(); // out of the world this domain does not tick
 	const bool bStillConnected = (Subsystem && Subsystem->GetReader()
 		&& Subsystem->GetReader()->IsConnected()) || IsNativeReturningToRoster();
 	if (bStillConnected && bWorldExitConfirmed && !bHolding)
@@ -1032,6 +1049,7 @@ void UAcTeleportGate::OnBridgeLost()
 
 void UAcTeleportGate::OnWorldPresentationHibernated()
 {
+	StopPacingAssets(); // hibernated, this domain does not tick
 	if (bHolding && !bWorldExitHold)
 	{
 		if (bSawActive && !bReadySent && Subsystem != nullptr)

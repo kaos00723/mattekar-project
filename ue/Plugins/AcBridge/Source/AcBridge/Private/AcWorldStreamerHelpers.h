@@ -5,6 +5,8 @@
 #include "AcWorldTeardownHelpers.h"
 #include "Engine/Texture2D.h"
 #include "TextureResource.h"
+#include "Containers/Array.h"
+#include "Containers/ArrayView.h"
 #include "Containers/Queue.h"
 #include "Containers/Set.h"
 #include "GameFramework/Actor.h"
@@ -117,6 +119,9 @@ namespace AcWorldStreamerPrivate
 
 	// True when any texel's road channel (weight byte 1) is strong enough to support paving.
 	bool ControlPlaneHasRoad(const TArray<uint8>& WeightPlane, int32 BytesPerTexel);
+	/** Whether a block needs the terrain variant that carries the obsidian plains surface. TypePlane is the
+	 *  block's terrain types with any neighbour gutter its texture filters across. */
+	bool ShowsObsidianGround(uint32 LandblockWord, const TArray<uint8>& TypePlane);
 	constexpr int32 VolcanicThermalLightVisibleBudget = 8;
 	constexpr int32 VolcanicThermalLightShadowBudget = 2;
 	constexpr float VolcanicThermalLightMinCoverage = 0.62f;
@@ -187,6 +192,11 @@ namespace AcWorldStreamerPrivate
 	{
 		return PoolIndex >= 0 && PoolIndex < VolcanicThermalLightShadowBudget;
 	}
+
+	/** Which chosen candidate each pool slot shows, as an index into ChosenKeys (nearest first). A candidate
+	 *  that stays in its tier (shadow key or fill) keeps its slot: a tier's slots are identical, so only its
+	 *  order would change, but moving a key light discards its cached shadow map (#9007). */
+	TArray<int32> AssignVolcanicThermalSlots(TConstArrayView<uint64> PreviousKeys, TConstArrayView<uint64> ChosenKeys);
 
 	int32 SurfaceDebugOpenObjects();
 	// ac.stream.Profile / ac.stream.BudgetMs for readers outside AcWorldStreamer.cpp. Read them

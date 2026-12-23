@@ -446,6 +446,7 @@ void UAcSetupLightService::SetOutdoorPlacement(AActor& Actor, bool bOutdoor)
 	{
 		Actor.Tags.Remove(AcOutdoorPlacementTag);
 	}
+	UAcAuthoredPropComponent::RefreshPlacementAmbient(Actor);
 }
 
 bool UAcSetupLightService::IsPlacement(const AActor& Actor)
@@ -1225,6 +1226,7 @@ UAcSetupLightService::EDungeonTreatment UAcSetupLightService::ResolveDungeonTrea
 			if (const USceneComponent* Root = Shell ? Shell->GetRootComponent() : nullptr)
 			{
 				const FVector Location = Entry.Light->GetComponentLocation();
+				if (AcRetiredMarkers::IsMineGalleryPool(*Root, Entry.SetupId, Location)) { return EDungeonTreatment::Retired; }
 				if (AcRetiredMarkers::IsDiffuseFill(*Root, Entry.SetupId, Location)) { return EDungeonTreatment::DiffuseFill; }
 				if (AcRetiredMarkers::IsCoveredByQuartz(*Root, Entry.SetupId, Location)) { return EDungeonTreatment::Retired; }
 			}
@@ -1242,6 +1244,19 @@ void UAcSetupLightService::ApplyFixtureHousingTreatment(AActor* Actor, bool bAct
 			Assets ? Assets->GetRequestedEffectsRendition() : 0);
 	}
 	AcApplyFixtureHousingTreatment(Actor, bActive, LitFraction);
+}
+
+void UAcSetupLightService::RefreshFixtureHousing(AActor& Actor)
+{
+	for (const FSpawnedLight& Spawned : SpawnedLights)
+	{
+		const ULightComponent* Light = Spawned.Light.Get();
+		if (Spawned.bFixtureHousing && Light && Light->GetOwner() == &Actor)
+		{
+			ApplyFixtureHousingTreatment(&Actor, Light->IsVisible());
+			return;
+		}
+	}
 }
 
 bool UAcSetupLightService::HasFixtureLightNear(const FVector& Location, float RadiusCm) const

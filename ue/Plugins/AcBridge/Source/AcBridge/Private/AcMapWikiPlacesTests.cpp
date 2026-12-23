@@ -1,4 +1,5 @@
 #include "MattekarMapSubsystem.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -21,7 +22,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMapWikiPlacesTest,
 
 bool FAcMapWikiPlacesTest::RunTest(const FString&)
 {
-	const FString ScratchDir = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("WikiPlacesTests"),
+	const FString ScratchDir = FPaths::Combine(AcTestScratch::Dir(), TEXT("WikiPlacesTests"),
 		FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT
 	{

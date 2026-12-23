@@ -5,13 +5,14 @@ import precision_field
 from holtburg_ground_material import find_node
 from material_graph_edit import quiet, surface_node, surface_tail
 from surface_weather_graph import property_source
-from obsidian_ground_surface import ground_code, bind_fragments, compose_caldera
+from obsidian_ground_surface import LAYER_INPUT, ground_code, bind_fragments, compose_caldera
 
 
 EDIT = unreal.MaterialEditingLibrary
 DESCRIPTION = "Dry obsidian plains glass and fracture joints"
 OUTPUTS = (("Color", 3), ("Normal", 3), ("Roughness", 1), ("Coverage", 1),
            ("NormalCoverage", 1), ("Reflectance", 1))
+LAYER_SWITCH = "ObsidianLayerEnabled"
 
 
 def connect(source, pin, destination, name):
@@ -25,6 +26,38 @@ def inputs(material, node):
     return {str(name): source for name, source in zip(names, sources)}
 
 
+def bind_layer_gate(material, node):
+    """Give the plains surface a static on/off input. Off compiles it out of a regional variant."""
+    if inputs(material, node).get(LAYER_INPUT):
+        return False
+    gate = EDIT.create_material_expression(material, unreal.MaterialExpressionStaticSwitchParameter)
+    quiet(gate, "parameter_name", LAYER_SWITCH)
+    quiet(gate, "default_value", True)
+    for pin, value in (("True", 1.0), ("False", 0.0)):
+        constant = EDIT.create_material_expression(material, unreal.MaterialExpressionConstant)
+        quiet(constant, "r", value)
+        connect(constant, "", gate, pin)
+    entry = unreal.CustomInput()
+    entry.set_editor_property("input_name", LAYER_INPUT)
+    quiet(node, "inputs", [*node.get_editor_property("inputs"), entry])
+    connect(gate, "", node, LAYER_INPUT)
+    return True
+
+
+def gate_saved_layer(material):
+    """Add the gate to a saved terrain master, keeping any regional code in front of the plains."""
+    node = next(n for n in EDIT.get_material_expressions(material)
+                if isinstance(n, unreal.MaterialExpressionCustom)
+                and n.get_editor_property("description") == DESCRIPTION)
+    code = node.get_editor_property("code")
+    ungated = "if(atlasWidth!=1024){"
+    if LAYER_INPUT not in code:
+        if code.count(ungated) != 1:
+            raise RuntimeError(f"{material.get_name()}: cannot find the obsidian atlas check")
+        quiet(node, "code", code.replace(ungated, f"if({LAYER_INPUT}<.5||atlasWidth!=1024){{"))
+    return bind_layer_gate(material, node)
+
+
 def compose(material):
     code = ground_code()
     nodes = list(EDIT.get_material_expressions(material))
@@ -32,6 +65,7 @@ def compose(material):
                      and n.get_editor_property("description") == DESCRIPTION), None)
     if previous:
         fragments = bind_fragments(material, previous)
+        bind_layer_gate(material, previous)
         quiet(previous, "code", code + "\n" + surface_tail(OUTPUTS))
         compose_caldera(material, previous, fragments)
         return
@@ -57,6 +91,7 @@ def compose(material):
                     IncomingRoughness=(town, "TownRoughness"), IncomingCoverage=(town, "TownMask"),
                     IncomingNormalCoverage=(town, "CommonNormalMask"))
     surface = surface_node(material, code, bindings, OUTPUTS)
+    bind_layer_gate(material, surface["Color"])
     surface["Color"].set_editor_property("description", DESCRIPTION)
     fragments = bind_fragments(material, surface["Color"])
     compose_caldera(material, surface["Color"], fragments)

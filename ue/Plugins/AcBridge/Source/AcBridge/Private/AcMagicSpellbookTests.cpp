@@ -1,4 +1,5 @@
 #include "AcMagicSpellOrder.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -68,7 +69,7 @@ namespace AcMagicSpellbookTests
 	/** A window manager with a writable profile active for Gid under its own transient folder. */
 	struct FProfile
 	{
-		FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("SpellbookFilters"),
+		FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("SpellbookFilters"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		UAcUiWindowManager* WindowManager = NewObject<UAcUiWindowManager>();
 

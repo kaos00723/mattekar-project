@@ -51,6 +51,40 @@ static float ScalarOf(const UMaterialInterface* Material, const TCHAR* Name)
 	return Value;
 }
 
+// A town banner's cloth wears a painted MID over its master. The mirror's weather pass wraps it, and that wrapper
+// takes the tier and keeps the painting (UAcTownBannerFrameLoadComponent).
+static void CheckTownClothTiers(FAutomationTestBase& Test, UAcAssetLibrary& Assets, UAcWorldStreamer& Streamer,
+	uint32 Word)
+{
+	const TCHAR* const Signs = TEXT("/Game/Mattekar/Rendition/WorldArt/Signs/AluvianFrame/");
+	UStaticMesh* ClothMesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("%sSM_TownCloth.SM_TownCloth"), Signs));
+	if (!Test.TestNotNull(TEXT("town banner cloth"), ClothMesh)) { return; }
+	UTexture2D* Painting = UTexture2D::CreateTransient(4, 4);
+	UMaterialInstanceDynamic* Paint = UMaterialInstanceDynamic::Create(ClothMesh->GetMaterial(0), &Streamer);
+	Paint->SetTextureParameterValue(TEXT("Painting"), Painting);
+	Paint->SetScalarParameterValue(TEXT("Founding"), 1.0f);
+	UStaticMeshComponent* Cloth = NewObject<UStaticMeshComponent>(&Streamer);
+	Cloth->SetStaticMesh(ClothMesh);
+	Cloth->SetMaterial(0, Paint);
+	const auto CheckCloth = [&Test, Cloth, Painting, Signs](const TCHAR* Tier)
+	{
+		const UMaterialInstanceDynamic* Worn = Cast<UMaterialInstanceDynamic>(Cloth->GetMaterial(0));
+		if (!Test.TestNotNull(TEXT("the cloth wears a wrapper"), Worn)) { return; }
+		Test.TestEqual(FString::Printf(TEXT("the cloth follows the %s tier"), Tier), Worn->Parent.Get(),
+			TierVariant(Signs, TEXT("TownCloth"), Tier));
+		UTexture* Shown = nullptr;
+		Worn->GetTextureParameterValue(FName(TEXT("Painting")), Shown);
+		Test.TestTrue(FString::Printf(TEXT("the cloth keeps its painting at %s"), Tier), Shown == Painting);
+		Test.TestEqual(FString::Printf(TEXT("the cloth keeps its finish at %s"), Tier), ScalarOf(Worn, TEXT("Founding")), 1.0f);
+	};
+	constexpr uint32 BannerObjectId = 0x8000A001;
+	Streamer.ApplySurfaceWeatherMaterials(Cloth, Word, 166.0f / 255.0f, 0, 0, 0, 0, BannerObjectId);
+	CheckCloth(TEXT("Off"));
+	Assets.SetSurfaceShaderTier(2);
+	Streamer.RefreshSurfaceWeatherMaterialsForTier(Cloth);
+	CheckCloth(TEXT("High"));
+}
+
 bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 {
 	UAcAssetLibrary* Assets = NewObject<UAcAssetLibrary>();
@@ -108,6 +142,7 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 	Streamer->BakedTerrain->WorldCoverageV3.Add(Word, Coverage);
 	Streamer->State().CoverageTextureCache.Add(Word, UTexture2D::CreateTransient(4, 4));
 	UMaterialInstanceDynamic* NativeWrapper = UMaterialInstanceDynamic::Create(Building, Streamer);
+	NativeWrapper->SetScalarParameterValue(TEXT("SurfaceSnowWorldProjection"), 1.0f);
 	FAcWeatherMaterialKey NativeKey;
 	NativeKey.LandblockWord = Word;
 	NativeKey.Source = Building;
@@ -176,6 +211,8 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 		Streamer->BindAuthoredExteriorWeather(MakeArrayView(&ReboundPart, 1), Placement, TEXT("PresentationAddition"));
 		TestEqual(TEXT("the addition initially enables its exterior"),
 			ScalarOf(ReboundPart->GetMaterial(0), TEXT("AuthoredExterior")), 1.0f);
+		TestEqual(TEXT("an addition takes the snow pattern of the surface it stands with"),
+			ScalarOf(ReboundPart->GetMaterial(0), TEXT("SurfaceSnowWorldProjection")), 1.0f);
 		UMaterialInstanceDynamic* Rebound = Streamer->SurfaceWeather->BindAuthoredSurfaceWeather(
 			*ReboundPart, 0, Placement, TEXT("CragstoneStructure"));
 		if (TestNotNull(TEXT("the second owner binds a weather wrapper"), Rebound))
@@ -420,6 +457,8 @@ bool FAcAuthoredSurfaceTierTest::RunTest(const FString&)
 	}
 	TestEqual(TEXT("an untagged component's own MID is left to its owner"),
 		Unowned->GetMaterial(0), static_cast<UMaterialInterface*>(UnownedMaterial));
+
+	CheckTownClothTiers(*this, *Assets, *Streamer, Word);
 	return true;
 }
 

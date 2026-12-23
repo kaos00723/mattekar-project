@@ -32,8 +32,21 @@ enum class EAcLightSlotKind : uint8
 	RoomOilLamp,
 	PassageOilLamp,
 	GratedRoomOilLamp,
+	MineLantern,
+	MineBracketLantern,
+	MineHoistLantern,
 	QuartzPocket,
 };
+
+inline bool IsMineLantern(EAcLightSlotKind Kind)
+{
+	return Kind == EAcLightSlotKind::MineLantern || Kind == EAcLightSlotKind::MineBracketLantern ||
+		Kind == EAcLightSlotKind::MineHoistLantern;
+}
+
+/** Only the full wick contributes a light. The others dress already lit runs. */
+enum class EAcLanternWick : uint8 { Full, Low, Out };
+inline const FVector AcMineWickOffset(0., 0., -36.);
 
 /** The flame light of the wall torch kit, in the torch's own frame (cm). */
 inline const FVector AcWallTorchFlameOffset(0.0, 28.0, 58.0);
@@ -43,6 +56,7 @@ struct FAcLightSlot
 {
 	FString Id;
 	EAcLightSlotKind Kind = EAcLightSlotKind::WallTorch;
+	EAcLanternWick Wick = EAcLanternWick::Full;
 	int32 Priority = 0;
 	/** Prefab-local mount: the room cells' shared frame, centimetres. */
 	FTransform Mount = FTransform::Identity;
@@ -140,6 +154,7 @@ struct FAcLightRoom
 
 	/** Fit the copy before testing light coverage and prop clearance. */
 	void FitPassageQuartz(uint32 AnchorCell, TConstArrayView<FBox> Props = {}, bool bHasWestElbow = false);
+	void FitMineLanterns(uint32 AnchorCell, TConstArrayView<FVector> Lights, TConstArrayView<FBox> Props);
 };
 
 enum class EAcLightSlotState : uint8
@@ -172,8 +187,8 @@ namespace AcPrefabLightSlots
 	/** Nor does architecture placed as a static (a stair tower's 8 x 8 m shell): its bounds span the
 	 *  room, not furniture. Square centimetres of footprint; the largest stair is about 11 m2. */
 	constexpr double MaxBlockingPropFootprintCm2 = 30.0 * 10000.0;
-	/** Whether a prop of these bounds can block a slot at all. */
-	bool IsBlockingProp(const FBox& Prop);
+	/** Open-bay hoists also yield to oversized seasonal scenery. */
+	bool IsBlockingProp(const FBox& Prop, EAcLightSlotKind Kind);
 
 	/**
 	 * The resolution rule. Lights are the light sources the copy already has (retail lit statics,

@@ -9,7 +9,9 @@
 #include "AcFrameRateDomain.h"
 #include "AcFrameContext.h"
 #include "AcLobbyDomain.h"
+#include "AcObjectMirror.h"
 #include "Containers/StringConv.h"
+#include "HAL/PlatformTime.h"
 
 /** v126: the protocol's AcUiVital (1 health, 2 stamina, 3 mana) as the model's; health for anything else. */
 static EAcUiVital AcUiVitalFromWire(uint32 Vital)
@@ -359,6 +361,16 @@ void UAcUiModel::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	if (Ctx.Frame != nullptr)
 	{
 		AcCopyRadarFrame(Ctx.Frame->radar, Radar);
+		if (const UAcObjectMirror* Mirror = Subsystem ? Subsystem->GetDomain<UAcObjectMirror>() : nullptr)
+		{
+			// Retail's radar passes over an object that has no room (gmRadarUI_DrawObjects, #9343).
+			const auto HasNoRoom = [Mirror](const FAcUiRadarContact& Contact)
+			{
+				return Mirror->IsInUnseenRoom(static_cast<uint32>(Contact.ObjectIid));
+			};
+			Radar.Contacts.RemoveAll(HasNoRoom);
+			Radar.CompassContacts.RemoveAll(HasNoRoom);
+		}
 		// v128 roster paired with this frame; when the writer has already moved on, keep the
 		// last roster for this tick rather than presenting nothing.
 		AcNameplateFrame NameplateFrame{};
@@ -430,13 +442,22 @@ void UAcUiModel::TickDomain(const FAcFrameContextV2& Ctx, float Dt)
 	TArray<FAcUiEvent> Events;
 	uint32 Dropped = 0;
 	Reader->ReadUiEvents(UiEventsLastSeq, Events, Dropped);
-	if (Dropped > 0)
-	{
-		// The ring lapped -- the tick fell far enough behind that the oldest events aged out.
-		// Expected only after a long hitch; log so a real regression is diagnosable.
-		UE_LOG(LogAcUi, Verbose, TEXT("UAcUiModel: dropped %u UI event(s) (ring lapped)"), Dropped);
-	}
+	NoteDroppedUiEvents(Dropped);
 	DispatchUiEvents(Events);
+}
+
+void UAcUiModel::NoteDroppedUiEvents(uint32 Dropped)
+{
+	// The game fell far enough behind that the oldest events went: chat the player never saw (#9330).
+	UnreportedUiEventDrops += Dropped;
+	const double Now = FPlatformTime::Seconds();
+	if (UnreportedUiEventDrops > 0 && Now >= NextUiEventDropReport)
+	{
+		constexpr double ReportSeconds = 10.0;
+		UE_LOG(LogAcUi, Warning, TEXT("%u chat or combat event(s) were lost while the game was busy."), UnreportedUiEventDrops);
+		UnreportedUiEventDrops = 0;
+		NextUiEventDropReport = Now + ReportSeconds;
+	}
 }
 
 void UAcUiModel::DispatchUiEvents(TConstArrayView<FAcUiEvent> Events)

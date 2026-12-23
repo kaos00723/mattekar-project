@@ -5,6 +5,7 @@
 #include "AcFarTerrainDomain.generated.h"
 
 class AActor;
+class UAcRegionalScenerySubsystem;
 class UAcSeasonDomain;
 class UAcWeatherDomain;
 class UAcWorldStreamer;
@@ -15,14 +16,14 @@ class UTexture2D;
 
 /**
  * The far terrain (#4719, #8816): ground past the streamed window, so distant land stands on the horizon instead
- * of the horizon ring. It draws 48 m terrain meshes (respecting AC authored cell split diagonals) paired with
+ * of the horizon ring. It draws full 24 m terrain meshes (respecting AC authored cell split diagonals) paired with
  * per-tile runtime-baked 24 m surface maps (normals, woodland canopy, valley cavity, albedo/roads, water/sea)
  * out to the Landscape tier's far radius (AcGroundWindow::GetFarRadius), in tiles of 8x8 landblocks rebuilt
  * only where the player's block, residency, window or far radius changed what they draw. Ground only: no
  * objects, collision, shadows or Lumen. The weather fog reaches it (the cutoff stands past it) and the horizon
  * ring stands behind it. Hidden indoors, in portal space and out of world.
- * Registered after the world streamer, whose terrain record it reads, and the season domain, whose settled cover
- * colours the tiles (a season change rebuilds them).
+ * Registered after the world streamer, whose terrain record it reads, the season domain, whose settled cover
+ * colours the tiles, and the biome dressing domain, whose deferred regional ground reveals it consumes.
  */
 UCLASS()
 class ACBRIDGE_API UAcFarTerrainDomain final : public UAcDomain
@@ -49,7 +50,7 @@ private:
 
 	bool EnsureRig(UWorld& World);
 	/** Queue the tiles the player's block, residency, window or far radius now draw differently; drop those past the far edge. */
-	void Rebuild(int32 PlayerX, int32 PlayerY, int32 WindowRadius, int32 FarRadius);
+	void Rebuild(int32 PlayerX, int32 PlayerY, int32 WindowRadius, int32 FarRadius, const UAcRegionalScenerySubsystem* Regional);
 	/** Build queued tiles, nearest first, for up to TileBuildBudgetSeconds (at least one). */
 	void BuildPendingTiles(UWorld& World);
 	void SetVisible(bool bVisible);
@@ -91,6 +92,14 @@ private:
 	TArray<TObjectPtr<UObject>> OwnedRenderObjects;
 	/** What each tile was built for (its drawn blocks and the window edge beside it); equal means current. */
 	TMap<FIntPoint, uint64> TileSignatures;
+	/** What a tile beside the window is built from, whichever of its blocks are drawn (#9385): such a tile redraws,
+	 *  in the same frame, for every block that streams in or out. Dropped when the window moves away. */
+	struct FTileSources;
+	TMap<FIntPoint, TSharedPtr<FTileSources>> TileSources;
+	/** The streamer's terrain sources TileSources was read from. */
+	uint64 TileSourcesRevision = 0;
+	/** The 64-bit drawn-block mask currently present in each built tile mesh (for urgent seam-change detection). */
+	TMap<FIntPoint, uint64> TileDrawnMasks;
 	/** Whether each tile's static 24 m maps have already been baked (maps depend only on TileX, TileY). */
 	TSet<FIntPoint> TilesWithMaps;
 	/** A tile the last rebuild queued: its drawn blocks and the signature it is built for. */
@@ -99,8 +108,10 @@ private:
 		FIntPoint Key{0, 0};
 		uint64 Drawn = 0;
 		uint64 Signature = 0;
+		bool bUrgentSeamUpdate = false;
+		bool bWindowNear = false;
 	};
-	/** Tiles still to build, farthest first (built from the back). */
+	/** Tiles still to build, farthest first (built from the back); urgent window-seam tiles build first. */
 	TArray<FPendingTile> PendingTiles;
 	static constexpr double TileBuildBudgetSeconds = 0.003;
 	/** The inputs of the last rebuild; -1 = none. */
@@ -109,6 +120,7 @@ private:
 	int32 BuiltWindowRadius = -1;
 	int32 BuiltFarRadius = -1;
 	uint64 BuiltResidencyRevision = 0;
+	uint64 BuiltGroundVisibilityRevision = 0;
 	/** The material parameters last set; -1 = none. */
 	struct FTone
 	{

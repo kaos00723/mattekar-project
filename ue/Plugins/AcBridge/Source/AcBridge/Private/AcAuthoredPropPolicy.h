@@ -45,6 +45,9 @@ enum class ERole
 	// The Viamontian town fountain (a gilt-bladed granite ring round a column of four horned heads), drawn retail
 	// before batch-23.
 	ViamontianFountain,
+	// The street lamp of the Viamontian towns. Its lantern is a mesh of its own, so the light's housing rule reaches it
+	// and leaves the tall pole alone.
+	ViamontianStreetLamp,
 	// The worm-bored hive dripstone pair that replaced the green crystals in Olthoi tunnels (#4275).
 	OlthoiDripstoneHanging, OlthoiDripstoneStanding, OlthoiFlowstonePair, OlthoiCeilingFan, OlthoiHiveEgg, OlthoiGroundClaws,
 	// The stone-and-timber halls' frame: the wall post and the upper piece that carries it to the ceiling
@@ -120,8 +123,17 @@ enum class ERole
 	ChorizitePillar, PillarOfTheHeart, DirectivesCache, ColosseumVault, TimberRoofedCrypt,
 	CollegiumConveyance, DocumentsDesk, IndecipherableLectern, LivingTomeLectern, FletchingTable,
 	StonePedestalBrazier, PlainWoodenKeg, HolidayGiftBox, LargeGoldenCoin, MossyHollowLogs,
-	PileOfSticks, SteppingStoneMed, SteppingStoneSmall, DarkBasaltSlab
+	PileOfSticks, SteppingStoneMed, SteppingStoneSmall, DarkBasaltSlab,
+	// The great cloth standards that the server plants: two banners back to back on a tall pole (#9220).
+	BlightStandard, HandStandard, WebStandard, BloodStandard
 };
+
+/** A great cloth standard. It takes the light of the other crest banners (AcWallArtAmbient). */
+inline bool IsGreatStandard(ERole Role)
+{
+	return Role == ERole::BlightStandard || Role == ERole::HandStandard ||
+		Role == ERole::WebStandard || Role == ERole::BloodStandard;
+}
 
 inline bool IsFortFixture(ERole Role)
 {
@@ -435,6 +447,7 @@ inline constexpr FRoleEntry RoleEntries[] =
 	{0x02000117, ERole::FountainBasin}, {0x010006AB, ERole::FountainBasin},
 	{0x02000AA3, ERole::GardenFountain}, {0x01002516, ERole::GardenFountain},
 	{0x0200123A, ERole::ViamontianFountain},
+	{0x02001239, ERole::ViamontianStreetLamp},
 	// Batch-11 smithy and shop goods. Not the bandage roll, the apothecary jar or the armour displays:
 	// their Setups are shared with items the server recolours, which a placed prop would paint one colour (#4292).
 	{0x020000A7, ERole::Anvil}, {0x010007B7, ERole::Anvil},
@@ -701,6 +714,10 @@ inline constexpr FRoleEntry RoleEntries[] =
 	{0x02001A44, ERole::SteppingStoneMed}, {0x01004628, ERole::SteppingStoneMed},
 	{0x02001A43, ERole::SteppingStoneSmall},
 	{0x02001AC8, ERole::DarkBasaltSlab},
+	{0x020017F1, ERole::BlightStandard},
+	{0x020017F2, ERole::HandStandard},
+	{0x020017F3, ERole::WebStandard},
+	{0x020017F4, ERole::BloodStandard},
 	{0x02000396, ERole::LargeStair},
 	{0x02000A4A, ERole::SmallStair},
 	{0x01002DE6, ERole::FishingRod},
@@ -969,7 +986,9 @@ inline bool HasSkeletalSource(uint32_t Id)
 		Value == ERole::DirectivesCache || Value == ERole::DocumentsDesk ||
 		Value == ERole::IndecipherableLectern || Value == ERole::LivingTomeLectern ||
 		Value == ERole::StonePedestalBrazier || Value == ERole::PlainWoodenKeg ||
-		Value == ERole::HolidayGiftBox || Value == ERole::DarkBasaltSlab;
+		Value == ERole::HolidayGiftBox || Value == ERole::DarkBasaltSlab ||
+		// The Creeping Blight's banners are also creatures (wcid 37544), planted for a Player Killer to take.
+		IsGreatStandard(Value);
 }
 
 /** Roles whose authored mesh already carries their server texture or palette remap (no recolored item fallback). */

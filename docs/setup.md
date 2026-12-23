@@ -93,6 +93,24 @@ the engine build; `--no-nightly` skips the scheduled task and `--nightly-at HH:M
 > extracted, needs no credential, and only warns when GitHub is unreachable. The weenie lookups
 > (`lookup_weenie`) and the icon ranking read it; nothing in the build does.
 
+## Page file
+
+A machine that builds with editors open needs a large page file, even with plenty of RAM: the
+build tool runs compiles side by side only while committed memory is below 85% of RAM plus the
+page file's current size ([building-ue.md](building-ue.md) "One `cl.exe`"). Windows' automatic
+setting starts small, so set a fixed size:
+
+- **Size:** as large as the RAM, and at least 64 GB. To work it out for your own load, take
+  the "Committed" figure in Task Manager (Performance -> Memory) with your usual editors open,
+  add 3 GB for each compile you want at once, divide by 0.85 and subtract the RAM. For
+  example, 112 GB committed plus 16 compiles on a 96 GB machine needs about 92 GB.
+- **Where:** run `SystemPropertiesPerformance.exe`, then Advanced -> Virtual memory -> Change.
+  Clear "Automatically manage", choose "Custom size" on a fast drive with the space free, enter
+  the same number (in MB) as the initial and maximum size, press Set, and restart Windows.
+  The **initial** size is the one that counts; a large maximum alone does not help.
+
+`py tools/commit_charge.py` prints the committed memory, the limit and the room left.
+
 ## The refresh (and the nightly)
 
 [`tools/setup_and_refresh.py`](../tools/setup_and_refresh.py) is the recurring refresh
@@ -206,6 +224,11 @@ build outputs, so it costs about as much disk as the first one. What has to diff
   the first. Add a profile (`py tools\ac_credentials.py add <profile>`) and `select_account` it
   from the second checkout; each instance remembers the profile it last selected, falling back
   to the machine-wide active one. A launch refuses an account another checkout has in-world.
+- **Its editor window.** Nothing to set. Each checkout keeps its own panel layout
+  (`ue/Saved/Config/EditorLayout.json`, needs the engine patch `fix/editor-layout-per-project`)
+  and its own window place, saved a moment after a move (`[Mattekar.EditorWindow]` in the file
+  above), and names its folder in the window title. The first start opens clear of other running
+  editors. Layouts saved by name from the Window menu are not split by project.
 - **Nightly.** Each clone registers its own task; stagger the second
   (`setup.bat --nightly-at 04:30`) so the two do not build at once. An editor opened with an
   absolute project path holds off only that checkout's nightly.

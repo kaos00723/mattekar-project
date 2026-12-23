@@ -17,6 +17,7 @@
 #include "AcDatMesh.h"
 #include "AcCore/AcDatOverlay.h"
 #include "AcWorldSet.h"
+#include "AcPalisadeComponent.h"
 #include "AcPlankDock.h"
 #include "AcRiverBridge.h"
 #include "AcFireComponent.h"
@@ -28,7 +29,6 @@
 #include "AcShoJeweler.h"
 #include "AcShoInn.h"
 #include "AcShoSmithPropComponent.h"
-#include "AcCompositePartArt.h"
 #include "AcCragstoneStructures.h"
 #include "AcGeneralStore.h"
 #include "AcAuthoredPropComponent.h"
@@ -221,17 +221,18 @@ void UAcWorldStreamer::ApplyVolcanicDeadTreeMaterial(
 
 // Packed placement blobs (datpipe PlacementBin.cs) are byte-packed little-endian whole-world
 // manifests. Parse field-by-field with Memcpy; never copy a C struct over the stream.
-// Seek-read one block's payload out of a .bin. Opens per call -- blocks stream in a few at a time.
-static bool ReadFileSpan(const FString& Path, int64 Offset, uint32 Bytes, TArray<uint8>& Out)
+// Seek-read one block's payload out of a .bin. The file stays open only while a tick holds it (FAcPlacementHold).
+static bool ReadFileSpan(const FAcPlacementBin& Bin, const FAcPlacementBin::FSpan& Span, TArray<uint8>& Out)
 {
-	IPlatformFile& PF = FPlatformFileManager::Get().GetPlatformFile();
-	TUniquePtr<IFileHandle> File(PF.OpenRead(*Path));
-	if (!File.IsValid() || !File->Seek(Offset))
+	TSharedPtr<IFileHandle> File = Bin.File;
+	if (!File)
 	{
-		return false;
+		File = MakeShareable(FPlatformFileManager::Get().GetPlatformFile().OpenRead(*Bin.Path, /*bAllowWrite*/ true));
 	}
-	Out.SetNumUninitialized(static_cast<int32>(Bytes));
-	return File->Read(Out.GetData(), Bytes);
+	Out.SetNumUninitialized(static_cast<int32>(Span.Bytes));
+	const bool bRead = File && File->Seek(Span.Offset) && File->Read(Out.GetData(), Span.Bytes);
+	Bin.File = bRead && Bin.bHoldFile ? File : nullptr;
+	return bRead;
 }
 
 static void ParsePlacementRecords(const uint8* P, uint32 Count, bool bHasPlacementIds,
@@ -311,6 +312,7 @@ bool UAcWorldStreamer::LoadPlacementBinTable(const FString& Path, const char* Ma
 		Entries.Add({ Word, N, static_cast<int64>(Offset), bHasBuildings });
 	}
 	Out.Path = Path;
+	Out.File.Reset();
 	Out.Version = Version;
 	Out.bHasPlacementIds = bCurrentVersion;
 	Out.PlacementRecordBytes = bCurrentVersion ? 40 : 36;
@@ -350,7 +352,7 @@ const TArray<FAcScenePlacement>* UAcWorldStreamer::ResolvePlacementBlock(uint32 
 	}
 	TArray<uint8> Bytes;
 	if (Bin.PlacementRecordBytes == 0 || Span->Bytes != Span->Count * Bin.PlacementRecordBytes ||
-		!ReadFileSpan(Bin.Path, Span->Offset, Span->Bytes, Bytes))
+		!ReadFileSpan(Bin, *Span, Bytes))
 	{
 		UE_LOG(LogAcWorldStream, Warning, TEXT("%s: failed to read block 0x%04X"), *Bin.Path, LandblockWord);
 		return nullptr;
@@ -374,7 +376,7 @@ void UAcWorldStreamer::FindSceneObjectsInCell(uint32 FullCellId, TArray<FAcScene
 		TArray<uint8> Bytes;
 		if (!Span || State().SceneObjectsBin.PlacementRecordBytes == 0 ||
 			Span->Bytes != Span->Count * State().SceneObjectsBin.PlacementRecordBytes ||
-			!ReadFileSpan(State().SceneObjectsBin.Path, Span->Offset, Span->Bytes, Bytes))
+			!ReadFileSpan(State().SceneObjectsBin, *Span, Bytes))
 		{
 			return;
 		}
@@ -399,7 +401,7 @@ bool UAcWorldStreamer::ReadEnvCellBlock(uint32 LandblockWord, TArray<TPair<uint1
 	}
 	OutDeclared = Span->Count;
 	TArray<uint8> Bytes;
-	if (!ReadFileSpan(State().EnvCellsBin.Path, Span->Offset, Span->Bytes, Bytes))
+	if (!ReadFileSpan(State().EnvCellsBin, *Span, Bytes))
 	{
 		UE_LOG(LogAcWorldStream, Warning, TEXT("%s: failed to read block 0x%04X"), *State().EnvCellsBin.Path, LandblockWord);
 		return false;
@@ -686,37 +688,6 @@ bool UAcWorldStreamer::PlacementMeshesReady(uint32 LandblockWord, const TArray<F
 	return !bAnyPending;
 }
 
-const TArray<uint32>& UAcWorldStreamer::DistinctPlacementModels(uint32 CacheKey,
-	const TArray<FAcScenePlacement>& Placements, TMap<uint32, FAcDistinctPlacementModels>& Cache)
-{
-	FAcDistinctPlacementModels* Entry = Cache.Find(CacheKey);
-	if (Entry != nullptr && Entry->PlacementCount == Placements.Num())
-	{
-		return Entry->Models;
-	}
-	// Entries are a few words each; bound the map so a long wander cannot grow it without limit
-	// (a rebuild is one pass over the block's placements).
-	if (Entry == nullptr && Cache.Num() >= 4096) { Cache.Reset(); }
-	Entry = &Cache.FindOrAdd(CacheKey);
-	Entry->PlacementCount = Placements.Num();
-	Entry->Models.Reset();
-	TSet<uint32> Seen;
-	for (const FAcScenePlacement& Placement : Placements)
-	{
-		AcCompositePartArt::AddModels(Placement.ModelId, Seen, Entry->Models);
-	}
-	return Entry->Models;
-}
-
-void UAcWorldStreamer::TouchPlacementMeshResidency(uint32 CacheKey,
-	const TArray<FAcScenePlacement>& Placements, TMap<uint32, FAcDistinctPlacementModels>& Cache)
-{
-	for (const uint32 ModelId : DistinctPlacementModels(CacheKey, Placements, Cache))
-	{
-		Assets->TouchStreamedSetupMeshResidency(ModelId);
-	}
-}
-
 bool UAcWorldStreamer::SceneryAssetsReady(
 	const TArray<FAcScenePlacement>& Placements, TSet<uint32>& OutAnimatedModels)
 {
@@ -787,39 +758,6 @@ UAcDefaultAnimatedSceneryComponent* UAcWorldStreamer::PresentDefaultAnimation(
 		State().AnimatedScenery.Add(Animated);
 	}
 	return Animated;
-}
-
-bool UAcWorldStreamer::TouchStreamedResidencyWindow(const TSet<uint32>& DesiredScene,
-	const TArray<uint32>& OrderedDesiredScenery, const TSet<uint32>& DesiredEnvCells)
-{
-	bool bComplete = true;
-	for (const uint32 Word : DesiredScene)
-	{
-		if (const TArray<FAcScenePlacement>* Placements = ResolveScenePlacements(Word))
-		{
-			TouchPlacementMeshResidency(Word, *Placements, State().SceneDistinctModels);
-		}
-		else { bComplete = false; }
-	}
-	for (const uint32 Word : OrderedDesiredScenery)
-	{
-		if (const TArray<FAcScenePlacement>* Placements =
-				ResolvePlacementBlock(Word, State().SceneryBin, State().LandblockScenery))
-		{
-			// A model with a default rig may be using its authored static mesh this generation.
-			TouchPlacementMeshResidency(Word, *Placements, State().SceneryDistinctModels);
-		}
-		else { bComplete = false; }
-	}
-	// A desired cell absent from the table (a PVS index with no record) has nothing to keep.
-	for (const uint32 FullId : DesiredEnvCells)
-	{
-		if (const FAcEnvCell* Cell = State().EnvCellsByCell.Find(FullId))
-		{
-			TouchPlacementMeshResidency(FullId, Cell->Statics, State().EnvCellDistinctModels);
-		}
-	}
-	return bComplete;
 }
 
 void UAcWorldStreamer::CancelPendingSceneObjects(uint32 LandblockWord)
@@ -1049,7 +987,9 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 			BindStaticSurfaceSnow(Mesh, LandblockWord, P.PlacementId);
 		}
 		// Before the presentation owners below copy the shell's primitive data onto their pieces.
-		const float ShoreLoad = DockRamp && bOutdoor ? SampleWinterCover(LandblockWord, DockRamp->AcPos) : 0.0f;
+		const float ShoreLoad = DockRamp && bOutdoor ? SampleWinterCover(LandblockWord, DockRamp->AcPos)
+			: bOutdoor && UAcPalisadeComponent::IsPalisade(P.ModelId) ? AcWinterCap::WallLoad(
+				[this, LandblockWord](const FVector& At) { return SampleWinterCover(LandblockWord, At); }, P.AcPos) : 0.0f;
 		float WinterAffinity = bOutdoor && !bAirborneOrbiter ? BindWinterCapAffinity(*Mesh, ShoreLoad) : 0.0f;
 		if (bOutdoor)
 		{
@@ -1078,6 +1018,7 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 		{
 			FloatingStone->RegisterComponent();
 		}
+		ShelterCeilingArt(*Pending, LandblockWord, P, *Mesh);
 		UAcAuthoredPropComponent::Attach(Presented, P.ModelId);
 		UAcGharundimTerracePropComponent::Attach(Presented, P.ModelId);
 		if (AcShoSmith::IsSmithCorner(P, *Placements) || AcShoTrader::IsTraderCorner(P, *Placements) ||
@@ -1118,13 +1059,7 @@ bool UAcWorldStreamer::AdvanceSceneObjects(uint32 LandblockWord, double Deadline
 			}
 		}
 		// After every owner above has begun dressing it: the slab waits for the dressing to settle.
-		// A candle replaced by a lantern has no matching shell. Its wax tray
-		// crosses the new panes and its tip floats above the hood. Decide here
-		// even if the fixture streams in after the slab would have settled. A fungus
-		// keeps its material snow cap and wears no slab (#8937).
-		if (WinterAffinity > 0.0f && WinterRoofSnow && !Animated &&
-			!UAcHoltburgFixtureComponent::ReplacesCandle(P.ModelId, ObjectCell) &&
-			!AcAuthoredProp::IsFungus(AcAuthoredProp::Role(P.ModelId)))
+		if (WinterAffinity > 0.0f && WinterRoofSnow && !Animated && !UAcWinterRoofSnow::WearsNoSlab(P.ModelId, ObjectCell))
 		{
 			const float DockDistanceM = DockRamp ? static_cast<float>(FVector::Dist(P.AcPos, DockRamp->AcPos)) : -1.0f;
 			const bool bBridge = AcRiverBridge::IsSupported(P.ModelId) ||

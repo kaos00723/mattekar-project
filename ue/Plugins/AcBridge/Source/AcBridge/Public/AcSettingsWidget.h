@@ -484,6 +484,14 @@ private:
 	static constexpr float SettingsCopyColumnGutter = 12.0f;
 	/** Fixed column for a slider's readout: the longest is "Unlimited", plus a marker. */
 	static constexpr float SettingsValueColumnWidth = 86.0f;
+	/** The Frame Rate Limit's readout (#9358): "Match display (144)" and its marker. Its slider gives up the room. */
+	static constexpr float SettingsFrameRateValueColumnWidth = 160.0f;
+	/** The Frame Rate Limit slider's last position, Unlimited. */
+	static constexpr float FrameRateSliderUnlimited = 250.0f;
+	static float FrameRateLimitToSlider(float Limit);
+	static float SliderToFrameRateLimit(float Position);
+	FText GetDraftFrameRateLimitText() const;
+	void StepFrameRateLimit(float Delta);
 	/**
 	 * A choice row's stepper, and a toggle row's check box column (#2468): its arrows and a value as long as "Not
 	 * available in the editor" between them; a longer value is cut short with an ellipsis.
@@ -576,7 +584,7 @@ private:
 	UHorizontalBox* MakeSliderRow(FName Name, const FText& Label,
 		const FText& Description, TObjectPtr<UAcUiSlider>& OutSlider,
 		TObjectPtr<UTextBlock>& OutValue,
-		float MinValue, float MaxValue, float Step);
+		float MinValue, float MaxValue, float Step, float ValueColumnWidth = SettingsValueColumnWidth);
 	/**
 	 * A toggle row (#2397): its label and description in the copy column, a shell-focusable kit check box <Name>Check,
 	 * and just left of the box its unapplied-change marker <Name>Changed (SetToggleChanged). No On/Off line: the box

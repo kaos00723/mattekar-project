@@ -5,6 +5,7 @@
 // overlay the test owns, with a domain that has no bridge; the test stands in for the server.
 
 #include "CoreMinimal.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -160,7 +161,7 @@ namespace AcUiDockingRuntimeTests
 			}
 			if (bWithProfile)
 			{
-				ProfileRoot = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("DockingRuntime"),
+				ProfileRoot = FPaths::Combine(AcTestScratch::Dir(), TEXT("DockingRuntime"),
 					FGuid::NewGuid().ToString(EGuidFormats::Digits));
 				FAcLayoutProfileStore& Profiles = WindowManager->GetLayoutProfiles();
 				Profiles.SetRoot(ProfileRoot);

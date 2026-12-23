@@ -15,6 +15,8 @@ from import_holtburg_town_remaster import import_prop, necklace_material
 from holtburg_town_remaster_source import validate as town_source
 
 ROOT = '/Game/Mattekar/Rendition/Holtburg/'
+# The plinth's coarsest level lost half its outline (11 px at 4K where it swapped in), so it stops at three.
+SANCTUARY_LEVELS = {'base': 3}
 SOURCE = Path(__file__).resolve().parents[1]/'SourceArt/Mattekar/Rendition/Holtburg/SharedArchitecture'
 
 
@@ -42,7 +44,7 @@ def save_material(candidate, path, two_sided=False):
     return saved
 
 
-def save_mesh(data, finish, path, architecture=False):
+def save_mesh(data, finish, path, architecture=False, levels=None):
     mesh = unreal.AcHoltburgPreviewLibrary.create_grass_mesh(
         [unreal.Vector(*p) for p in data['vertices']], data['triangles'],
         [unreal.LinearColor(*p) for p in data['colors']],
@@ -54,6 +56,7 @@ def save_mesh(data, finish, path, architecture=False):
     options = unreal.StaticMeshReductionOptions()
     options.auto_compute_lod_screen_size = False
     reductions = ((1,1),(.42,.35),(.16,.16),(.06,.06)) if architecture else ((1,1),(.45,.25),(.18,.08))
+    reductions = reductions[:levels]
     options.reduction_settings = [unreal.StaticMeshReductionSettings(percent_triangles=p, screen_size=s) for p,s in reductions]
     if editor.set_lods(mesh, options) < 0 or mesh.get_num_lods() != len(reductions):
         raise RuntimeError('LOD failure '+path)
@@ -123,7 +126,7 @@ def build():
     build_well()
     sanctuary = ROOT+'Town/Sanctuary/'
     finishes = build_sanctuary_materials()
-    recipe = runpy.run_path(str(SOURCE/'sanctuary-interior-shell-v1.py'))
+    recipe = runpy.run_path(str(SOURCE/'sanctuary-wall-planes-v1.py'))
     ruins = runpy.run_path(str(SOURCE/'sanctuary-runtime-v1.py'))['ruins']()
     parts = {p['name']:p for p in recipe['build']()+ruins}
     groups = {'base':['stepped_plinth','porch_paving'], 'rear':['rear_wall','open_doorway_surround'],
@@ -132,7 +135,8 @@ def build():
                  'broken_tall_pier','broken_medium_pier','broken_short_pier'):
         groups[name] = [name]
     for name, names in groups.items():
-        save_mesh(merge([parts[n] for n in names]), finishes[int(name.endswith('_pier'))], sanctuary+'SM_'+name, True)
+        save_mesh(merge([parts[n] for n in names]), finishes[int(name.endswith('_pier'))], sanctuary+'SM_'+name, True,
+                  SANCTUARY_LEVELS.get(name))
     build_sanctuary_interior()
     print('SHARED_TOWN_ART_IMPORTED')
 
@@ -149,7 +153,8 @@ def build_sanctuary_materials():
     sanctuary = ROOT+'Town/Sanctuary/'
     shader = SOURCE/'sanctuary-stone-v1.hlsl'
     finishes = [save_material(material({'stone':{'base':stone}}, shader, kind, model_space=True,
-                                       exterior_weather={'response': weather.STONE}, extend=model_normal),
+                                       exterior_weather={'response': weather.STONE, 'allow_snow': name == 'M_Pier'},
+                                       extend=model_normal),
                               sanctuary+name, True)
                 for kind,name in ((0,'M_Shell'),(1,'M_Pier'))]
     save_material(exempt(material({'stone':{'base':stone}}, SOURCE/'sanctuary-interior-stone-v1.hlsl', 0, model_space=True),
@@ -210,19 +215,21 @@ def build_sanctuary_interior():
 
 
 def build_sanctuary_session():
-    """Promote entrance fit, support slabs, opened cornice and interior art only."""
+    """Rebuild the complete shell, the half pier seated in it and the interior art."""
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world():
         raise RuntimeError('Stop PIE before importing saved sanctuary')
     validate_source()
-    parts = {p['name']: p for p in runpy.run_path(str(SOURCE/'sanctuary-interior-shell-v1.py'))['build']()}
+    parts = {p['name']: p for p in runpy.run_path(str(SOURCE/'sanctuary-wall-planes-v1.py'))['build']()}
     root = ROOT+'Town/Sanctuary/'
     finish = unreal.load_asset(root+'M_Shell')
+    save_mesh(parts['half_pier'], unreal.load_asset(root+'M_Pier'), root+'SM_half_pier', True)
     groups = {'base': ['stepped_plinth', 'porch_paving'],
+              'west_wall': ['west_wall'], 'east_wall': ['east_wall'], 'entrance_wall': ['entrance_wall'],
               'rear': ['rear_wall', 'open_doorway_surround'],
               'crown': ['cornice_and_carved_frieze', 'front_pediment', 'rear_pediment',
                         'weathered_stone_roof', 'ledge_moss_cushions']}
     for name, names in groups.items():
-        save_mesh(merge([parts[n] for n in names]), finish, root+'SM_'+name, True)
+        save_mesh(merge([parts[n] for n in names]), finish, root+'SM_'+name, True, SANCTUARY_LEVELS.get(name))
     build_sanctuary_interior()
     print('SANCTUARY_SESSION_IMPORTED')
 

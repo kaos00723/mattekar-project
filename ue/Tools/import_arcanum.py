@@ -66,7 +66,7 @@ def dais_material():
     """The stone dais finish (#2770): its authored-prop owner binds it to the source object's weather,
     so an indoor dais stays dry. Rebuilds alone from the saved stone maps."""
     maps = {'stone': {c: require(BASE+'Tavern/T_Stone_'+c) for c in ('base', 'normal', 'orm')}}
-    return promote(material(maps, SOURCE/'dais_stone.hlsl', 0, exterior_weather={'response': weather.STONE}),
+    return promote(material(maps, SOURCE/'dais_stone.hlsl', 0, exterior_weather={'response': weather.STONE, 'allow_snow': True}),
                    PROPS+'M_stone_dais_stone')
 
 

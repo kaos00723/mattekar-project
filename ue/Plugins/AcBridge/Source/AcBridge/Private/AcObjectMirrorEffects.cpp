@@ -1065,6 +1065,14 @@ void UAcEffectsDomain::AttachSetupLights(AActor* Actor, uint32 SetupId, bool bAc
 	}
 }
 
+void UAcEffectsDomain::RefreshFixtureHousing(AActor& Actor)
+{
+	if (SetupLightService)
+	{
+		SetupLightService->RefreshFixtureHousing(Actor);
+	}
+}
+
 void UAcEffectsDomain::DescribeCellLights(const TSet<uint32>& Cells, TMap<uint32, TArray<FString>>& OutLines) const
 {
 	if (SetupLightService != nullptr)

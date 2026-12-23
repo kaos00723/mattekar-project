@@ -249,6 +249,8 @@ def finish_mesh():
     motion_bound=max(140,record.get('geometry',{}).get('maximum_wind_offset_cm',140))
     mesh.set_editor_property('positive_bounds_extension',unreal.Vector(motion_bound,motion_bound,motion_bound))
     mesh.set_editor_property('negative_bounds_extension',unreal.Vector(motion_bound,motion_bound,motion_bound))
+    import creature_tree_picking
+    creature_tree_picking.apply(mesh, asset)
     from temperate_tree_lods import build_lods
     build_lods(mesh, needle_cards='needle_atlas' in record)
     if 'camera_query_lod' in record.get('lod',{}):

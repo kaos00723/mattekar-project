@@ -1,4 +1,5 @@
 #include "AcNativeSessionWorker.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -46,7 +47,7 @@ bool TAcNativeSessionWorkerTestAccess<FAcNativeDatPatchSessionTest>::Run(FAcNati
 	constexpr uint32 Player = 0x50001234;
 	// The process has one active overlay: the fixture's own replaces any a live session opened.
 	const FString OverlayRoot = FPaths::ConvertRelativePathToFull(
-		FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("DatOverlay"), FGuid::NewGuid().ToString()));
+		FPaths::Combine(AcTestScratch::Dir(), TEXT("DatOverlay"), FGuid::NewGuid().ToString()));
 	ON_SCOPE_EXIT
 	{
 		AcCore::DeactivateDatOverlay();

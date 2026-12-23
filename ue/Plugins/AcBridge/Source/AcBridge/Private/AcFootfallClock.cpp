@@ -1,6 +1,7 @@
 #include "AcFootfallClock.h"
 
 #include "AcBridgeLog.h"
+#include "Async/Async.h"
 
 #include <vector>
 
@@ -116,12 +117,18 @@ const TArray<FAcFootPlant>* FAcFootfallClock::FindClipPlants(uint32 ClipId)
 	if (!bTriedPortal)
 	{
 		// Opened the first time a clip is wanted, so a session that never shows the player pays nothing.
+		// Indexing the file takes about 20 ms, so a worker does it (#9279).
 		bTriedPortal = true;
-		Portal = MakeUnique<AcCore::FDatContainer>();
-		if (!PortalSource.Open(*Portal, TEXT("client_portal.dat")))
-		{
-			Portal.Reset();
-		}
+		PendingPortal = Async(EAsyncExecution::ThreadPool,
+			[Dat = PortalSource]() -> TUniquePtr<AcCore::FDatContainer>
+			{
+				TUniquePtr<AcCore::FDatContainer> Opened = MakeUnique<AcCore::FDatContainer>();
+				return Dat.Open(*Opened, TEXT("client_portal.dat")) ? MoveTemp(Opened) : nullptr;
+			});
+	}
+	if (PendingPortal.IsValid() && PendingPortal.IsReady())
+	{
+		Portal = PendingPortal.Consume();
 	}
 	if (!Portal || MissingClips.Contains(ClipId))
 	{
@@ -165,24 +172,41 @@ FAcFootfall FAcFootfallClock::Advance(const FAcBridgeReader* Reader, const FAcAn
 		Clips.Reset();
 		MissingClips.Reset();
 		Portal.Reset();
+		PendingPortal.Reset();
 		bTriedPortal = false;
 		PortalSource = DatSource;
 	}
-	const TArray<FAcFootPlant>* Plants = Cursor.IsValid() ? FindClipPlants(Cursor.Node.AnimationId) : nullptr;
-	if (!Plants)
+	if (!Cursor.IsValid())
 	{
 		bHaveCursor = false;
 		return Footfall;
 	}
-	Footfall.bClocked = true;
 	const double Now = Cursor.RawCursor;
+	const double Before = LastCursor;
 	const bool bSameNode = bHaveCursor && ContinuesNode(LastNode, Cursor.Node);
+	const TArray<FAcFootPlant>* Plants = FindClipPlants(Cursor.Node.AnimationId);
+	// While the DAT opens (a frame or two), the clock keeps the steps and holds its place, so the first frame with
+	// plants counts one passed meanwhile and the speed timer never sounds the same step (#9279).
+	const bool bOpening = PendingPortal.IsValid();
+	if (!bOpening || !bSameNode)
+	{
+		LastNode = Cursor.Node;
+		LastCursor = Now;
+		bHaveCursor = true;
+	}
+	if (bOpening)
+	{
+		Footfall.bClocked = true;
+		return Footfall;
+	}
+	if (!Plants)
+	{
+		return Footfall;
+	}
+	Footfall.bClocked = true;
 	const bool bForward = Cursor.Node.SignedFps >= 0.0;
-	const int32 Passed = bSameNode ? CountCrossings(*Plants, LastCursor, Now, Cursor.Node.LowFrame,
+	const int32 Passed = bSameNode ? CountCrossings(*Plants, Before, Now, Cursor.Node.LowFrame,
 		Cursor.Node.HighFrame, bForward) : 0;
-	LastNode = Cursor.Node;
-	LastCursor = Now;
-	bHaveCursor = true;
 	const bool bTogether = LastPlantSeconds >= 0.0 && NowSeconds - LastPlantSeconds < MinimumPlantGapSeconds;
 	Footfall.bPlant = Passed > 0 && !Footfall.bAirborne && !bTogether;
 	if (Footfall.bPlant)

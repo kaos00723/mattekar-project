@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcCharacterPresentationDomain.h"
 #include "AcCreaturePilotRegistration.h"
+#include "AcCreaturePilotSetComponent.h"
 #include "AcNativeOriginalViewFrame.h"
 #include "ac_bridge_protocol.h"
 #include "Algo/Reverse.h"
@@ -116,8 +117,8 @@ bool FAcCorpseAppearanceCacheTest::RunTest(const FString& Parameters)
 {
 	using namespace AcCreatureAppearanceTestPrivate;
 	UAcCharacterPresentationDomain* Domain = NewObject<UAcCharacterPresentationDomain>();
-	AActor* Owner = NewObject<AActor>(GetTransientPackage());
-	Domain->CreatureReplacements.Add(AcCreaturePilotRegistrationKey(0x020007DDu,1631),Owner);
+	auto* Registered = NewObject<UAcCreaturePilotSetComponent>(NewObject<AActor>(GetTransientPackage()));
+	Domain->CreatureReplacements.Add(AcCreaturePilotRegistrationKey(0x020007DDu,1631),Registered);
 	FSyntheticFrame Frame;
 	Frame.Frame->header.palette_count = 1;
 	Frame.Frame->palettes[0].base_did = 0x04000F70u;

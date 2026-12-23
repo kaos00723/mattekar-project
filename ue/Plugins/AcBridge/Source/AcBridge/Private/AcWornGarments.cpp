@@ -2,8 +2,8 @@
 
 #include "AcBridgeLog.h"
 #include "AcCreaturePilotFit.h"
-#include "AcCreaturePilotMaterial.h"
 #include "AcCreaturePilotPayload.h"
+#include "AcDomainProfile.h"
 #include "AcItemReplacement.h"
 #include "Engine/StaticMesh.h"
 #include "Algo/AllOf.h"
@@ -1246,11 +1246,12 @@ void UAcWornGarments::ReadPayload(const FString& Directory, FPayloadRead& Out)
 		return;
 	}
 	if (!AcReadCreaturePilotPayload(Json, Payload.Mesh, Out.Error) ||
-		!AcReadCreaturePilotMaterialMaps(Directory, Out.Maps, Out.Error))
+		!AcReadCreaturePilotMaterialMaps(Directory, Out.Maps, Out.Error) || !AcPrepareCreaturePilotMaterialMaps(Out.Maps, Out.Error))
 	{
 		return;
 	}
 	Out.Error.Reset();
+	Payload.Surface = MakeShared<const FAcCreaturePilotSurface>(FAcCreaturePilotSurface::Measure(Payload.Mesh, {}));
 	for (const FAcRuntimeSkeletalBone& Bone : Payload.Mesh.Bones)
 	{
 		Payload.Rest.Add(Bone.ParentIndex >= 0 ? Bone.Pose * Payload.Rest[Bone.ParentIndex] : Bone.Pose);
@@ -1329,6 +1330,7 @@ const UAcWornGarments::FPayload* UAcWornGarments::FindPayload(const FString& Dir
 		Read = MakeShared<FPayloadRead, ESPMode::ThreadSafe>();
 		ReadPayload(Directory, *Read);
 	}
+	AcDomainProfile::FStep Step(TEXT("garment material"));
 	UMaterialInstanceDynamic* Material = Read->Error.IsEmpty() ? AcCreateCreaturePilotMaterial(Read->Maps, Read->Error) : nullptr;
 	if (!Material)
 	{
@@ -1358,6 +1360,7 @@ const UAcWornGarments::FFit* UAcWornGarments::FindFit(const FString& Directory, 
 	{
 		return nullptr;
 	}
+	AcDomainProfile::FStep Step(TEXT("garment fit"));
 	auto Fail = [this, &Key, &Directory](const FString& Error)
 	{
 		UE_LOG(LogAcCharacter, Warning, TEXT("AC_WORN garment %s does not fit this body: %s"), *Directory, *Error);
@@ -1385,7 +1388,7 @@ const UAcWornGarments::FFit* UAcWornGarments::FindFit(const FString& Directory, 
 	FString Error;
 	TUniquePtr<FFit> Result = MakeUnique<FFit>();
 	// A garment is only bind-fitted: it never plants feet, so its hem need not ride them.
-	if (!Fit.Initialize(Payload.Mesh, Bind, Error, *Layout, false) ||
+	if (!Fit.Initialize(Payload.Mesh.Bones, Payload.Surface.ToSharedRef(), Bind, Error, *Layout, false) ||
 		!Fit.SolveBind(Result->Fitted, Error, FAcCreaturePilotFitSettings()))
 	{
 		return Fail(Error);

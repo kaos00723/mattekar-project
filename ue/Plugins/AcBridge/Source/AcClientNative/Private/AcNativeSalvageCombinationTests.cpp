@@ -104,6 +104,12 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeSalvageCombinationTestAccessTag
 
 	static void OpenPanel(FAcNativeSessionWorker& Worker, uint32 Tool) { Worker.OpenSalvage(Tool); }
 	static void SetInventoryBusy(FAcNativeSessionWorker& Worker, bool bBusy) { Worker.bInventoryQueued = bBusy; }
+	static bool IsPlayerHeld(const FAcNativeSessionWorker& Worker) { return Worker.IsSalvageHeldLocked(false); }
+	static void SetPlayerSalvage(FAcNativeSessionWorker& Worker)
+	{
+		Worker.SalvageRequest = 7;
+		Worker.bAwaitingSalvageResult = true;
+	}
 	static bool IsOwned(const FAcNativeSessionWorker& Worker, uint32 Id) { return Worker.WorldState.IsItemOwned(Id); }
 	static bool IsPending(const FAcNativeSessionWorker& Worker)
 	{
@@ -353,7 +359,6 @@ bool FAcNativeRynthSalvageTest::RunTest(const FString&)
 	TestTrue(TEXT("closed panel accepts salvage"), Send(Tool, {First, Second}) == EActionStatus::Accepted);
 	TestTrue(TEXT("direct wire order"), ReceivedBatch(1, Tool, First, Second));
 	TestEqual(TEXT("the panel stays closed"), Worker->CopySalvagePanel().ToolId, 0u);
-	TestTrue(TEXT("a second salvage is busy"), Send(Tool, {First, Second}) == EActionStatus::Busy);
 
 	Access::Inbound(*Worker, {0x0024, First});
 	Access::Inbound(*Worker, {0x0024, Second});
@@ -391,6 +396,77 @@ bool FAcNativeRynthSalvageTest::RunTest(const FString&)
 	TestTrue(TEXT("a failed send is refused"),
 		Access::RynthSalvage(*Disconnected, Tool, {First, Second}) == EActionStatus::Refused);
 	TestFalse(TEXT("failed send releases the request"), Access::IsPending(*Disconnected));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeRynthSalvageUnansweredTest,
+	"Mattekar.NativeCore.Gameplay.SalvageRynthUnanswered", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #9323: stock ACE answers a bag combine past 100 units with one bag of 100, which never matches the combination tracker.
+// Rynth's next batch must still go out, and neither may let the player's salvage take an answer that is not its own.
+bool FAcNativeRynthSalvageUnansweredTest::RunTest(const FString&)
+{
+	using Access = FAcNativeSalvageCombinationTestAccess;
+	using AcCore::RynthLink::EActionStatus;
+	constexpr uint32 Tool = 0x80001230;
+	constexpr uint32 First = 0x80001231;
+	constexpr uint32 Second = 0x80001232;
+	constexpr uint32 Capped = 0x80001233;
+	constexpr uint32 Item = 0x80001234;
+	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker();
+	ISocketSubsystem& Sockets = *ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+	FUniqueSocket Peer = Sockets.CreateUniqueSocket(NAME_DGram, TEXT("Rynth salvage peer"), FNetworkProtocolTypes::IPv4);
+	const TSharedRef<FInternetAddr> Address = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
+	Address->SetIp(0x7F000001u);
+	Address->SetPort(0);
+	const TSharedRef<FInternetAddr> Destination = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
+	if (!TestTrue(TEXT("loopback peer binds"), Peer && Peer->Bind(*Address)))
+	{
+		return false;
+	}
+	Peer->GetAddress(*Address);
+	if (!TestTrue(TEXT("native transport connects"),
+		Access::ConnectTransport(*Worker, *Destination, static_cast<uint16>(Address->GetPort()))))
+	{
+		return false;
+	}
+	Access::DescribeTool(*Worker, Tool);
+	Access::DescribeSalvageBag(*Worker, First, 60);
+	Access::DescribeSalvageBag(*Worker, Second, 70);
+	Access::DescribeSalvageBag(*Worker, Item, 0);
+	for (uint32 Id : {Tool, First, Second, Item})
+	{
+		Access::PlaceSalvageBag(*Worker, Id);
+	}
+	TestTrue(TEXT("the combine is sent"), Access::RynthSalvage(*Worker, Tool, {First, Second}) == EActionStatus::Accepted);
+	Access::Inbound(*Worker, {0x0024, First});
+	Access::Inbound(*Worker, {0x0024, Second});
+	Access::DescribeSalvageBag(*Worker, Capped, 100);
+	Access::PlaceSalvageBag(*Worker, Capped);
+	TestTrue(TEXT("a bag short of the sum does not settle it"), Access::IsPending(*Worker));
+
+	TestTrue(TEXT("the next batch is sent all the same"), Access::RynthSalvage(*Worker, Tool, {Item}) == EActionStatus::Accepted);
+	TestTrue(TEXT("the player waits for that batch's answer"), Access::IsPlayerHeld(*Worker));
+	Access::Inbound(*Worker, {0xF7B0, Access::Player, 2, 0x02B4, 18, 0, 0, 0});
+	TestFalse(TEXT("its answer frees the player, whatever became of the combine"), Access::IsPlayerHeld(*Worker));
+
+	// The other way round: a batch, then a combine before the batch is answered.
+	constexpr uint32 Third = 0x80001235;
+	constexpr uint32 Fourth = 0x80001236;
+	for (uint32 Id : {Third, Fourth})
+	{
+		Access::DescribeSalvageBag(*Worker, Id, 20);
+		Access::PlaceSalvageBag(*Worker, Id);
+	}
+	TestTrue(TEXT("a batch is sent"), Access::RynthSalvage(*Worker, Tool, {Item}) == EActionStatus::Accepted);
+	TestTrue(TEXT("and a combine behind it"), Access::RynthSalvage(*Worker, Tool, {Third, Fourth}) == EActionStatus::Accepted);
+	Access::Inbound(*Worker, {0xF7B0, Access::Player, 3, 0x02B4, 18, 0, 0, 0});
+	TestTrue(TEXT("the batch's answer does not settle the combine"), Access::IsPlayerHeld(*Worker));
+	Access::Expire(*Worker);
+	TestFalse(TEXT("the combine's own wait ends it"), Access::IsPlayerHeld(*Worker));
+
+	Access::SetPlayerSalvage(*Worker);
+	TestTrue(TEXT("a pending player salvage holds Rynth's"), Access::RynthSalvage(*Worker, Tool, {Item}) == EActionStatus::Busy);
 	return true;
 }
 

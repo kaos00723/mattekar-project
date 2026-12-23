@@ -1,4 +1,5 @@
 #include "AcHudVisibility.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -271,7 +272,7 @@ bool FAcOriginalViewNativePresentationTest::RunTest(const FString& Parameters)
 		Settings->SetLowHealthWarningThreshold(PreviousThreshold);
 	};
 	UMattekarMapSubsystem* Map = NewObject<UMattekarMapSubsystem>(NewObject<UGameInstance>());
-	FAcUiModelTestAccess::PrepareMapSubsystem(*Map, FPaths::AutomationTransientDir());
+	FAcUiModelTestAccess::PrepareMapSubsystem(*Map, AcTestScratch::Dir());
 	Domain->LegacyView = Legacy;
 	Domain->MapSubsystem = Map;
 

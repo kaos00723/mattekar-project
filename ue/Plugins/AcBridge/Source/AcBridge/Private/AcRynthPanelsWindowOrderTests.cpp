@@ -93,6 +93,18 @@ bool FAcRynthPanelsWindowOrderTest::RunTest(const FString&)
 	Panels->TestAreaSize = FVector2D(1280.0, 720.0);
 	const TSharedRef<RynthFrames::FUiFrame> CapturedFrame = MakeShared<RynthFrames::FUiFrame>();
 	CapturedFrame->Flags = RynthFrames::Ui::PointerCaptured;
+	// One Rynth window under every point below.
+	RynthFrames::FUiCommand WindowContents;
+	WindowContents.ClipX0 = 100.0f;
+	WindowContents.ClipY0 = 100.0f;
+	WindowContents.ClipX1 = 400.0f;
+	WindowContents.ClipY1 = 300.0f;
+	WindowContents.ElementCount = 3;
+	RynthFrames::FUiDrawList WindowList;
+	WindowList.Vertices.resize(3);
+	WindowList.Indices = {0, 1, 2};
+	WindowList.Commands.push_back(WindowContents);
+	CapturedFrame->Lists.push_back(WindowList);
 	Panels->Frame = CapturedFrame;
 	ON_SCOPE_EXIT { Panels->Deinitialize(); };
 

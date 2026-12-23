@@ -1,4 +1,5 @@
 #include "AcMapSeenPlaces.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -35,7 +36,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMapSeenPlaceStoreTest,
 
 bool FAcMapSeenPlaceStoreTest::RunTest(const FString&)
 {
-	const FString ScratchDir = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("SeenPlacesTests"),
+	const FString ScratchDir = FPaths::Combine(AcTestScratch::Dir(), TEXT("SeenPlacesTests"),
 		FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT
 	{
@@ -135,7 +136,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMapSeenPlacesShowTest,
 
 bool FAcMapSeenPlacesShowTest::RunTest(const FString&)
 {
-	const FString ScratchDir = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("SeenPlacesTests"),
+	const FString ScratchDir = FPaths::Combine(AcTestScratch::Dir(), TEXT("SeenPlacesTests"),
 		FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT
 	{
@@ -250,7 +251,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMapSeenPlacesUnsavedTest,
 
 bool FAcMapSeenPlacesUnsavedTest::RunTest(const FString&)
 {
-	const FString ScratchDir = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("SeenPlacesTests"),
+	const FString ScratchDir = FPaths::Combine(AcTestScratch::Dir(), TEXT("SeenPlacesTests"),
 		FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT
 	{

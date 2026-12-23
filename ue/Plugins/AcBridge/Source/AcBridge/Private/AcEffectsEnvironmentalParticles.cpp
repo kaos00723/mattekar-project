@@ -29,7 +29,6 @@ namespace
 	constexpr float EnvironmentalParticleWindScaleCmPerSecond = 320.0f;
 	constexpr float MaxEnvironmentalParticleWindMagnitude = 1.5f;
 	constexpr float MaxEnvironmentalParticleWindStepSeconds = 0.1f;
-	constexpr float MaxEnvironmentalParticleWindOffsetCm = 150.0f;
 	constexpr float ReducedMotionWindScale = 0.25f;
 	constexpr uint64 ContactTrackRetentionGenerations = 300;
 	constexpr uint8 BodyTrackLane = 2;
@@ -408,28 +407,22 @@ void UAcEffectsDomain::UpdateEnvironmentalContactParticleWind(
 	for (int32 Index = 0; Index < EnvironmentalContactPool.Num(); ++Index)
 	{
 		UNiagaraComponent* Component = EnvironmentalContactPool[Index];
-		if (!Component || !Component->IsActive())
+		// A deactivated Niagara component stays active until its last particle is gone, so a puff
+		// rides the wind through its whole fade. Its life is what bounds the drift: a distance
+		// limit stops it dead in mid-air while it is still visible (#9126).
+		if (!Component || !Component->IsActive() ||
+			!EnvironmentalContactPoolWindExposure.IsValidIndex(Index))
 		{
 			continue;
 		}
-		if (!EnvironmentalContactPoolWindExposure.IsValidIndex(Index) ||
-			!EnvironmentalContactPoolWindOffsetCm.IsValidIndex(Index))
-		{
-			continue;
-		}
-		const float Exposure = EnvironmentalContactPoolWindExposure[Index];
-		const FVector ProposedOffset = EnvironmentalContactPoolWindOffsetCm[Index] +
+		const FVector DriftDelta =
 			EnvironmentalContactParticleStats.LastResolvedWindVelocityCmPerSecond *
-			(StepSeconds * Exposure);
-		const FVector BoundedOffset = ProposedOffset.GetClampedToMaxSize(
-			MaxEnvironmentalParticleWindOffsetCm);
-		const FVector DriftDelta = BoundedOffset - EnvironmentalContactPoolWindOffsetCm[Index];
+			(StepSeconds * EnvironmentalContactPoolWindExposure[Index]);
 		if (DriftDelta.IsNearlyZero())
 		{
 			continue;
 		}
 		Component->AddWorldOffset(DriftDelta, false, nullptr, ETeleportType::TeleportPhysics);
-		EnvironmentalContactPoolWindOffsetCm[Index] = BoundedOffset;
 		++EnvironmentalContactParticleStats.LastWindDrivenComponentCount;
 	}
 	EnvironmentalContactParticleStats.WindDrivenComponentUpdateCount +=
@@ -480,7 +473,6 @@ bool UAcEffectsDomain::EnsureEnvironmentalContactParticlePool()
 	EnvironmentalContactPool.Reset();
 	EnvironmentalContactPoolTimers.Reset();
 	EnvironmentalContactPoolWindExposure.Reset();
-	EnvironmentalContactPoolWindOffsetCm.Reset();
 	EnvironmentalContactPoolCursor = 0;
 
 	FActorSpawnParameters Params;
@@ -509,7 +501,6 @@ bool UAcEffectsDomain::EnsureEnvironmentalContactParticlePool()
 	}
 	EnvironmentalContactPoolTimers.SetNum(EnvironmentalContactPool.Num());
 	EnvironmentalContactPoolWindExposure.SetNumZeroed(EnvironmentalContactPool.Num());
-	EnvironmentalContactPoolWindOffsetCm.SetNumZeroed(EnvironmentalContactPool.Num());
 	EnvironmentalContactParticleStats.PoolSize = EnvironmentalContactPool.Num();
 	EnvironmentalContactParticleStats.bAssetsReady = true;
 	return true;
@@ -562,7 +553,6 @@ bool UAcEffectsDomain::SpawnEnvironmentalContactParticle(const FAcFootstepEffect
 		FRotator(0.0f, YawDegrees, 0.0f).UnrotateVector(Normal));
 	EnvironmentalContactPoolWindExposure[SlotIndex] = FMath::IsFinite(WindExposure)
 		? FMath::Clamp(WindExposure, 0.0f, 1.0f) : 0.0f;
-	EnvironmentalContactPoolWindOffsetCm[SlotIndex] = FVector::ZeroVector;
 	Slot->Activate(true);
 	// Cancel this slot's previous deactivate timer before scheduling a new one, so a stale
 	// callback from an earlier burst (or one left pending across a stop/restart) cannot fire
@@ -607,7 +597,6 @@ void UAcEffectsDomain::StopEnvironmentalContactParticles(bool bDestroyPool)
 	EnvironmentalContactParticleStats.LastWindDrivenComponentCount = 0;
 	EnvironmentalContactParticleStats.LastResolvedWindVelocityCmPerSecond = FVector::ZeroVector;
 	EnvironmentalContactPoolWindExposure.Init(0.0f, EnvironmentalContactPool.Num());
-	EnvironmentalContactPoolWindOffsetCm.Init(FVector::ZeroVector, EnvironmentalContactPool.Num());
 	if (bDestroyPool)
 	{
 		if (EnvironmentalContactPoolActor)
@@ -618,7 +607,6 @@ void UAcEffectsDomain::StopEnvironmentalContactParticles(bool bDestroyPool)
 		EnvironmentalContactPool.Reset();
 		EnvironmentalContactPoolTimers.Reset();
 		EnvironmentalContactPoolWindExposure.Reset();
-		EnvironmentalContactPoolWindOffsetCm.Reset();
 		EnvironmentalContactSystems.Reset();
 		WadingSprayComponent = nullptr;
 		WadingSpraySystem = nullptr;

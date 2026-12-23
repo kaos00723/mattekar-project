@@ -107,6 +107,33 @@ bool FAcFishingPropsTest::RunTest(const FString& Parameters)
 		}
 		Actor->Destroy();
 	}
+	// A jar is turned by where it stands, and keeps that turn when it settles on its table or the origin moves (#9268).
+	for (const uint32 Identity : {0x02000602u, 0x02000609u})
+	{
+		AActor* Actor = World->SpawnActor<AActor>();
+		auto* Source = NewObject<UStaticMeshComponent>(Actor);
+		Actor->SetRootComponent(Source);
+		Source->SetMobility(EComponentMobility::Movable);
+		Source->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+		const FVector Place(4489490.4, -653205.3, 343.);
+		Source->SetWorldLocation(Place);
+		Source->RegisterComponent();
+		UAcAuthoredPropComponent::Attach(*Source, Identity);
+		if (UAcAuthoredPropComponent* Owner = Actor->FindComponentByClass<UAcAuthoredPropComponent>();
+			TestNotNull(TEXT("Jar owner"), Owner))
+		{
+			const FQuat Turn = Owner->PartMount().GetRotation();
+			Source->SetWorldLocation(Place - FVector(0., 0., 1.3));
+			TestTrue(TEXT("A settled jar keeps its turn"), Owner->PartMount().GetRotation().Equals(Turn));
+			World->OriginLocation = FIntVector(4480000, -650000, 200);
+			Source->SetWorldLocation(Place - FVector(World->OriginLocation));
+			TestTrue(TEXT("A jar keeps its turn when the origin moves"), Owner->PartMount().GetRotation().Equals(Turn));
+			World->OriginLocation = FIntVector::ZeroValue;
+			Source->SetWorldLocation(Place + FVector(0., 31., 0.));
+			TestFalse(TEXT("The next jar is turned differently"), Owner->PartMount().GetRotation().Equals(Turn, .01));
+		}
+		Actor->Destroy();
+	}
 	World->DestroyWorld(false);
 	return !HasAnyErrors();
 }

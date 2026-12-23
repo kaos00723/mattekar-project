@@ -5,12 +5,13 @@
 #include "AcWaterArtifacts.h"
 #include "AcWorldStreamerTypes.h"
 #include "Templates/PimplPtr.h"
+#include <vector>
 #include "AcWorldStreamer.generated.h"
 
 class UAcBridgeSubsystem;
 class UAcAssetLibrary;
 class FAcDatMesh;
-namespace AcCore { struct FDatCellStruct; struct FDatEnvironment; struct FDatOverlayChanges; }
+namespace AcCore { struct FDatBuilding; struct FDatCellStruct; struct FDatEnvironment; struct FDatOverlayChanges; }
 namespace AcOriginalView { class FTerrainTileGenerator; }
 class UAcObjectMirror;
 class UAcHoltburgDetailStreamer;
@@ -18,6 +19,7 @@ class UAcWinterRoofSnow;
 class UAcRoadPavingStreamer;
 class UAcSeasonDrifts;
 class UAcWinterSpindrift;
+namespace AcWaterBuild { struct FPlanes; struct FTerrain; }
 namespace AcWinterDriftMesh { struct FPatch; }
 class UAcPresentationFrameDomain;
 struct FWorldPresentationContextV1;
@@ -135,6 +137,8 @@ public:
 	 * path as the player's own, beside them; replaces the previous set. Empty stops probing and the cells retire.
 	 */
 	void SetProbeEnvCells(const TSet<uint32>& Cells);
+	/** True for a room no building shows from outside, while it is not built for a viewer inside (#9343). */
+	bool IsRoomUnseenFromOutside(uint32 CellId) const;
 	/**
 	 * Capture (ac.Cine.HoldCells): keep every cell of these landblocks built, wherever the player stands, so a
 	 * free camera can fly through a whole dungeon. Replaces the previous set; empty releases them. Survives a
@@ -226,23 +230,13 @@ public:
 	void SampleTerrainDerivedWater(double AcXcm, double AcYcm,
 		float& OutLandWeight, float& OutTypeWeight) const;
 	/** Prepare the TerrainClassic inverse with the same preconditions and ACWM identity as
-	 *  PrepareWaterOwnershipBinding. Rasterize bilinear coverage and shore distance from
-	 *  the terrain grid with full validity and no route boundary. */
+	 *  PrepareWaterOwnershipBinding. AcWaterBuild::FillTerrainDerivedCoverage completes its planes. */
 	bool PrepareTerrainDerivedWaterBinding(
 		const FAcWaterArtifactGroup& Artifacts, uint32 BoundLandblock,
 		uint64 CandidateGeneration, FAcWaterTerrainOwnershipBindingV1& OutBinding,
 		FString& OutError);
-	/** Issue #1164: the flat sheet a terrain-derived region renders, in absolute AC centimetres
-	 *  (x, y, z). One cell is emitted per 24 m terrain cell that has at least one water-typed
-	 *  corner; a water corner keeps its authored height, a land corner takes the lowest water
-	 *  height among its eight neighbours (across landblock edges) so the sheet stays level under
-	 *  the bank instead of climbing it, and shared vertices resolve identically in both blocks.
-	 *  Triangles use the terrain's own diagonal split. False without a terrain record or when no
-	 *  cell qualifies. */
-	bool BuildTerrainDerivedWaterSheet(uint32 LandblockWord,
-		TArray<FVector>& OutPositionsAcCm, TArray<int32>& OutTriangles) const;
 	/** Issue #1581: the authored water surface height (cm, absolute AC Z == UE Z) at an absolute
-	 *  AC XY, from the terrain record by the sheet rule above (a water vertex is the surface, a
+	 *  AC XY, from the terrain record by the sheet rule of AcWaterBuild::BuildTerrainDerivedSheet (a water vertex is the surface, a
 	 *  land corner takes the lowest neighbouring water height), bilinear across the cell. True
 	 *  only where the containing cell has a water-typed corner: this is the waterline a wading
 	 *  character's body crosses. The client sinks a walker below the terrain by the cell's water
@@ -254,18 +248,17 @@ public:
 	 *  region id. Both are tagged synthetic digests, never a content hash. */
 	static FAcWaterDigest TerrainDerivedWaterBodyId();
 	static FAcWaterDigest TerrainDerivedWaterRegionId(uint32 LandblockWord);
-	/** One vertex of the terrain-derived sheet (grid coordinates may run one past the block edge
-	 *  into the neighbour). False when the vertex is land with no water neighbour. */
-	bool ResolveWaterSheetVertexZ(int32 LbX, int32 LbY, int32 GX, int32 GY,
-		float& OutSheetZcm, bool& bOutWaterVertex) const;
 	/** Reject a prepared binding after stream replacement/loss or artifact/candidate change. */
 	bool IsWaterOwnershipBindingCurrent(
 		const FAcWaterTerrainOwnershipBindingV1& Binding,
 		const FAcWaterArtifactGroup& Artifacts, uint64 CandidateGeneration) const;
-	/** Allocate and retain exact coverage/validity and route-boundary textures for a current
-	 *  prepared binding. Resources remain unbound from the terrain MID in P2D. */
-	bool StageWaterOwnershipResources(
-		const FAcWaterTerrainOwnershipBindingV1& Binding,
+	/** Copy the terrain that shapes one block's water, for AcWaterBuild on a worker. A binding made
+	 *  beside it stops being current when that terrain is replaced. */
+	AcWaterBuild::FTerrain CaptureWaterTerrain(uint32 Landblock) const;
+	/** Make and retain the textures of AcWaterBuild::BuildPlanes for a current prepared binding.
+	 *  Resources remain unbound from the terrain MID in P2D. */
+	bool InstallWaterOwnershipPlanes(
+		const FAcWaterTerrainOwnershipBindingV1& Binding, const AcWaterBuild::FPlanes& Planes,
 		const FAcWaterArtifactGroup& Artifacts, uint64 CandidateGeneration,
 		FString& OutError);
 	/** Atomically cut the validated ACWM water fraction out of the terrain material. The
@@ -283,7 +276,7 @@ public:
 	bool GetWaterOwnershipTextures(
 		const FAcWaterTerrainOwnershipBindingV1& Binding,
 		UTexture2D*& OutCoverageValidity, UTexture2D*& OutRouteBoundary,
-		UTexture2D*& OutShoreDistance, TConstArrayView<uint8>& OutSurfProximity) const;
+		UTexture2D*& OutShoreDistance) const;
 	/** Generation-tagged release of TerrainClassic resources. Returns false and retains state if the MID cannot be restored. */
 	bool ReleaseWaterOwnershipResources(const FAcWaterTerrainOwnershipBindingV1& Binding);
 	bool HasWaterOwnershipResources(const FAcWaterTerrainOwnershipBindingV1& Binding) const;
@@ -305,6 +298,8 @@ public:
 	/** Which terrain GetTerrainVertex reads for a landblock: changes when a world DAT overlay's record replaces the
 	 *  installed world's, or that overlay goes. Consumers that cache per-block terrain rebuild on a change. */
 	uint64 GetTerrainSourceStamp(uint32 LandblockWord) const;
+	/** Changes whenever any landblock's terrain record does, for a cache that reads many blocks at once. */
+	uint64 GetTerrainSourceRevision() const;
 	uint32 GetOriginalViewSurfaceCode(uint32 LandblockWord, int32 X, int32 Y, int32 Step) const;
 	void VisitOriginalViewPlacements(uint32 LandblockWord, TFunctionRef<void(const FAcScenePlacement&, bool)> Visit);
 	const FAcDatMesh* ResolveDatOutdoorMesh(uint32 ModelId);
@@ -343,6 +338,7 @@ public:
 		const TArray<float>& HeightTableMeters);
 	void SetTerrainRecordForWaterTesting(uint32 LandblockWord,
 		const TArray<uint8>& HeightIndices, const TArray<uint8>& TerrainTypes);
+	void BuildRiverFlowForWaterTesting();
 #endif
 
 	/** Resolve the explicitly authored SeenOutside flag without treating missing data as enclosed. */
@@ -412,6 +408,8 @@ public:
 	/** The static placement drawn by Mesh rests under Floor of winter cover in clear weather: the
 	 *  winter roof slab could not read its geometry, so its material snow carries the season (#8931). */
 	void SetStaticSurfaceSnowRestingFloor(const UMeshComponent& Mesh, float Floor);
+	/** Whether Finish is one the static placement drawn by Mesh feeds its own snow, sampled yet or not. */
+	bool FollowsPlacementSnow(const UMeshComponent& Mesh, const UMaterialInterface& Finish) const;
 	/** Refresh Out only when the binding revision changes; steady frames are O(1). */
 	bool GetStaticSurfaceSnowPlacementChanges(uint64& InOutRevision, bool& bOutFullSnapshot,
 		TArray<FAcStaticSnowPlacementSample>& OutUpserts, TArray<uint64>& OutRemovedKeys);
@@ -506,8 +504,9 @@ public:
 	/** A server-mirrored well or forge has no static placement to register its winter cap. */
 	static void RegisterWinterFixture(UStaticMeshComponent& Part);
 	/** For an owner that draws parts over a placed object: bind the parts' gated finishes to the weather wrapper
-	 *  Source (the placement's own mesh) wears, when it wears one -- a static placement. A mirrored object's own
-	 *  weather pass wraps them instead, and with no streamer (an editor preview) they stay dry. */
+	 *  Source (the placement's own mesh) wears, when it wears one -- a static placement -- and join them to that
+	 *  placement's snow. A mirrored object's own weather pass wraps them instead, and with no streamer (an editor
+	 *  preview) they stay dry. */
 	static void BindPlacedPartsWeather(const UMeshComponent& Source, TConstArrayView<UStaticMeshComponent*> Parts,
 		FName Identity);
 	/** Give a part drawn for a placed static (a split composite's part, #4476) the weather the static wears:
@@ -516,7 +515,8 @@ public:
 	void ShareStaticSurfaceWeather(const UMeshComponent& Source, UMeshComponent& Part);
 	/** Wrap a presentation owner's replacement surface in the replaced slot's native weather when its
 	 *  finish carries the AuthoredExterior gate (#2770). A generated building detail slot wears a
-	 *  detail-master MID rather than the native wrapper, so the hidden shell's wrapper stands in. */
+	 *  detail-master MID rather than the native wrapper, so the hidden shell's wrapper stands in. A placed
+	 *  static's slot keeps its placement's own snow (#9199). Returns what the slot now wears. */
 	UMaterialInstanceDynamic* BindPresentationSurfaceWeather(UMeshComponent& Visual, int32 Slot,
 		UMaterialInterface* Original);
 	/** Give an owner's own MID of a gate-carrying finish the native wrapper's coverage and response, and
@@ -555,7 +555,9 @@ private:
 	friend class FAcOlthoiWholeRoomLightTest;
 	friend class FAcStaticSnowBindingDeltaTest;
 	friend class FAcStaticSnowRestingFloorDeltaTest;
+	friend class FAcWinterFinishCoverTest;
 	friend class FAcSmithExteriorTest;
+	friend class FAcCeilingArtTest;
 	friend class FAcFloatingTowerRoomRetryTest;
 	friend class FAcAuthoredSurfaceTierTest;
 	friend class FAcAuthoredSurfaceTierAsyncTest;
@@ -570,30 +572,11 @@ private:
 	static bool BuildWaterOwnershipBinding(const FAcWaterArtifactGroup& Artifacts, uint32 BoundLandblock,
 		uint64 CandidateGeneration, uint64 StreamGeneration, uint64 OwnerEpoch,
 		FAcWaterTerrainOwnershipBindingV1& OutBinding, FString& OutError);
-	static bool BuildWaterOwnershipResourcePlanes(const FAcWaterTerrainOwnershipBindingV1& Binding,
-		TArray<uint8>& OutCoverageValidity, TArray<uint8>& OutRouteBoundary, TArray<uint8>& OutShoreBand, FString& OutError);
-	// Issue #1102: (GridSide + 2G)^2 planes = the exact block planes plus a G-texel gutter
-	// (WaterOwnershipGutter) copied from the eight neighbour ACWM regions, so bilinear and blurred
-	// reads agree across landblock joints and the #1118 trough-floor scan sees a full cell of
-	// neighbour. Issue #1164: a neighbour (or the bound block itself) without an ACWM region takes
-	// its TERRAIN-DERIVED planes when its record carries water, else it is land (coverage 0,
-	// validity 0, shore 255). OutTypeWeight is the per-texel wave/foam weight (255 on every ACWM
-	// texel, the per-type weight on derived ones).
-	bool BuildPaddedWaterOwnershipPlanes(
-		const FAcWaterTerrainOwnershipBindingV1& Binding, const FAcWaterArtifactGroup& Artifacts,
-		TArray<uint8>& OutCoverageValidity, TArray<uint8>& OutRouteBoundary,
-		TArray<uint8>& OutShoreBand, TArray<uint8>& OutTypeWeight, FString& OutError) const;
 	uint64 AllocateTerrainStreamGeneration();
 	uint64 AllocateWaterOwnerEpoch();
 	void RemoveWaterOwnershipResources(uint32 BoundLandblock);
-	/** Issue #1119: the terrain waterline of the bound landblock and its eight neighbours as
-	 *  padded ownership-texel centres: every texel where the bilinear land weight (1 at a
-	 *  land-typed vertex, 0 at a water-typed one) crosses 0.5 against its right or lower
-	 *  neighbour. A missing bound block gives no samples (offshore). On a known block, a
-	 *  missing neighbour counts as land so the boundary still forms a waterline. */
-	void CollectWaterShorelineTexels(
-		const FAcWaterTerrainOwnershipBindingV1& Binding, TArray<FVector2f>& OutTexels) const;
-	AActor* SpawnTerrain(uint32 LandblockWord, bool* bOutDefinitiveAssetFailure = nullptr);
+	AActor* SpawnTerrain(uint32 LandblockWord, bool* bOutDefinitiveAssetFailure = nullptr,
+		int32 PlayerLandblock = -1);
 
 	// --- Terrain runtime mesh representation (issue #1015 / ADR 0041) ---
 	// Generated terrain landblocks are real transient UStaticMeshes so the runtime distance-field /
@@ -641,12 +624,16 @@ private:
 	void LoadCoverageWorld();
 	AActor* SpawnTerrainGenerated(uint32 LandblockWord, bool* bOutPending = nullptr); // #8357: see the .cpp
 	void PrunePendingTerrainBuilds(const TSet<uint32>* Keep); // null drops every pending build
-	// SpawnTerrainGenerated phases, called only from it in this order: the control-plane textures
-	// (uniform fast path or the neighbour-padded plane), the per-landblock splat MID, and the volcanic
-	// thermal-light nomination from the unpadded planes (AcWorldStreamerVolcanicGround.cpp).
-	void BuildGeneratedTerrainControlTextures(uint32 LandblockWord, int32 LbX, int32 LbY, int32 ControlPadding,
-		UTexture2D*& OutIdxTex, UTexture2D*& OutWtTex, bool& bOutPadded, TArray<uint8>& OutThermalIdx,
-		TArray<uint8>& OutThermalWt, int32& OutThermalControlRes, TArray<uint8>* OutPaddedIdx = nullptr);
+	// #9385: a generated block's control data is prepared on workers (FAcTerrainControlPrefetch) before it spawns:
+	// for the blocks the player is about to bring into range, and for the desired ones still missing.
+	bool UsesTerrainControl(uint32 LandblockWord) const;
+	int32 GetTerrainControlPadding(uint32 LandblockWord) const;
+	void RequestTerrainControl(uint32 LandblockWord);
+	void PrefetchApproachingBlocks(const FAcWorldStreamerTickState& Tick);
+	void WarmPlacementBlocks(const TSet<uint32>& Approaching);
+	void PrefetchMissingTerrainControl(const FAcWorldStreamerTickState& Tick);
+	// SpawnTerrainGenerated phases, called only from it in this order: the per-landblock splat MID, and the
+	// volcanic thermal-light nomination from the unpadded planes (AcWorldStreamerVolcanicGround.cpp).
 	void BindGeneratedTerrainSplatMaterial(uint32 LandblockWord, int32 LbX, int32 LbY, AActor* Actor,
 		UStaticMeshComponent* TerrainComponent, UTexture2D* IdxTex, UTexture2D* WtTex, bool bPadded,
 		int32 ControlPadding);
@@ -673,6 +660,9 @@ private:
 	// "spawned == resident" for portal release while allowing ordinary movement to obey its frame budget.
 	bool AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds);
 	void ApplyCellStaticMaterials(UStaticMeshComponent& Mesh, const FAcEnvCell& Cell, uint32 FullCellId);
+	bool IsDungeonRoom(const FAcEnvCell& Cell, uint32 FullCellId) const;
+	/** True while the dungeon finish this static wears in the cell is loading; it asks for it first. */
+	bool IsDungeonFinishPending(const UStaticMesh* Mesh, const FAcEnvCell& Cell, uint32 FullCellId);
 	void CancelPendingEnvCell(uint32 FullCellId);
 	void LoadLandblockObjectMap();
 	/** The landblock statics standing inside this EnvCell (landblock_object_cells.bin). Reads the
@@ -680,6 +670,9 @@ private:
 	void FindSceneObjectsInCell(uint32 FullCellId, TArray<FAcScenePlacement>& OutStatics);
 	bool AdvanceSceneObjects(uint32 LandblockWord, double DeadlineSeconds);
 	void CancelPendingSceneObjects(uint32 LandblockWord);
+	/** Records a building's shell; takes world art hung from one of those shells' ceilings out of the wind (#9010). */
+	void ShelterCeilingArt(struct FAcPendingSceneBuild& Pending, uint32 LandblockWord,
+		const FAcScenePlacement& Placement, UStaticMeshComponent& Mesh) const;
 	void LoadLandblockSceneryMap();
 	bool AdvanceScenery(uint32 LandblockWord, double DeadlineSeconds);
 	void CancelPendingScenery(uint32 LandblockWord);
@@ -737,6 +730,15 @@ private:
 	void SetWorldDatEnvCell(uint32 Id, TOptional<FAcEnvCell> Cell);
 	void RetireWorldDatEnvCellPresentation(uint32 Id);
 	const FString* FindWorldDatDirectory() const;
+	/**
+	 * A landblock's SeenOutside rooms that a viewer outside them can see. Retail makes a room for such a viewer
+	 * only when an entrance of one of the block's buildings lists it (CBldPortal::add_to_stablist), so a room
+	 * whose building was removed is not there. Every SeenOutside room when the DATs cannot say.
+	 */
+	const TArray<uint16>& FindRoomsSeenFromOutside(uint32 LandblockWord);
+	static void CollectRoomsSeenFromOutside(TConstArrayView<uint16> SeenOutsideRooms,
+		const std::vector<AcCore::FDatBuilding>& Buildings, TArray<uint16>& OutRooms);
+	void ForgetRoomsSeenFromOutside(uint32 LandblockWord);
 	const FAcEnvCell* FindOrLoadNativeRoomCell(uint32 Id);
 	bool RequiresDatRoom(uint32 Id, const FAcEnvCell& Cell) const;
 	const AcCore::FDatCellStruct* FindDatRoomShape(uint32 ShapeKey);
@@ -958,8 +960,16 @@ private:
 		return (static_cast<uint64>(LandblockWord) << 32) | PlacementId;
 	}
 	void BindStaticSurfaceSnow(UMeshComponent* Mesh, uint32 LandblockWord, uint32 PlacementId);
-	/** Put a per-placement snow MID on each of Mesh's wrapped slots and add it to Binding. */
-	void AddStaticSnowMaterials(UMeshComponent& Mesh, FAcStaticSnowBinding& Binding);
+	/** Put a per-placement snow MID on each of Mesh's slots (bWrappedOnly: those wearing a weather wrapper) and add
+	 *  it to Binding. */
+	void AddStaticSnowMaterials(UMeshComponent& Mesh, FAcStaticSnowBinding& Binding, bool bWrappedOnly = false);
+	/** One slot of AddStaticSnowMaterials. Returns the slot's new MID, or null when the slot is left as it is. */
+	UMaterialInstanceDynamic* AddStaticSnowMaterial(UMeshComponent& Mesh, int32 Slot, FAcStaticSnowBinding& Binding,
+		bool bWrappedOnly);
+	/** BindPlacedPartsWeather for this streamer. */
+	void BindPartsToPlacement(const UMeshComponent& Source, TConstArrayView<UStaticMeshComponent*> Parts, FName Identity);
+	/** Part is drawn in Source's place: it wears the snow of Source's placement, or of each of its instances (#9199). */
+	void JoinPlacementSnow(const UMeshComponent& Source, UMeshComponent& Part, bool bWrappedOnly);
 	void PopulateStaticSnowPlacement(FAcStaticSnowBinding& Binding, uint32 LandblockWord,
 		const FTransform& WorldTransform) const;
 	void AddStaticSnowBinding(uint32 LandblockWord, uint32 PlacementId,
@@ -972,6 +982,8 @@ private:
 		EAcStaticSnowSpatialKindV1 SpatialKind);
 
 	friend class FAcDatRoomPortalRefreshTest;
+	friend class FAcRoomsSeenFromOutsideTest;
+	friend class FAcObjectsInUnseenRoomsTest;
 	friend class FAcDatOutdoorTerrainTest;
 	friend class FAcTerrainHeightSampleMatchesMeshTest;
 	/** Log and reset EnvCellBuildProfile when this tick advanced any cell. */
@@ -996,6 +1008,9 @@ private:
 		const TSet<uint32>& DesiredScenery, const TSet<uint32>& DesiredEnvCells) const;
 	/** Forget the retained window after the resolver's keys were cleared (bridge loss, deinit). */
 	void ResetStreamedResidencyRetention();
+	/** The streamed-mesh keep-alive: true while the desired windows repeat (the resolver then retains the last
+	 *  pass's keys), otherwise it touches every desired block's distinct models. */
+	bool KeepStreamedWindowResident(const FAcWorldStreamerTickState& Tick);
 	/** Keep every desired block's models resident; false when some desired block could not resolve. */
 	bool TouchStreamedResidencyWindow(const TSet<uint32>& DesiredScene,
 		const TArray<uint32>& OrderedDesiredScenery, const TSet<uint32>& DesiredEnvCells);

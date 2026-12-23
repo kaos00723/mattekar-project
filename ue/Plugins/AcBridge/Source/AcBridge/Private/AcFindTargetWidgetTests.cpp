@@ -1,4 +1,5 @@
 #include "AcFindTargetWidget.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -344,7 +345,7 @@ bool FAcFindTargetOptionsWindowTest::RunTest(const FString& Parameters)
 	Window->GetVolumeSlider()->OnValueChanged.Broadcast(42.0f);
 	TestEqual(TEXT("the volume steps by 5"), Fixture.Domain->GetOptions().AlertVolume, 40);
 
-	const FString Missing = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("no-such-alert.wav"));
+	const FString Missing = FPaths::Combine(AcTestScratch::Dir(), TEXT("no-such-alert.wav"));
 	TestFalse(TEXT("a file that cannot be read is refused"), Fixture.Domain->UseSoundFile(Missing));
 	Window->Refresh();
 	TestFalse(TEXT("and the footer says why"), Window->GetWindowChrome()->GetStatus().IsEmpty());
@@ -513,7 +514,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcFindTargetStoreTest,
 
 bool FAcFindTargetStoreTest::RunTest(const FString& Parameters)
 {
-	const FString Directory = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("FindTargetStore"),
+	const FString Directory = FPaths::Combine(AcTestScratch::Dir(), TEXT("FindTargetStore"),
 		FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT
 	{

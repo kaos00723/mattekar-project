@@ -1,6 +1,7 @@
 #include "AcLayoutProfileStore.h"
 #include "AcLocalSettingsScope.h"
 #include "AcPresentationFrame.h"
+#include "AcTestScratch.h"
 #include "AcUiPanelRegistry.h"
 #include "AcUiWindowManager.h"
 #include "AcVendorWidget.h"
@@ -31,7 +32,7 @@ namespace
 
 	struct FLayoutTestRoot
 	{
-		FString Path = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("LayoutProfiles"),
+		FString Path = FPaths::Combine(AcTestScratch::Dir(), TEXT("LayoutProfiles"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		~FLayoutTestRoot() { IFileManager::Get().DeleteDirectory(*Path, false, true); }
 	};

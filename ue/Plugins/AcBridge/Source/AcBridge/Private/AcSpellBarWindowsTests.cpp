@@ -1,4 +1,5 @@
 #include "AcSpellBarWindows.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -72,7 +73,7 @@ namespace AcSpellBarTests
 	/** An action bar domain with its spell bar on a painted 1920x1080 test viewport, its profile under a transient root. */
 	struct FFixture
 	{
-		FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("SpellBarSplit"),
+		FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("SpellBarSplit"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		FHudLayoutTestViewport Viewport;
 		UAcUiWindowManager* Manager = NewObject<UAcUiWindowManager>();
@@ -539,7 +540,7 @@ bool FAcSpellBarDispatchTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
 	using namespace AcSpellBarTests;
-	FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("SpellBarDispatch"),
+	FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("SpellBarDispatch"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	UAcUiWindowManager* Manager = NewObject<UAcUiWindowManager>();
 	{

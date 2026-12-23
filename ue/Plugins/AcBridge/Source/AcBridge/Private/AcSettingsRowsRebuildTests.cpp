@@ -1,4 +1,5 @@
 #include "AcSettingsWidget.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -84,7 +85,7 @@ namespace AcSettingsRowsRebuildTests
 	/** The Settings shell on its Interface page, built before Slate, then shown in a painted window. */
 	struct FShell
 	{
-		FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("SettingsRowsRebuild"),
+		FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("SettingsRowsRebuild"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		UAcUiWindowManager* WindowManager = NewObject<UAcUiWindowManager>();
 		FHudLayoutTestViewport Viewport;
@@ -743,7 +744,38 @@ bool FAcSettingsSliderDragStepTest::RunTest(const FString& Parameters)
 	FrameRate = Drag(TEXT("FrameRateLimitSlider"), 3.0f);
 	Expect(TEXT("frame rate under the floor"), FrameRate, Model->GetDraftEngine().FrameRateLimit, 10.0f);
 	FrameRate = Drag(TEXT("FrameRateLimitSlider"), 0.2f);
-	Expect(TEXT("frame rate at the slider's start"), FrameRate, Model->GetDraftEngine().FrameRateLimit, 0.0f);
+	// #9358: Match display at the start and Unlimited at the end, so the handle and the limit are not the same number.
+	TestEqual(TEXT("the slider's start is Match display"), Model->GetDraftEngine().FrameRateLimit,
+		MattekarFrameRate::MatchDisplay);
+	TestEqual(TEXT("its handle is at the start"), FrameRate->GetValue(), FrameRate->GetMinValue());
+	const UTextBlock* FrameRateText = Shell.Widget->WidgetTree->FindWidget<UTextBlock>(TEXT("FrameRateLimitValue"));
+	if (TestNotNull(TEXT("the frame rate readout"), FrameRateText))
+	{
+		TestTrue(TEXT("the readout names the display's rate"),
+			FrameRateText->GetText().ToString().StartsWith(TEXT("Match display (60)")));
+	}
+	FrameRate = Drag(TEXT("FrameRateLimitSlider"), 248.0f);
+	TestEqual(TEXT("the slider's end is Unlimited"), Model->GetDraftEngine().FrameRateLimit, 0.0f);
+	TestEqual(TEXT("its handle is at the end"), FrameRate->GetValue(), FrameRate->GetMaxValue());
+	if (FrameRateText)
+	{
+		TestTrue(TEXT("the readout says Unlimited"), FrameRateText->GetText().ToString().StartsWith(TEXT("Unlimited")));
+	}
+	const auto Step = [&Shell](const TCHAR* Name)
+	{
+		if (UAcUiButton* Button = Shell.Widget->WidgetTree->FindWidget<UAcUiButton>(Name))
+		{
+			Button->OnClicked.Broadcast();
+		}
+	};
+	Step(TEXT("FrameRateLimitDown"));
+	TestEqual(TEXT("one step under Unlimited is the highest number"), Model->GetDraftEngine().FrameRateLimit, 240.0f);
+	Step(TEXT("FrameRateLimitUp"));
+	TestEqual(TEXT("and one step up is Unlimited again"), Model->GetDraftEngine().FrameRateLimit, 0.0f);
+	Drag(TEXT("FrameRateLimitSlider"), 10.0f);
+	Step(TEXT("FrameRateLimitDown"));
+	TestEqual(TEXT("one step under the lowest number is Match display"), Model->GetDraftEngine().FrameRateLimit,
+		MattekarFrameRate::MatchDisplay);
 	const USlider* Background = Drag(TEXT("BackgroundFrameRateLimitSlider"), 29.7f);
 	Expect(TEXT("background frame rate"), Background, Model->GetDraftEngine().BackgroundFrameRateLimit, 30.0f);
 	const USlider* Scale = Drag(TEXT("ResolutionScaleSlider"), 73.4f);

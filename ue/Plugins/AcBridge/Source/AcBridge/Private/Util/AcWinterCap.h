@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Math/UnrealMathUtility.h"
+#include "Math/Vector.h"
+#include "Templates/Function.h"
 #include "Util/AcSeasonTerrainCover.h"
 #include "Util/AcSurfaceMath.h"
 #include "Util/AcWinterShelter.h"
@@ -45,6 +47,25 @@ namespace AcWinterCap
 		}
 		const float Affinity = AcSurfaceMath::Clamp01(Load) * AcSurfaceMath::Clamp01(Exposure);
 		return Affinity >= MinRoofAffinity ? Affinity : 0.0f;
+	}
+
+	/**
+	 * The winter load of a wall built from sections on the 24 m terrain grid: the most at the four corners of the
+	 * section's cell. One point under each section can fall either side of a snow edge, which left bare sections
+	 * beside white ones; neighbours share their corners. SampleCover takes a landblock-local AC position.
+	 */
+	inline float WallLoad(TFunctionRef<float(const FVector&)> SampleCover, const FVector& AcPosition)
+	{
+		constexpr double HalfSectionM = 12.0;
+		float Load = 0.0f;
+		for (const double X : {-HalfSectionM, HalfSectionM})
+		{
+			for (const double Y : {-HalfSectionM, HalfSectionM})
+			{
+				Load = FMath::Max(Load, SampleCover(AcPosition + FVector(X, Y, 0.0)));
+			}
+		}
+		return Load;
 	}
 
 	/**

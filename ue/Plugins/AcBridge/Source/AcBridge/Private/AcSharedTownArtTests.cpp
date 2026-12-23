@@ -171,10 +171,13 @@ bool FAcSharedTownArtTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Plaques share one saved mesh"), Owner->Additions[4]->GetStaticMesh() == Owner->Additions[7]->GetStaticMesh());
 		Owner->Present(true);
 		TestFalse(TEXT("Native skin hidden in Remastered"), Room->IsVisible());
+		TestFalse(TEXT("Neither copy of the inward-facing room occludes the masonry behind it"),
+			Room->bAffectDistanceFieldLighting || Owner->Additions[0]->bAffectDistanceFieldLighting);
 		TestEqual(TEXT("Room collision retained"), Room->GetCollisionEnabled(), ECollisionEnabled::QueryOnly);
 		ExpectCameraBodies(*this, *Room->GetOwner());
 		Owner->Restore();
 		TestTrue(TEXT("Classic restores original shadow"), Room->CastShadow);
+		TestTrue(TEXT("Classic restores the room's distance field"), Room->bAffectDistanceFieldLighting);
 		TestTrue(TEXT("Classic restores original room visibility"), Room->IsVisible());
 		TestEqual(TEXT("Classic restores original room material"), Room->GetMaterial(0), Original->GetMaterial(0));
 		TestTrue(TEXT("Room floor and traversal geometry unchanged"), Room->GetStaticMesh() == Original);

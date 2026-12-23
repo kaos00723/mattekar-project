@@ -147,6 +147,9 @@ namespace AcFixtureLight
 			}
 			return bWarmChandelier ? &WarmHexChandelier : bInDungeon ? &DungeonHexChandelier : nullptr;
 		}
+		// The Viamontian street lamp: the violet blue of its leaded glass, in place of retail's cyan.
+		static const FProfile ViamontianStreetLamp{FLinearColor(.36f, .42f, 1.f)};
+		if (AcAuthoredProp::Role(SetupId) == AcAuthoredProp::ERole::ViamontianStreetLamp) { return &ViamontianStreetLamp; }
 		return SetupId == 0x02000719 ? &GharundimLamp :
 			SetupId == 0x02000351 ? &CookingStove :
 			SetupId == 0x0200098A ? &HiveDripstoneHanging :

@@ -51,7 +51,7 @@ def make_master():
             quiet(parameter, 'parameter_name', name)
             if not EDIT.connect_material_property(parameter, '', prop):
                 raise RuntimeError('Cannot connect ' + name)
-        weather.compose_exterior(material, {'response': weather.OAK})
+        weather.compose_exterior(material, {'response': weather.OAK, 'allow_snow': True})
     if graph.errors:
         raise RuntimeError(str(graph.errors))
     save(material)

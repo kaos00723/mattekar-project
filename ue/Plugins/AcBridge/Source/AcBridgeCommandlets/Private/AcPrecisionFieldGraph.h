@@ -32,4 +32,9 @@ namespace AcPrecisionField
 	// may be null. Returns a float2 expression, or nullptr.
 	UMaterialExpression* AddWorldAnchoredUv(UMaterial& Material, UMaterialExpression& Scale,
 		UMaterialExpression* Offset, int32 X, int32 Y);
+
+	// Rebase-invariant absolute world position in metres: (WorldPosition + WorldOriginCm) * 0.01,
+	// evaluated in large-world coordinates and demoted to float3 only after scaling to metres so
+	// metre-scale world fields stay phase-locked across world-origin rebases and near/far seams.
+	UMaterialExpression* AddWorldPositionMeters(UMaterial& Material, int32 X, int32 Y);
 }

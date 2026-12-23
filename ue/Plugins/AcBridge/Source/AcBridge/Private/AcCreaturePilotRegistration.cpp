@@ -264,7 +264,7 @@ void UAcCharacterPresentationDomain::LoadCreatureReplacements()
 		}
 		Host->AddInstanceComponent(Set);
 		Set->RegisterComponent();
-		CreatureReplacements.Add(Entry.Key,Host);
+		CreatureReplacements.Add(Entry.Key,Set);
 		UE_LOG(LogAcCharacter,Verbose,TEXT("AC_CREATURE_PILOT registered setup=0x%08X template=%u corpse=%s exceptions=%d (Remastered only; loads on first sight)"),
 			SetupId,ClassId,CorpseAppearance ? *CorpseAppearance->ToString() : ClassId ? TEXT("none") : TEXT("setup"),Exceptions.Num());
 		if (ClassId != 0 && !Registration.CorpseAppearance.IsSet())
@@ -328,10 +328,31 @@ void UAcCharacterPresentationDomain::UpdateCreaturePayloads()
 		CreaturePayloads->ResidentNearBytes()));
 }
 
+void UAcCharacterPresentationDomain::UpdateCreatureReplacementTicks(const FAcCoherentPresentationFrameV1& Presentation)
+{
+	if (CreatureReplacements.IsEmpty()) { return; }
+	TSet<uint32> Setups;
+	Setups.Reserve(Presentation.Objects.Num());
+	for (const FAcAnimatedObjectPresentationFrameV1& Published : Presentation.Objects)
+	{
+		Setups.Add(Published.Object.setup_id);
+	}
+	for (const auto& Entry : CreatureReplacements)
+	{
+		UAcCreaturePilotSetComponent* Set = Entry.Value.Get();
+		if (!Set) { continue; }
+		const bool bTick = Set->HasPresence() || Setups.Contains(static_cast<uint32>(Entry.Key));
+		// Only a change reaches the engine: the switch itself is not free.
+		if (Set->IsComponentTickEnabled() != bTick) { Set->SetComponentTickEnabled(bTick); }
+	}
+}
+
 void UAcCharacterPresentationDomain::ClearCreatureReplacements()
 {
 	for (const auto& Entry : CreatureReplacements)
-	{ if (Entry.Value.IsValid()) { Entry.Value->Destroy(); } }
+	{
+		if (AActor* Host = Entry.Value.IsValid() ? Entry.Value->GetOwner() : nullptr) { Host->Destroy(); }
+	}
 	CreatureReplacements.Reset();
 	bCreatureReplacementsLoaded = false;
 }

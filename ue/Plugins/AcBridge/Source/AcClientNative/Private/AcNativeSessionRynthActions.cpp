@@ -3,12 +3,17 @@
 #include "AcCore/AcCombatGameplay.h"
 #include "AcCore/AcInventoryGameplay.h"
 #include "AcCore/AcRynthLink.h"
+#include "AcCore/AcVendorTradeGameplay.h"
 #include "AcNativeCombat.h"
 #include "AcNativeDecalChannel.h"
 #include "AcNativeGameplay.h"
 #include "AcNativeInventory.h"
 #include "AcNativeRynthLink.h"
 #include "Misc/ScopeLock.h"
+
+#include <algorithm>
+#include <map>
+#include <set>
 
 DEFINE_LOG_CATEGORY_STATIC(LogAcNativeRynthActions, Log, All);
 
@@ -48,6 +53,12 @@ static RynthActionStatus RynthStatusOf(AcDecal::EResult Result)
 // Longer than the combat bar's own waits for a stance (8 s) and an attack (15 s), which end the request first.
 static constexpr double RynthCombatWaitSeconds = 20.0;
 
+// Rynth opens the salvage panel when its items are still in the pack 3 s after it asked.
+static constexpr double RynthSalvageHoldSeconds = 2.5;
+
+// Unknown action types named in the log, per connection.
+static constexpr int32 MaxRynthInvalidActionsLogged = 64;
+
 // The game's strings are Latin-1: each byte is its own code point.
 static FString RynthLatin1(const std::string& Text)
 {
@@ -68,6 +79,24 @@ static bool IsRynthUse(uint32 Type)
 static bool IsRynthCast(uint32 Type)
 {
 	return Type == RynthActionTypes::CastUntargeted || Type == RynthActionTypes::CastTargeted;
+}
+
+static bool IsRynthCommerce(uint32 Type)
+{
+	switch (Type)
+	{
+	case RynthActionTypes::VendorBuy:
+	case RynthActionTypes::VendorSell:
+	case RynthActionTypes::TradeOpen:
+	case RynthActionTypes::TradeAdd:
+	case RynthActionTypes::TradeAccept:
+	case RynthActionTypes::TradeDecline:
+	case RynthActionTypes::TradeReset:
+	case RynthActionTypes::TradeClose:
+		return true;
+	default:
+		return false;
+	}
 }
 
 // The player's own command for a recall, or null for any other action.
@@ -116,12 +145,50 @@ static bool IsRynthCombatSend(uint32 ActionType, uint32 Object, uint32 Second, f
 		&& FMath::Abs(SentPower - Power) <= 0.01f;
 }
 
+void FAcNativeSessionWorker::PumpHeldRynthSalvage(double Now)
+{
+	if (!RynthHeldSalvage)
+	{
+		return;
+	}
+	RynthActionStatus Status = RynthActionStatus::Busy;
+	if (Now < RynthHeldSalvage->Deadline)
+	{
+		RynthSend = {};
+		RynthSend.bActive = true;
+		Status = RunRynthAction(RynthHeldSalvage->Action, Now);
+		RynthSend = {};
+		if (Status == RynthActionStatus::Busy)
+		{
+			return;
+		}
+	}
+	else
+	{
+		// Too late to send, even if it could go now: Rynth is about to open the panel with the same items.
+		LogRynthSalvageUnsent(Status, RynthSalvageBusyReason);
+	}
+	if (RynthHeldSalvage->bTracked && RynthLink)
+	{
+		RynthLink->SendActionResult(RynthHeldSalvage->Id, Status, 0);
+	}
+	RynthHeldSalvage.Reset();
+}
+
 void FAcNativeSessionWorker::RunRynthActions(const TArray<FAcRynthLinkAction>& Actions, double Now)
 {
+	// The held salvage first: an action that came after it would take the item route again.
+	PumpHeldRynthSalvage(Now);
 	for (const FAcRynthLinkAction& Request : Actions)
 	{
 		RynthActionStatus Status = RynthActionStatus::Refused;
-		if (Request.bValid)
+		const bool bSalvage = Request.Action.Type == RynthActionTypes::Salvage;
+		if (Request.bValid && bSalvage && RynthHeldSalvage)
+		{
+			Status = RynthActionStatus::Busy;
+			LogRynthSalvageUnsent(Status, TEXT("an earlier one still waits to be sent"));
+		}
+		else if (Request.bValid)
 		{
 			// The action's game actions go out now, inside this call: what it sends is Rynth's, not the player's.
 			RynthSend = {};
@@ -129,6 +196,12 @@ void FAcNativeSessionWorker::RunRynthActions(const TArray<FAcRynthLinkAction>& A
 			Status = RunRynthAction(Request.Action, Now);
 			const uint32 WaitingType = RynthSend.WaitingType;
 			RynthSend = {};
+			if (bSalvage && Status == RynthActionStatus::Busy)
+			{
+				// #9335: a pickup holds the item route for a second or two. Answered once it goes, or at the deadline.
+				RynthHeldSalvage = FRynthHeldSalvage{Request.Action, Request.Id, Request.bTracked, Now + RynthSalvageHoldSeconds};
+				continue;
+			}
 			if (WaitingType)
 			{
 				// The combat bar sends it once the character is ready: answered then (TakeRynthEcho), or refused.
@@ -142,12 +215,19 @@ void FAcNativeSessionWorker::RunRynthActions(const TArray<FAcRynthLinkAction>& A
 				continue;
 			}
 		}
-		else if (!bRynthInvalidActionLogged)
+		else if (RynthInvalidActionsLogged.Num() < MaxRynthInvalidActionsLogged &&
+			!RynthInvalidActionsLogged.Contains(Request.Action.Type))
 		{
-			// A type Rynth's spec does not list, or a payload that does not fit it: a newer or broken Rynth.
-			bRynthInvalidActionLogged = true;
+			// A type this client does not know, or a payload that does not fit it: a newer or broken Rynth. Each once.
+			RynthInvalidActionsLogged.Add(Request.Action.Type);
 			UE_LOG(LogAcNativeRynthActions, Warning, TEXT("RynthLink: refused action 0x%04x: not a type Rynth sends, or its payload does not fit."),
 				Request.Action.Type);
+		}
+		if (Request.bValid && Status != RynthActionStatus::Accepted && IsRynthCommerce(Request.Action.Type))
+		{
+			NotePluginRefusal({EAcNativePlugin::Rynth, FString::Printf(TEXT("vendor or trade action 0x%04x"), Request.Action.Type),
+				Request.Action.Object, 0, Status == RynthActionStatus::Busy,
+				TEXT("the vendor or trade does not take it now")}, Now);
 		}
 		UE_LOG(LogAcNativeRynthActions, Verbose, TEXT("RynthLink: action 0x%04x -> status %u"), Request.Action.Type,
 			static_cast<uint32>(Status));
@@ -217,7 +297,7 @@ RynthActionStatus FAcNativeSessionWorker::RunRynthAction(const AcCore::RynthLink
 		return RunRynthChat(Action);
 	case RynthActionTypes::CastUntargeted:
 	case RynthActionTypes::CastTargeted:
-		return RynthStatusOf(SendSpellCast(Action.Second, Action.Object));
+		return RynthStatusOf(SendSpellCast(Action.Second, Action.Object, nullptr, EAcNativePlugin::Rynth));
 	case RynthActionTypes::Identify:
 		return Action.Object && SendAppraise(Action.Object) ? RynthActionStatus::Accepted : RynthActionStatus::Refused;
 	case RynthActionTypes::QueryHealth:
@@ -243,6 +323,17 @@ RynthActionStatus FAcNativeSessionWorker::RunRynthAction(const AcCore::RynthLink
 	}
 	case RynthActionTypes::Salvage:
 		return RunRynthSalvage(Action, Now);
+	case RynthActionTypes::VendorBuy:
+	case RynthActionTypes::VendorSell:
+		return RunRynthVendor(Action, Now);
+	case RynthActionTypes::TradeOpen:
+		return RunRynthTradeOpen(Action.Object, Now);
+	case RynthActionTypes::TradeAdd:
+	case RynthActionTypes::TradeAccept:
+	case RynthActionTypes::TradeDecline:
+	case RynthActionTypes::TradeReset:
+	case RynthActionTypes::TradeClose:
+		return RunRynthTrade(Action);
 	case RynthActionTypes::RaiseVital:
 	case RynthActionTypes::RaiseAttribute:
 	case RynthActionTypes::RaiseSkill:
@@ -306,22 +397,170 @@ RynthActionStatus FAcNativeSessionWorker::RunRynthInventory(const AcCore::FInven
 {
 	// The inventory route: one item action at a time, held as the player's own (RequestInventory), then planned and
 	// sent at once rather than queued, so the answer is whether it went to the server.
+	bool bRouteBusy = false;
 	{
 		FScopeLock Lock(&UpdateMutex);
-		if (IsInventoryBusyLocked())
+		// An item action after a held salvage could move or use up its items.
+		bRouteBusy = RynthHeldSalvage || IsInventoryBusyLocked();
+		if (!bRouteBusy)
 		{
-			return RynthActionStatus::Busy;
+			HoldInventoryLocked();
 		}
-		HoldInventoryLocked();
+	}
+	if (bRouteBusy)
+	{
+		ShowInventoryFailure(Intent, AC_INVENTORY_ERROR_NATIVE_NOT_READY, RynthHeldSalvage ?
+			TEXT("a salvage waits to be sent") : TEXT("another item action is still in progress"), Now);
+		return RynthActionStatus::Busy;
 	}
 	SendInventory(FAcNativeInventoryCommand{Intent, 0}, Now);
 	if (RynthSend.bSent)
 	{
+		// #9334: Rynth counts its use busy until a UseDone. The server sends none for a use that went as a move or a wield.
+		const bool bUse = Intent.Kind == AcCore::EInventoryIntent::Use || Intent.Kind == AcCore::EInventoryIntent::UseOnTarget;
+		bRynthAwaitsUseDone = bUse && !RynthSend.SentTypes.ContainsByPredicate(&IsRynthUse);
 		return RynthActionStatus::Accepted;
+	}
+	if (RynthSend.InventoryError == AC_INVENTORY_ERROR_NONE || RynthSend.InventoryError == AC_INVENTORY_ERROR_NOT_IMPLEMENTED)
+	{
+		ShowInventoryFailure(Intent, AC_INVENTORY_ERROR_NOT_IMPLEMENTED, TEXT("nothing to send for it"), Now);
 	}
 	// Not sent: refused by the plan, completed locally, or not ready (attacking, or the use pacing).
 	return RynthSend.InventoryError == AC_INVENTORY_ERROR_NATIVE_NOT_READY ? RynthActionStatus::Busy
 		: RynthActionStatus::Refused;
+}
+
+RynthActionStatus FAcNativeSessionWorker::RunRynthVendor(const AcCore::RynthLink::FAction& Action, double Now)
+{
+	FAcNativeVendorCommand Order;
+	Order.bSell = Action.Type == RynthActionTypes::VendorSell;
+	{
+		FScopeLock Lock(&UpdateMutex);
+		const std::optional<AcCore::FVendorInfo>& Profile = WorldState.GetVendor();
+		if (!Profile || Profile->VendorId != Vendor.Id || Vendor.Id != Action.Object)
+		{
+			return RynthActionStatus::Refused;
+		}
+		// Not behind a Use still awaiting its UseDone either: that one would end the order (HandleDecalVendorBuy).
+		if (RynthHeldSalvage || bInventoryQueued || bUseDoneUncertain || Combat.IsAttacking())
+		{
+			return RynthActionStatus::Busy;
+		}
+		TArray<FAcNativeVendorStageLine> Lines;
+		for (size_t Index = 0; Index < Action.Items.size(); ++Index)
+		{
+			const uint32 ItemId = Action.Items[Index];
+			// The order goes beside the vendor window's lists, never through them. What the player put up for sale is theirs.
+			if (Order.bSell && DecalVendorStage.VendorId == Vendor.Id && DecalVendorStage.SellItems.ContainsByPredicate(
+				[ItemId](const FAcNativeVendorStageLine& Line) { return Line.ItemId == ItemId; }))
+			{
+				return RynthActionStatus::Refused;
+			}
+			FAcNativeVendorStageLine& Line = Lines.AddDefaulted_GetRef();
+			Line.ItemId = ItemId;
+			Line.Quantity = Action.Amounts[Index];
+		}
+		Order.Order.VendorId = Vendor.Id;
+		Order.SessionGeneration = Vendor.Generation;
+		if (!Order.bSell)
+		{
+			// Refused when it is not the vendor's own currency.
+			Order.Order.CurrencyDataId = Action.Second;
+		}
+		if (!FillVendorOrderLocked(Lines, Order))
+		{
+			return RynthActionStatus::Refused;
+		}
+		HoldInventoryLocked();
+	}
+	SendVendor(Order, Now);
+	return RynthSend.bSent ? RynthActionStatus::Accepted : RynthActionStatus::Refused;
+}
+
+RynthActionStatus FAcNativeSessionWorker::RunRynthTradeOpen(uint32 TargetId, double Now)
+{
+	FAcNativeTradeCommand Command;
+	{
+		FScopeLock Lock(&UpdateMutex);
+		if (Trade.bQueued)
+		{
+			return RynthActionStatus::Busy;
+		}
+		Command.Operation = AC_TRADE_OP_OPEN;
+		Command.TargetId = TargetId;
+		Command.SessionGeneration = WorldState.GetTrade().Generation;
+		// Planned here too, so a refusal is not published as the trade window's.
+		if (AcCore::PlanTradeAction(WorldState, AcCore::ETradeIntent::Open, TargetId, Command.SessionGeneration,
+			AcCore::MaxTradeItems).Refusal != AcCore::ETradeRefusal::None)
+		{
+			return RynthActionStatus::Refused;
+		}
+		Trade.bQueued = true;
+	}
+	SendTrade(Command, Now);
+	return RynthSend.bSent ? RynthActionStatus::Accepted : RynthActionStatus::Refused;
+}
+
+// Whether Rynth's side of a trade is the one the session shows: the same items, each once.
+static bool IsSameTradeSide(const std::vector<uint32_t>& Asked, const std::map<uint32_t, uint32_t>& Offered)
+{
+	const std::set<uint32_t> Items(Asked.begin(), Asked.end());
+	return Asked.size() == Offered.size() && Items.size() == Offered.size() &&
+		std::all_of(Items.begin(), Items.end(), [&Offered](uint32_t Item) { return Offered.count(Item) != 0; });
+}
+
+RynthActionStatus FAcNativeSessionWorker::RunRynthTrade(const AcCore::RynthLink::FAction& Action)
+{
+	{
+		FScopeLock Lock(&UpdateMutex);
+		const AcCore::FShadowTrade& Shown = WorldState.GetTrade();
+		// Rynth accepts the trade it saw: one that changed since, or a new one (the server's stamp), is not the one to
+		// accept. An acceptance by the partner meanwhile, or another order of the same items, is the same deal.
+		if (!Shown.PartnerId || (Action.Type == RynthActionTypes::TradeAccept && (Action.Object != Shown.PartnerId ||
+			Action.Stamp != Shown.Stamp ||
+			!IsSameTradeSide(Action.Items, Shown.SelfItems) || !IsSameTradeSide(Action.PartnerItems, Shown.PartnerItems))))
+		{
+			return RynthActionStatus::Refused;
+		}
+	}
+	// A Decal plugin's operations: they do not wait for the server between one item and the next.
+	AcDecal::FRequest Request{};
+	switch (Action.Type)
+	{
+	case RynthActionTypes::TradeAdd:
+		Request.Action = AcDecal::EAction::TradeAdd;
+		Request.First = Action.Object;
+		return RynthStatusOf(SendDecalTradeAdd(Request));
+	case RynthActionTypes::TradeAccept:
+		Request.Action = AcDecal::EAction::TradeAccept;
+		break;
+	case RynthActionTypes::TradeDecline:
+		Request.Action = AcDecal::EAction::TradeDecline;
+		break;
+	case RynthActionTypes::TradeReset:
+		Request.Action = AcDecal::EAction::TradeReset;
+		break;
+	default:
+		Request.Action = AcDecal::EAction::TradeEnd;
+		break;
+	}
+	return RynthStatusOf(SendDecalTradeOperation(Request));
+}
+
+void FAcNativeSessionWorker::FinishRynthUse()
+{
+	if (!bRynthAwaitsUseDone)
+	{
+		return;
+	}
+	bRynthAwaitsUseDone = false;
+	if (RynthLink)
+	{
+		// No error: the server's own messages already said how the move went.
+		const uint32 UseDone[] = {AcCore::GameEventMessageType, PlayerId, 0,
+			static_cast<uint32>(AcCore::EInventoryEventType::UseDone), 0};
+		RynthLink->SendServerMessage(UiQueue, reinterpret_cast<const uint8*>(UseDone), sizeof(UseDone));
+	}
 }
 
 RynthActionStatus FAcNativeSessionWorker::RunRynthAttack(const AcCore::RynthLink::FAction& Action, double Now)

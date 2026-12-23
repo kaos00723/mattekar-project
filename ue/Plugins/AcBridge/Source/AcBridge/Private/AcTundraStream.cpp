@@ -197,6 +197,12 @@ UAcRegionalSceneryData* FAcTundraStream::Realize(UAcRegionalScenerySubsystem& Ow
 	return Region;
 }
 
+bool FAcTundraStream::IsPending(uint32 Word) const
+{
+	const FPage* Page = Pages.Find(Word);
+	return Page && !Page->Installed.IsValid() && !Page->bFailed;
+}
+
 void FAcTundraStream::Clear(UAcRegionalScenerySubsystem& Owner)
 {
 	for (auto& [Word, Page] : Pages)

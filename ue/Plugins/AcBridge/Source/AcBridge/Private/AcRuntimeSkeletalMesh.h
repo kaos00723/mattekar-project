@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Templates/SharedPointer.h"
 
 class UMaterialInterface;
 class USkeletalMesh;
@@ -92,6 +93,9 @@ struct FAcRuntimeSkeletalBoundsBasis
 	TArray<FBox3f> BoneBoxes;
 };
 
+/** A mesh's checked levels with their render buffers filled, ready for BuildPrepared (FAcRuntimeSkeletalMesh::Prepare). */
+struct FAcRuntimeSkeletalPrepared;
+
 /**
  * Builds a USkeletalMesh and its USkeleton with no editor data.
  *
@@ -131,6 +135,17 @@ public:
 		TConstArrayView<struct FAcRuntimeSkeletalMeshLod> CoarserLods,
 		TConstArrayView<UMaterialInterface*> SlotMaterials,
 		USkeleton& Skeleton, FString& OutError);
+
+	/**
+	 * Any thread: the part of BuildWithSkeleton whose cost grows with the mesh -- checking every level, its bounds and
+	 * its vertex, weight and index buffers -- with no engine object made. Null with OutError when a level is refused.
+	 */
+	static TSharedPtr<FAcRuntimeSkeletalPrepared> Prepare(const FAcRuntimeSkeletalMeshData& Data,
+		TConstArrayView<struct FAcRuntimeSkeletalMeshLod> CoarserLods, FString& OutError);
+	/** Game thread: the mesh BuildWithSkeleton makes, from what Prepare filled for the same Data. Takes Prepared's
+	 *  buffers, so each is built once. */
+	static USkeletalMesh* BuildPrepared(const FAcRuntimeSkeletalMeshData& Data, FAcRuntimeSkeletalPrepared& Prepared,
+		TConstArrayView<UMaterialInterface*> SlotMaterials, USkeleton& Skeleton, FString& OutError);
 
 	/** Build with coarser levels of detail after Data (LOD0), as BuildWithSkeleton's, on a new skeleton. */
 	static USkeletalMesh* Build(

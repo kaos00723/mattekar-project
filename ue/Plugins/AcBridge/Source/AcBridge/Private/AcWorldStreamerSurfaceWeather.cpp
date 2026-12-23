@@ -29,6 +29,7 @@
 #include "AcDungeonAmbientChannels.h"
 #include "AcEnvCellEnclosure.h"
 #include "Util/AcFrameMath.h"
+#include "Util/AcPresentationAssetLoad.h"
 
 #include "Components/ActorComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
@@ -129,7 +130,14 @@ void UAcWorldStreamer::RefreshTerrainSplatArray()
 						bRemasteredWorldArt ? 1.0f : 0.0f);
 					MID->SetScalarParameterValue(TEXT("VolcanicGroundStrength"),
 						bRemasteredWorldArt && FindVolcanicGroundEnvelope(Pair.Key) ? 1.0f : 0.0f);
+					AcWorldStreamerTurf::ApplyTerrainEnhancementDials(MID, bRemasteredWorldArt);
 				}
+			}
+			// The rendition switches the lava displacement, and a Rigid block's cached shadow pages do not
+			// see a material change: a new render state drops them (#9007).
+			if (Mesh->ShadowCacheInvalidationBehavior == EShadowCacheInvalidationBehavior::Rigid)
+			{
+				Mesh->MarkRenderStateDirty();
 			}
 		}
 	}
@@ -137,6 +145,7 @@ void UAcWorldStreamer::RefreshTerrainSplatArray()
 
 void UAcWorldStreamer::RefreshTurfDials()
 {
+	const bool bRemasteredWorldArt = Assets && Assets->GetRequestedWorldArtTerrainRendition() == 2;
 	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Pair : State().TerrainActors)
 	{
 		AActor* Actor = Pair.Value.Get();
@@ -155,6 +164,7 @@ void UAcWorldStreamer::RefreshTurfDials()
 					Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot)))
 				{
 					AcWorldStreamerTurf::ApplyTurfDials(MID);
+					AcWorldStreamerTurf::ApplyTerrainEnhancementDials(MID, bRemasteredWorldArt);
 				}
 			}
 		}
@@ -206,7 +216,7 @@ void UAcWorldStreamer::RefreshResidentSurfaceShaderMaterials()
 						Assets->ResolveSurfaceShaderVariant(
 							bRoadPaving ? Current->GetMaterial() : Assets->SplatMaterial,
 							FindVolcanicGroundEnvelope(Pair.Key) != nullptr,
-							false), Actor);
+							State().TerrainObsidianPresence.FindRef(Pair.Key)), Actor);
 					if (Replacement) { Replacement->CopyMaterialUniformParameters(Current); }
 				}
 				if (Replacement && Replacement != Current) { Mesh->SetMaterial(Slot, Replacement); }
@@ -446,7 +456,12 @@ bool UAcWorldStreamer::IsCurrentSurfaceWeather(const UMaterialInterface* Materia
 UMaterialInstanceDynamic* UAcWorldStreamer::BindPresentationSurfaceWeather(UMeshComponent& Visual, int32 Slot,
 	UMaterialInterface* Original)
 {
-	return SurfaceWeather->BindPresentationSurfaceWeather(Visual, Slot, Original);
+	UMaterialInstanceDynamic* Shared = SurfaceWeather->BindPresentationSurfaceWeather(Visual, Slot, Original);
+	FAcStaticSnowBinding* Binding = Shared ? StaticSnow->FindBindingForComponent(Visual) : nullptr;
+	if (!Binding) { return Shared; }
+	Binding->DropDeadInstances();
+	UMaterialInstanceDynamic* Own = AddStaticSnowMaterial(Visual, Slot, *Binding, true);
+	return Own ? Own : Shared;
 }
 
 void UAcWorldStreamer::BindPlacedPartsWeather(const UMeshComponent& Source,
@@ -455,9 +470,43 @@ void UAcWorldStreamer::BindPlacedPartsWeather(const UMeshComponent& Source,
 	const UWorld* World = Source.GetWorld();
 	UAcBridgeSubsystem* Bridge = World ? World->GetSubsystem<UAcBridgeSubsystem>() : nullptr;
 	UAcWorldStreamer* Weather = Bridge ? Bridge->GetDomain<UAcWorldStreamer>() : nullptr;
-	if (Weather && Source.GetNumMaterials() > 0 && Weather->GetSurfaceWeatherSource(Source.GetMaterial(0)))
+	if (Weather) { Weather->BindPartsToPlacement(Source, Parts, Identity); }
+}
+
+void UAcWorldStreamer::BindPartsToPlacement(const UMeshComponent& Source,
+	TConstArrayView<UStaticMeshComponent*> Parts, FName Identity)
+{
+	if (Source.GetNumMaterials() == 0 || !GetSurfaceWeatherSource(Source.GetMaterial(0))) { return; }
+	BindAuthoredExteriorWeather(Parts, Source.GetMaterial(0), Identity);
+	for (UStaticMeshComponent* Part : Parts)
 	{
-		Weather->BindAuthoredExteriorWeather(Parts, Source.GetMaterial(0), Identity);
+		if (Part) { JoinPlacementSnow(Source, *Part, true); }
+	}
+}
+
+void UAcWorldStreamer::JoinPlacementSnow(const UMeshComponent& Source, UMeshComponent& Part, bool bWrappedOnly)
+{
+	const UInstancedStaticMeshComponent* Instances = Cast<UInstancedStaticMeshComponent>(&Source);
+	UInstancedStaticMeshComponent* PartInstances = Cast<UInstancedStaticMeshComponent>(&Part);
+	if (Instances && PartInstances)
+	{
+		// Every instance is its own placement: the part reads each one's snow from its instance data, as Source does.
+		if (!StaticSnow->AddInstancedFollower(*Instances, *PartInstances)) { return; }
+		for (UMaterialInterface* Worn : Part.GetMaterials())
+		{
+			UMaterialInstanceDynamic* Wrapper = Cast<UMaterialInstanceDynamic>(Worn);
+			if (Wrapper && SurfaceWeather->FindSurfaceWeatherKey(Wrapper))
+			{
+				Wrapper->SetScalarParameterValue(TEXT("SurfaceSnowUseInstanceData"), 1.0f);
+			}
+		}
+		return;
+	}
+	if (FAcStaticSnowBinding* Binding = StaticSnow->FindBindingForComponent(Source))
+	{
+		Binding->DropDeadInstances();
+		Binding->Followers.AddUnique(&Part);
+		AddStaticSnowMaterials(Part, *Binding, bWrappedOnly);
 	}
 }
 
@@ -481,14 +530,7 @@ void UAcWorldStreamer::ShareStaticSurfaceWeather(const UMeshComponent& Source, U
 	// A mirrored object's wrappers carry its object id; the mirror's own pass wraps every part it adds.
 	if (!Key.IsSet() || Key->InstanceKey != 0) { return; }
 	ApplySurfaceWeatherMaterials(&Part, Key->LandblockWord, Key->ResponseClass / 255.0f, Key->SnowBindingClass);
-	if (FAcStaticSnowBinding* Binding = StaticSnow->FindBindingForComponent(Source))
-	{
-		// A split rebuilt after World Art toggles leaves its old parts' entries behind.
-		Binding->Followers.RemoveAll([](const TWeakObjectPtr<UMeshComponent>& Follower) { return !Follower.IsValid(); });
-		Binding->MaterialInstances.RemoveAll([](const TWeakObjectPtr<UMaterialInstanceDynamic>& MID) { return !MID.IsValid(); });
-		Binding->Followers.Add(&Part);
-		AddStaticSnowMaterials(Part, *Binding);
-	}
+	JoinPlacementSnow(Source, Part, false);
 }
 
 void UAcWorldStreamer::ReleaseSurfaceWeatherInstance(uint32 InstanceKey)
@@ -602,13 +644,13 @@ void UAcWorldStreamer::OwnSharedSurfaceWeatherMaterials(UMeshComponent& Mesh, UO
 // Lit translucent world art needs per-pixel shadows to keep sunlight out of buildings.
 // Dungeon statics can use the cheaper volume without adding a forward pass: each of these
 // finishes has a <name>Dungeon sibling. Match the authored finish so new placements follow
-// the room, leaving opaque silk, animated panels and Classic materials alone.
-static void SelectDungeonVolumeLighting(UStaticMeshComponent& Mesh, const UStaticMesh& Source)
+// the room, leaving opaque silk, animated panels and Classic materials alone (a null path).
+static FSoftObjectPath DungeonFinishPath(const UStaticMesh& Source)
 {
 	const UMaterialInterface* Material = Source.GetMaterial(0);
 	if (!Material)
 	{
-		return;
+		return {};
 	}
 	static const FName Screen(TEXT("M_SilkScreen"));
 	static const FName Passage(TEXT("M_SilkPassage"));
@@ -617,23 +659,46 @@ static void SelectDungeonVolumeLighting(UStaticMeshComponent& Mesh, const UStati
 		Package.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/SilkWebs/"));
 	if (!bSilk && !Package.StartsWith(TEXT("/Game/Mattekar/Rendition/WorldArt/WallMurals/")))
 	{
-		return;
+		return {};
 	}
-	const FString Variant = Package + TEXT("Dungeon.") + Material->GetName() + TEXT("Dungeon");
-	if (UMaterialInterface* DungeonMaterial = LoadObject<UMaterialInterface>(nullptr, *Variant))
+	return FSoftObjectPath(Package + TEXT("Dungeon.") + Material->GetName() + TEXT("Dungeon"));
+}
+
+bool UAcWorldStreamer::IsDungeonRoom(const FAcEnvCell& Cell, uint32 FullCellId) const
+{
+	bool bSeenOutside = false;
+	return Cell.TryGetSeenOutside(bSeenOutside) && !bSeenOutside &&
+		!AcEnvCellEnclosure::IsBuildingRoom(State().EnvCellsByCell, FullCellId);
+}
+
+bool UAcWorldStreamer::IsDungeonFinishPending(const UStaticMesh* Mesh, const FAcEnvCell& Cell, uint32 FullCellId)
+{
+	const FSoftObjectPath Path = Mesh ? DungeonFinishPath(*Mesh) : FSoftObjectPath();
+	if (Path.IsNull() || !IsDungeonRoom(Cell, FullCellId))
 	{
-		Mesh.SetMaterial(0, DungeonMaterial);
+		return false;
 	}
+	// The load is kept, so the finish stays resident. A failed one is over too: the mesh keeps its own material.
+	TUniquePtr<FAcPresentationAssetLoad>& Load = State().DungeonFinishLoads.FindOrAdd(Path);
+	if (!Load)
+	{
+		Load = MakeUnique<FAcPresentationAssetLoad>();
+		Load->Request({Path});
+	}
+	return !Load->IsComplete();
 }
 
 void UAcWorldStreamer::ApplyCellStaticMaterials(UStaticMeshComponent& Mesh, const FAcEnvCell& Cell, uint32 FullCellId)
 {
-	bool bSeenOutside = false;
-	const bool bDungeonRoom = Cell.TryGetSeenOutside(bSeenOutside) && !bSeenOutside &&
-		!AcEnvCellEnclosure::IsBuildingRoom(State().EnvCellsByCell, FullCellId);
+	const bool bDungeonRoom = IsDungeonRoom(Cell, FullCellId);
 	if (bDungeonRoom && Mesh.GetStaticMesh())
 	{
-		SelectDungeonVolumeLighting(Mesh, *Mesh.GetStaticMesh());
+		// Never loaded here: a blocking load would finish all the art still streaming in (#9363). The cell
+		// waited for it (IsDungeonFinishPending).
+		if (UMaterialInterface* Finish = Cast<UMaterialInterface>(DungeonFinishPath(*Mesh.GetStaticMesh()).ResolveObject()))
+		{
+			Mesh.SetMaterial(0, Finish);
+		}
 	}
 	ApplySurfaceWeatherMaterials(&Mesh, FullCellId >> 16, 0.0f, /*SnowBindingClass=*/2);
 	if (VegetationWind && bDungeonRoom)

@@ -236,6 +236,7 @@ static FString PropName(AcAuthoredProp::ERole Role)
 	case ERole::FountainBasin: return TEXT("fountain_basin");
 	case ERole::GardenFountain: return TEXT("garden_fountain");
 	case ERole::ViamontianFountain: return TEXT("viamontian_fountain");
+	case ERole::ViamontianStreetLamp: return TEXT("viamontian_street_lamp");
 	case ERole::SalvagingForge: return TEXT("salvaging_forge");
 	case ERole::AlchemyForge: return TEXT("alchemy_forge");
 	case ERole::EstateSign: return TEXT("estate_sign");
@@ -575,7 +576,7 @@ TArray<FString> PropParts(AcAuthoredProp::ERole Role, const UMeshComponent* Room
 	case ERole::OpenBarrel: return {TEXT("open_barrel")};
 	case ERole::TallVase: return {TEXT("tall_vase")};
 	case ERole::MeatSlab: return {TEXT("meat_slab")};
-	case ERole::PavilionFlask: return {TEXT("pavilion_flask")};
+	case ERole::PavilionFlask: return {TEXT("glass"), TEXT("metal")};
 	case ERole::PavilionJar: return {TEXT("pavilion_jar")};
 	case ERole::PavilionBottle: return {TEXT("pavilion_bottle")};
 	case ERole::PavilionMortar: return {TEXT("pavilion_mortar")};
@@ -618,7 +619,7 @@ TArray<FString> PropParts(AcAuthoredProp::ERole Role, const UMeshComponent* Room
 	case ERole::TiedSack: return {TEXT("tied_sack")};
 	case ERole::Bucket: return {TEXT("bucket")};
 	case ERole::OilLamp: return {TEXT("oil_lamp")};
-	case ERole::PotionBottle: return {TEXT("potion_bottle")};
+	case ERole::PotionBottle: return {TEXT("body")};
 	case ERole::PurpleBook: return {TEXT("purple_book")};
 	case ERole::GoldRing: return {TEXT("gold_ring")};
 	case ERole::JewelRing: return {TEXT("jewel_ring")};
@@ -762,11 +763,16 @@ TArray<FString> PropParts(AcAuthoredProp::ERole Role, const UMeshComponent* Room
 	case ERole::GardenFountain: return {TEXT("garden_fountain")};
 	// The basin ring is first (the water stands in its frame); the column of heads stands in its pool.
 	case ERole::ViamontianFountain: return {TEXT("viamontian_fountain_basin"), TEXT("viamontian_fountain_column")};
+	case ERole::ViamontianStreetLamp: return {TEXT("pole"), TEXT("lantern")};
 	case ERole::LooseLog: return {TEXT("loose_log")};
 	case ERole::LogStack: return {TEXT("log_stack")};
 	case ERole::TappedKeg: return {TEXT("tapped_keg")};
 	case ERole::EstateSign: return {TEXT("oak"), TEXT("iron"), TEXT("paint")};
 	case ERole::RoadArrowSign: return {TEXT("body")};
+	case ERole::BlightStandard:
+	case ERole::HandStandard:
+	case ERole::WebStandard:
+	case ERole::BloodStandard:
 	case ERole::HelpMarker: return {TEXT("Part00")};
 	case ERole::SwampFireplace: return {TEXT("mortar"), TEXT("hearth"), TEXT("stone"), TEXT("hood"),
 		TEXT("soot"), TEXT("ash"), TEXT("char"), TEXT("ember"), TEXT("moss")};
@@ -858,6 +864,13 @@ FString PropAsset(AcAuthoredProp::ERole Role, const FString& Part)
 		}
 		return TEXT("/Game/Mattekar/Rendition/WorldArt/Dungeons/OlthoiHiveDripstone/SM_") + Part;
 	}
+	if (AcAuthoredProp::IsGreatStandard(Role))
+	{
+		const TCHAR* Name = Role == AcAuthoredProp::ERole::BlightStandard ? TEXT("blight-standard") :
+			Role == AcAuthoredProp::ERole::HandStandard ? TEXT("great-hand") :
+			Role == AcAuthoredProp::ERole::WebStandard ? TEXT("great-web") : TEXT("great-flame");
+		return FString::Printf(TEXT("/Game/Mattekar/Rendition/WorldArt/TornHangings/%s/StaticMeshes/%s"), Name, Name);
+	}
 	if (Role == AcAuthoredProp::ERole::HelpMarker)
 	{
 		return TEXT("/Game/Mattekar/Rendition/WorldArt/HelpMarker/SM_HelpMarker");
@@ -947,6 +960,11 @@ FString PropAsset(AcAuthoredProp::ERole Role, const FString& Part)
 	if (Role == AcAuthoredProp::ERole::GharundimSmithFurnace)
 	{
 		return TEXT("/Game/Mattekar/Rendition/WorldArt/Gharundim/Smith/SM_Furnace");
+	}
+	if (Role == AcAuthoredProp::ERole::ViamontianStreetLamp)
+	{
+		const FString Name = TEXT("viamontian-lamp-") + Part;
+		return TEXT("/Game/Mattekar/Rendition/WorldArt/StreetLamps/") + Name + TEXT("/StaticMeshes/") + Name;
 	}
 	if (Role == AcAuthoredProp::ERole::GharundimLamp)
 	{

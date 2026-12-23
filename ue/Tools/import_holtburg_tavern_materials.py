@@ -11,6 +11,8 @@ import authored_roof_weather as weather
 from material_weather_intent import exempt
 
 ROOT = '/Game/Mattekar/Rendition/Holtburg/Tavern'
+# Raw BGRA8: BC7 turns this rough stone's slopes by 3.3 degrees RMS, against at most 1.3 on the BC7 maps (#9322).
+RAW_MAPS = frozenset({'T_Stone_normal'})
 
 
 def maps(source, family, directory, prefix):
@@ -27,8 +29,9 @@ def maps(source, family, directory, prefix):
         if not texture:
             raise RuntimeError('Texture import failed: '+name)
         texture.set_editor_property('srgb', channel == 'base')
+        compression = unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP if name in RAW_MAPS else unreal.TextureCompressionSettings.TC_BC7
         texture.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_DEFAULT
-                                    if channel == 'base' else unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP)
+                                    if channel == 'base' else compression)
         texture.set_editor_property('never_stream', False)
         if family == 'Foundation':
             configure_texture(texture, channel == 'base')

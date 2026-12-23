@@ -8,6 +8,7 @@
 #include "AcDrudgePassageFit.h"
 #include "AcDungeonArch.h"
 #include "AcDungeonGenerationService.h"
+#include "AcDungeonFrame.h"
 #include "AcDungeonRecipe.h"
 #include "AcDungeonRecipeFamily.h"
 #include "AcEarthTunnel.h"
@@ -89,6 +90,7 @@ bool UAcDungeonDressing::RoomUsesGreyMasonry(const FAcEnvCell& Cell, TFunctionRe
 
 bool UAcDungeonDressing::IsDressed(const FAcEnvCell& Cell) const
 {
+	if (AcDungeonFrame::FindKit(RecipeKits, Cell)) { return true; }
 	return Cell.Surfaces.ContainsByPredicate([this](uint32 Surface) { return FindWallKit(Surface) != nullptr; }) || AcDungeonArch::IsStyled(Cell) || AcEarthTunnel::IsStyled(Cell) ||
 		AcDrudgeCitadel::IsStyled(Cell) || AcDrudgeGallery::IsStyled(Cell) || AcDrudgeHall::StyledSlots(Cell) || AcDrudgeHall::CitadelPanels(Cell).Slots ||
 		AcSanctuaryDungeon::StyledSlots(Cell) || AcMossDungeon::StyledSlots(Cell) || AcOlthoiHive::IsStyled(Cell) || Cell.Regions.ContainsByPredicate([this, &Cell](const FAcEnvCellRegion& Region) { return FindRegionKit(Cell, Region) != nullptr; });
@@ -403,6 +405,12 @@ void UAcDungeonDressing::DressCell(UStaticMeshComponent& Shell, const FAcEnvCell
 	if (Shell.ComponentHasTag(AcFurnishedChamber::RoomTag))
 	{
 		DressCeilings(Shell, Cell, Slots);
+		return;
+	}
+	if (const FAcDungeonRecipeKit* Frame = AcDungeonFrame::FindKit(RecipeKits, Cell);
+		Frame && AcDungeonFrame::MatchesStack(*Frame, Cell, FindCell))
+	{
+		AcDungeonFrame::Attach(*Frame, Shell, Cell, FullCellId, Slots, FindCell);
 		return;
 	}
 	// Surface ownership is first-wins. The complete arch claims its skin before the

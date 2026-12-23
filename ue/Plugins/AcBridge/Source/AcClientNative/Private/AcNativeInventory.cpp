@@ -560,6 +560,7 @@ EAcNativeGameplayResult FAcNativeSessionWorker::RequestInventory(const AcCore::F
 
 void FAcNativeSessionWorker::ExpireInventory(double Now)
 {
+	ExpirePluginRefusals(Now);
 	if (PendingInventory.Type == AcCore::EInventoryActionType::None || Now < InventoryDeadline)
 	{
 		return;
@@ -674,6 +675,7 @@ void FAcNativeSessionWorker::FinishInventory(uint32 ResultState, uint32 ResultEr
 		Decal->Reply(DecalInventoryTicket, Result, ServerError ? ServerError : ResultError);
 	}
 	DecalInventoryTicket = 0;
+	FinishRynthUse();
 	if (RynthSend.bActive)
 	{
 		RynthSend.InventoryError = ResultError;
@@ -778,6 +780,20 @@ void FAcNativeSessionWorker::ObserveInventory(const AcCore::FInboundMessage& Mes
 		FinishInventory(AC_INVENTORY_OPERATION_SUCCEEDED, AC_INVENTORY_ERROR_NONE, 0);
 		return;
 	}
+	if (const auto* Failure = bVendorOrder && Event && Event->Envelope.ObjectId == PlayerId ?
+		std::get_if<AcCore::FInventoryError>(&Event->Payload) : nullptr;
+		Failure && Event->Type == EInventoryEventType::InventoryFailure && Failure->ItemId == PlayerId)
+	{
+		// #9346: ACE names the player, not the vendor or an item, when it refuses an order, whatever the reason, and
+		// sends no VendorInfo. It says why itself: a line before this, or the UseDone after it.
+		UE_LOG(LogAcNativeInventory, Log, TEXT("The server refused a vendor %s (code 0x%08X)"),
+			PendingInventory.Type == AcCore::EInventoryActionType::Sell ? TEXT("sale") : TEXT("purchase"), Failure->ErrorCode);
+		FinishInventory(AC_INVENTORY_OPERATION_FAILED, AC_INVENTORY_ERROR_SERVER_REFUSED, Failure->ErrorCode);
+		// That UseDone names no action, so it must not answer a use sent before it arrives.
+		bUseDoneUncertain = true;
+		UseDoneUncertainDeadline = FPlatformTime::Seconds() + RefusedOrderUseDoneSeconds;
+		return;
+	}
 	FAcNativeInventoryCompletion Completion = AcMatchNativeInventoryResponse(
 		Message, PlayerId, PendingInventoryItem, PendingInventory, bPendingExternalClose);
 	if (PendingGroundMerge && !Completion.HasFailed())
@@ -856,38 +872,116 @@ void FAcNativeSessionWorker::ResumeInventoryWield(double Now)
 	SendInventoryDecision(ItemId, Now);
 }
 
-// A run is one refused intent repeated with no gap longer than RunGapSeconds; its count is logged every
-// RepeatsPerLine repeats and when the run ends, so the log still shows how hard a plugin retried.
-bool FAcNativeSessionWorker::NoteDecalInventoryRefusal(const AcCore::FInventoryIntent& Intent,
-	AcCore::EInventoryRefusal Refusal, double Now)
+static const TCHAR* InventoryIntentName(AcCore::EInventoryIntent Kind)
 {
-	constexpr uint32 RepeatsPerLine = 100;
-	constexpr double RunGapSeconds = 10.0;
-	FDecalRefusalRun& Run = DecalRefusalRun;
-	const uint32 Kind = static_cast<uint32>(Intent.Kind);
-	const uint32 RefusalCode = static_cast<uint32>(Refusal);
-	if (Run.bActive)
+	using AcCore::EInventoryIntent;
+	switch (Kind)
 	{
-		if (Run.Kind == Kind && Run.ItemId == Intent.ItemId && Run.TargetId == Intent.TargetId &&
-			Run.Refusal == RefusalCode && Now - Run.LastSeconds <= RunGapSeconds)
+	case EInventoryIntent::Use: return TEXT("use");
+	case EInventoryIntent::UseOnTarget: return TEXT("use on target");
+	case EInventoryIntent::PickUp: return TEXT("pick up");
+	case EInventoryIntent::Stow: return TEXT("stow");
+	case EInventoryIntent::Move: return TEXT("move");
+	case EInventoryIntent::Wield:
+	case EInventoryIntent::WieldSlot: return TEXT("wield");
+	case EInventoryIntent::Drop: return TEXT("drop");
+	case EInventoryIntent::Give: return TEXT("give");
+	case EInventoryIntent::Merge:
+	case EInventoryIntent::MergeFromGround: return TEXT("merge");
+	case EInventoryIntent::SplitToContainer: return TEXT("split");
+	case EInventoryIntent::CloseContainer: return TEXT("close container");
+	case EInventoryIntent::UseEndowment: return TEXT("use endowment");
+	case EInventoryIntent::PlaceOnHook: return TEXT("place on hook");
+	default: return TEXT("item action");
+	}
+}
+
+static const TCHAR* PluginName(EAcNativePlugin Plugin)
+{
+	return Plugin == EAcNativePlugin::Rynth ? TEXT("RynthLink") : TEXT("Decal");
+}
+
+// A run is one refusal repeated with no gap longer than this. A run's count is logged every PluginRepeatsPerLine
+// repeats and when it ends, so the log still shows how hard a plugin retried.
+static constexpr double PluginRunGapSeconds = 10.0;
+static constexpr uint32 PluginRepeatsPerLine = 100;
+// A plugin that loots or buffs goes round several refused actions; past this many the quietest run ends.
+static constexpr int32 MaxPluginRefusalRuns = 16;
+
+void FAcNativeSessionWorker::LogPluginRefusalRepeats(const FAcNativePluginRefusal& Refusal, uint32 Repeats) const
+{
+	if (Repeats)
+	{
+		UE_LOG(LogAcNativeInventory, Log, TEXT("%s: %s, item 0x%08x, target 0x%08x, %s %u more times: %s"),
+			PluginName(Refusal.Plugin), *Refusal.Action, Refusal.ItemId, Refusal.TargetId,
+			Refusal.bBusy ? TEXT("busy") : TEXT("refused"), Repeats, *Refusal.Reason);
+	}
+}
+
+void FAcNativeSessionWorker::ExpirePluginRefusals(double Now)
+{
+	for (int32 Index = PluginRefusalRuns.Num() - 1; Index >= 0; --Index)
+	{
+		const FPluginRefusalRun& Run = PluginRefusalRuns[Index];
+		if (Now - Run.LastSeconds > PluginRunGapSeconds)
 		{
-			++Run.Repeats;
-			Run.LastSeconds = Now;
-			if (Run.Repeats % RepeatsPerLine == 0)
-			{
-				UE_LOG(LogAcNativeInventory, Warning, TEXT("Decal inventory intent %u for item 0x%08x refused %u more times"),
-					Kind, Intent.ItemId, RepeatsPerLine);
-			}
-			return false;
-		}
-		if (const uint32 Unlogged = Run.Repeats % RepeatsPerLine)
-		{
-			UE_LOG(LogAcNativeInventory, Warning, TEXT("Decal inventory intent %u for item 0x%08x refused %u more times"),
-				Run.Kind, Run.ItemId, Unlogged);
+			LogPluginRefusalRepeats(Run.Refusal, Run.Repeats % PluginRepeatsPerLine);
+			PluginRefusalRuns.RemoveAt(Index);
 		}
 	}
-	Run = {Kind, Intent.ItemId, Intent.TargetId, RefusalCode, 0, Now, true};
+}
+
+bool FAcNativeSessionWorker::NotePluginRefusal(FAcNativePluginRefusal&& Refusal, double Now)
+{
+	ExpirePluginRefusals(Now);
+	if (FPluginRefusalRun* Run = PluginRefusalRuns.FindByPredicate(
+		[&Refusal](const FPluginRefusalRun& Held) { return Held.Refusal == Refusal; }))
+	{
+		Run->LastSeconds = Now;
+		if (++Run->Repeats % PluginRepeatsPerLine == 0)
+		{
+			LogPluginRefusalRepeats(Run->Refusal, PluginRepeatsPerLine);
+		}
+		return false;
+	}
+	if (PluginRefusalRuns.Num() >= MaxPluginRefusalRuns)
+	{
+		int32 Quietest = 0;
+		for (int32 Index = 1; Index < PluginRefusalRuns.Num(); ++Index)
+		{
+			Quietest = PluginRefusalRuns[Index].LastSeconds < PluginRefusalRuns[Quietest].LastSeconds ? Index : Quietest;
+		}
+		LogPluginRefusalRepeats(PluginRefusalRuns[Quietest].Refusal, PluginRefusalRuns[Quietest].Repeats % PluginRepeatsPerLine);
+		PluginRefusalRuns.RemoveAt(Quietest);
+	}
+	if (Refusal.bBusy)
+	{
+		UE_LOG(LogAcNativeInventory, Log, TEXT("%s: %s, item 0x%08x, target 0x%08x, busy: %s"), PluginName(Refusal.Plugin),
+			*Refusal.Action, Refusal.ItemId, Refusal.TargetId, *Refusal.Reason);
+	}
+	else
+	{
+		UE_LOG(LogAcNativeInventory, Warning, TEXT("%s: %s, item 0x%08x, target 0x%08x, refused: %s"),
+			PluginName(Refusal.Plugin), *Refusal.Action, Refusal.ItemId, Refusal.TargetId, *Refusal.Reason);
+	}
+	PluginRefusalRuns.Add({MoveTemp(Refusal), 0, Now});
 	return true;
+}
+
+bool FAcNativeSessionWorker::ShowInventoryFailure(const AcCore::FInventoryIntent& Intent, uint32 ResultError,
+	const TCHAR* Reason, double Now)
+{
+	const EAcNativePlugin Plugin = RynthSend.bActive ? EAcNativePlugin::Rynth :
+		DecalInventoryTicket ? EAcNativePlugin::Decal : EAcNativePlugin::None;
+	if (Plugin == EAcNativePlugin::None)
+	{
+		return true;
+	}
+	// The plugin gets every answer. A busy one is only for it: the player did not act, and it asks again.
+	const bool bBusy = ResultError == AC_INVENTORY_ERROR_NATIVE_NOT_READY;
+	const bool bStartsRun = NotePluginRefusal({Plugin, InventoryIntentName(Intent.Kind), Intent.ItemId,
+		Intent.TargetId ? Intent.TargetId : Intent.DestinationId, bBusy, Reason}, Now);
+	return bStartsRun && !bBusy;
 }
 
 void FAcNativeSessionWorker::SendInventory(const FAcNativeInventoryCommand& Command, double Now)
@@ -914,8 +1008,10 @@ void FAcNativeSessionWorker::SendInventory(const FAcNativeInventoryCommand& Comm
 	}
 	if (Combat.IsAttacking() || (bUse && (bUseDoneUncertain || bPaced)))
 	{
-		FinishInventory(AC_INVENTORY_OPERATION_FAILED, AC_INVENTORY_ERROR_NATIVE_NOT_READY, 0,
-			Combat.IsAttacking() ? TEXT("You cannot move or use an item while attacking.") : TEXT("Wait before using another item."));
+		const TCHAR* Reason = Combat.IsAttacking() ? TEXT("You cannot move or use an item while attacking.") :
+			TEXT("Wait before using another item.");
+		const bool bShow = ShowInventoryFailure(Intent, AC_INVENTORY_ERROR_NATIVE_NOT_READY, Reason, Now);
+		FinishInventory(AC_INVENTORY_OPERATION_FAILED, AC_INVENTORY_ERROR_NATIVE_NOT_READY, 0, bShow ? Reason : nullptr);
 		return;
 	}
 	FString SentNotice;
@@ -984,18 +1080,11 @@ void FAcNativeSessionWorker::SendInventory(const FAcNativeInventoryCommand& Comm
 	{
 		const FString RefusalText = AcNativeInventoryRefusalText(PendingInventory, WorldState, Intent.ItemId);
 		// A plugin retrying the same refused intent is still answered at once (the Refused reply below), but only
-		// the first of the run is logged and shown in chat (#8694: 279 identical lines for one vanished item).
-		const bool bShow = !DecalInventoryTicket || NoteDecalInventoryRefusal(Intent, PendingInventory.Refusal, Now);
+		// the first of the run is logged and shown (#8694: 279 identical lines for one vanished item).
+		const bool bShow = ShowInventoryFailure(Intent, AC_INVENTORY_ERROR_NATIVE_REJECTED, *RefusalText, Now);
 		if (bShow && PendingInventory.Refusal == AcCore::EInventoryRefusal::PlacingPartnerTradeOffer)
 		{
 			PostGameplayNotice(TEXT("Source item not found!"));
-		}
-		if (bShow && DecalInventoryTicket)
-		{
-			UE_LOG(LogAcNativeInventory, Warning,
-				TEXT("Decal inventory intent %u refused for item 0x%08x, target 0x%08x: %u (%s)"),
-				static_cast<uint32>(Intent.Kind), Intent.ItemId, Intent.TargetId,
-				static_cast<uint32>(PendingInventory.Refusal), *RefusalText);
 		}
 		FinishInventory(AC_INVENTORY_OPERATION_FAILED, AC_INVENTORY_ERROR_NATIVE_REJECTED, 0,
 			bShow ? *RefusalText : nullptr);
@@ -1087,8 +1176,10 @@ bool FAcNativeSessionWorker::SendInventoryDecision(uint32 ItemId, double Now, bo
 	const bool bWorldUse = bObserveWorldUse && PendingInventory.Type == AcCore::EInventoryActionType::Use;
 	if (bWorldUse && Book.IsWaitingForContents(ItemId))
 	{
-		FinishInventory(AC_INVENTORY_OPERATION_FAILED, AC_INVENTORY_ERROR_NATIVE_NOT_READY, 0,
-			TEXT("This book is still waiting for its contents."));
+		const TCHAR* Reason = TEXT("This book is still waiting for its contents.");
+		const bool bShow = ShowInventoryFailure({AcCore::EInventoryIntent::Use, ItemId}, AC_INVENTORY_ERROR_NATIVE_NOT_READY,
+			Reason, Now);
+		FinishInventory(AC_INVENTORY_OPERATION_FAILED, AC_INVENTORY_ERROR_NATIVE_NOT_READY, 0, bShow ? Reason : nullptr);
 		return false;
 	}
 	const uint32 Sequence = LastActionSequence.load() + 1u;
@@ -1167,6 +1258,7 @@ bool FAcNativeSessionWorker::SendInventoryDecision(uint32 ItemId, double Now, bo
 	}
 	if (IsUseAwaitingDone())
 	{
+		bRynthAwaitsUseDone = false; // The server ends this one.
 		FScopeLock Lock(&UpdateMutex);
 		bInventoryUseAwaitingDone = true;
 	}

@@ -1,5 +1,6 @@
 #include "AcLayoutProfileStore.h"
 #include "AcLocalSettingsScope.h"
+#include "AcTestScratch.h"
 #include "AcUiPanelRegistry.h"
 #include "AcUiWindowManager.h"
 
@@ -27,7 +28,7 @@ namespace AcLayoutProfileSpellTabsTests
 
 	struct FRoot
 	{
-		FString Path = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("LayoutSpellTabs"),
+		FString Path = FPaths::Combine(AcTestScratch::Dir(), TEXT("LayoutSpellTabs"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		~FRoot() { IFileManager::Get().DeleteDirectory(*Path, false, true); }
 	};

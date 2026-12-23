@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "AcInputBindingProfiles.h"
+#include "MattekarGameUserSettings.h"
 #include "MattekarPlayerSettings.h"
 #include "UObject/Object.h"
 #include "AcSettingsModel.generated.h"
@@ -220,7 +221,8 @@ struct ACBRIDGE_API FMattekarEngineSettingsValues
 	/** EWindowMode::Type encoded as 0=Fullscreen, 1=Borderless, 2=Windowed. */
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings") int32 DisplayMode = 1;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings") bool bVSync = false;
-	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings") float FrameRateLimit = 0.0f;
+	/** 0 is Unlimited, -1 (MattekarFrameRate::MatchDisplay) follows the display's refresh rate. */
+	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings") float FrameRateLimit = MattekarFrameRate::MatchDisplay;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings") float BackgroundFrameRateLimit = 0.0f;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings") float ResolutionScale = 100.0f;
 	UPROPERTY(BlueprintReadOnly, Category = "Mattekar|Settings") int32 ViewDistanceQuality = 2;

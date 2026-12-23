@@ -13,7 +13,8 @@ from runtime_material_defaults import pin_runtime_texture_defaults
 # and each run builds from their current source.
 for _stale_splat_stage in (
         "terrain_splat_inputs", "terrain_splat_weather_inputs", "terrain_splat_water", "terrain_splat_tundra",
-        "terrain_splat_volcanic", "terrain_splat_surface_response", "terrain_splat_season"):
+        "terrain_splat_volcanic", "terrain_splat_surface_response", "terrain_splat_enhancement",
+        "terrain_splat_season"):
     sys.modules.pop(_stale_splat_stage, None)
 from terrain_splat_inputs import (
     TERRAIN_BLEND_GATHER_HLSL as TERRAIN_BLEND_GATHER_HLSL,
@@ -139,7 +140,8 @@ def build_splat_array_material(tools, array_obj, idx_default, wt_default, mpc_ob
     mat.set_editor_property("used_with_instanced_static_meshes", True)
 
     (absolute_world, wmask, from_asset, cadd, cscale_xy, cidx_obj,
-     cwt_obj, base_idx, over_idx, wt_r, wt_g, over_w, base_s, over_s, ground, blend_road) = build_splat_layers(
+     cwt_obj, base_idx, over_idx, wt_r, wt_g, over_w, base_s, over_s, ground,
+     blend_road, terrain_arr_obj, enhance_strength) = build_splat_layers(
         mat, array_asset, idx_default, wt_default, mpc_obj)
     bedrock_mask = None
     bedrock_normal = None
@@ -222,6 +224,12 @@ def build_splat_array_material(tools, array_obj, idx_default, wt_default, mpc_ob
     if mf_obj:
         import obsidian_plains_material
         obsidian_plains_material.compose(mat)
+        # Issue #8996: macro breakup, road verge shoulder, and slope-driven 3D triplanar cliffs.
+        import terrain_splat_enhancement
+        terrain_splat_enhancement.compose(
+            mat, absolute_world=absolute_world, wmask=wmask,
+            terrain_arr_obj=terrain_arr_obj, enhance_strength=enhance_strength,
+            bedrock_mask=bedrock_mask)
         # ADR 0062: settled Winter snow, the same patch every regional copy of this master takes.
         apply_settled_snow(mat)
     MEL.delete_unused_expressions(mat)

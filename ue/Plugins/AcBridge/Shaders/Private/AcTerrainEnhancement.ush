@@ -1,0 +1,700 @@
+#ifndef AC_TERRAIN_ENHANCEMENT_INCLUDED
+#define AC_TERRAIN_ENHANCEMENT_INCLUDED
+
+// Near-terrain visual enhancement (issue #8996):
+// 1) Anti-tiling dual-scale rotated resample of TerrainArray + broad world-space macro breakup.
+// 2) Slope-driven 3D world-axis triplanar cliff rock with horizontal bedding strata, fracture
+//    relief normals, weathered alpine granite with snow-catching ledges on snowy cliffs, and
+//    fractured glacial ice on BlueIce walls.
+// 3) Organic multi-scale noise-warped biome and road transitions + subtle road verge shoulder.
+//
+// Zero extra texture resources or material samplers: reuses the existing TerrainArray SRV via
+// View.MaterialTextureBilinearWrapedSampler. Strictly gated by EnhancementStrength (0 in Classic
+// / Original View) and strictly zero on water types (16..20, 22) so shorelines stay locked to
+// M_AcWaterSurface.
+
+#include "/Plugin/AcBridge/Private/AcPrecisionField.ush"
+#include "/Plugin/AcBridge/Private/AcSeasonCover.ush"
+
+// ---- Lattice-wrapped procedural noise (well conditioned anywhere across AC's 49 km world) ----
+
+float AcTerrainHash12(float2 Cell)
+{
+	float2 Wrapped = Cell - 4096.0f * floor(Cell * (1.0f / 4096.0f));
+	float3 P3 = frac(float3(Wrapped.xyx) * 0.1031f);
+	P3 += dot(P3, P3.yzx + 33.33f);
+	return frac((P3.x + P3.y) * P3.z);
+}
+
+float AcTerrainNoise2D(float2 P)
+{
+	float2 I = floor(P);
+	float2 F = frac(P);
+	float2 U = F * F * (3.0f - 2.0f * F);
+	float A = AcTerrainHash12(I);
+	float B = AcTerrainHash12(I + float2(1.0f, 0.0f));
+	float C = AcTerrainHash12(I + float2(0.0f, 1.0f));
+	float D = AcTerrainHash12(I + float2(1.0f, 1.0f));
+	return lerp(lerp(A, B, U.x), lerp(C, D, U.x), U.y);
+}
+
+float AcTerrainFbm2(float2 P)
+{
+	const float2x2 Rot = float2x2(0.80f, 0.60f, -0.60f, 0.80f);
+	float Sum = 0.64f * AcTerrainNoise2D(P);
+	P = mul(Rot, P) * 2.09f + float2(13.1f, 7.7f);
+	Sum += 0.36f * AcTerrainNoise2D(P);
+	return Sum;
+}
+
+float AcTerrainRidged2(float2 P)
+{
+	const float2x2 Rot = float2x2(0.80f, 0.60f, -0.60f, 0.80f);
+	float N0 = 1.0f - abs(AcTerrainNoise2D(P) * 2.0f - 1.0f);
+	float R0 = N0 * N0;
+	P = mul(Rot, P) * 2.13f + float2(17.3f, 9.1f);
+	float N1 = 1.0f - abs(AcTerrainNoise2D(P) * 2.0f - 1.0f);
+	float R1 = N1 * N1 * (0.55f + 0.45f * R0);
+	return saturate(R0 * 0.62f + R1 * 0.38f);
+}
+
+// Pure world-axis triplanar weights (zero vertical stretching on 85-deg cliffs, zero origin swirl).
+float3 AcTerrainTriplanarWeights(float3 NormalWS)
+{
+	float3 W = abs(NormalWS);
+	W = W * W;
+	W = W * W;
+	return W / max(W.x + W.y + W.z, 0.0001f);
+}
+
+float AcTerrainTriplanarFbm(float3 WorldM3, float3 TriW, float Freq, float2 Offset)
+{
+	float Val = 0.0f;
+	if (TriW.z > 0.005f) { Val += TriW.z * AcTerrainFbm2(WorldM3.xy * Freq + Offset); }
+	if (TriW.x > 0.005f) { Val += TriW.x * AcTerrainFbm2(float2(WorldM3.y, WorldM3.z * 1.15f) * Freq + Offset + float2(11.3f, 5.7f)); }
+	if (TriW.y > 0.005f) { Val += TriW.y * AcTerrainFbm2(float2(WorldM3.x, WorldM3.z * 1.15f) * Freq + Offset + float2(23.1f, 17.9f)); }
+	return Val;
+}
+
+float AcTerrainTriplanarRidged(float3 WorldM3, float3 TriW, float Freq, float2 Offset, float VerticalScale)
+{
+	float Val = 0.0f;
+	if (TriW.z > 0.005f) { Val += TriW.z * AcTerrainRidged2(WorldM3.xy * Freq + Offset); }
+	if (TriW.x > 0.005f) { Val += TriW.x * AcTerrainRidged2(float2(WorldM3.y, WorldM3.z * VerticalScale) * Freq + Offset + float2(7.3f, 19.1f)); }
+	if (TriW.y > 0.005f) { Val += TriW.y * AcTerrainRidged2(float2(WorldM3.x, WorldM3.z * VerticalScale) * Freq + Offset + float2(31.7f, 13.4f)); }
+	return Val;
+}
+
+// ---- Terrain-type classifiers (AC RegionDesc numbering, matching AcSeasonCover.ush) ----
+
+float AcTerrainIsSnowOrIce(float TerrainType)
+{
+	int Index = (int)(TerrainType + 0.5f);
+	return (Index == 2 || Index == 15) ? 1.0f : 0.0f;
+}
+
+float AcTerrainIsBlueIce(float TerrainType)
+{
+	int Index = (int)(TerrainType + 0.5f);
+	return (Index == 27) ? 1.0f : 0.0f;
+}
+
+float AcTerrainIsWarmRockBiome(float TerrainType)
+{
+	int Index = (int)(TerrainType + 0.5f);
+	return (Index == 10 || Index == 11 || Index == 12 || Index == 13 || Index == 24 || Index == 31) ? 1.0f : 0.0f;
+}
+
+float AcTerrainIsSand(float TerrainType)
+{
+	int Index = (int)(TerrainType + 0.5f);
+	return (Index == 10 || Index == 11 || Index == 12) ? 1.0f : 0.0f;
+}
+
+float AcTerrainIsObsidian(float TerrainType)
+{
+	int Index = (int)(TerrainType + 0.5f);
+	return (Index == 6) ? 1.0f : 0.0f;
+}
+
+float AcTerrainIsVolcanic(float TerrainType)
+{
+	int Index = (int)(TerrainType + 0.5f);
+	return (Index == 25 || Index == 26) ? 1.0f : 0.0f;
+}
+
+float AcTerrainIsSwampOrMoss(float TerrainType)
+{
+	int Index = (int)(TerrainType + 0.5f);
+	return (Index == 4 || Index == 5 || Index == 23 || Index == 28 || Index == 29) ? 1.0f : 0.0f;
+}
+
+float AcTerrainIsGrassFamily(float TerrainType)
+{
+	int Index = (int)(TerrainType + 0.5f);
+	return (Index == 1 || Index == 3 || Index == 9 || Index == 14 || Index == 21) ? 1.0f : 0.0f;
+}
+
+// ---- Pillar 1A: Stochastic hex / simplex texture bombing for TerrainArray ----
+
+float3 AcTerrainHash32(float2 Cell)
+{
+	float2 Wrapped = Cell - 4096.0f * floor(Cell * (1.0f / 4096.0f));
+	float3 P3 = frac(float3(Wrapped.xyx) * float3(0.1031f, 0.1030f, 0.0973f));
+	P3 += dot(P3, P3.yxz + 33.33f);
+	return frac((P3.xxy + P3.yzz) * P3.zyx);
+}
+
+float3 AcTerrainSampleHexSlice(
+	Texture2DArray TerrainArray,
+	SamplerState TerrainSampler,
+	float2 PrimaryUV,
+	float2 UVdx,
+	float2 UVdy,
+	FWSVector2 LWCAbsXY,
+	float Slice)
+{
+	// Equilateral triangle / hex simplex lattice (~8.9 m cell size relative to AC's 12 m tile)
+	// with organic domain-warped cell borders and rigid per-cell rotation, offset, and subtle scale.
+	const float GridScale = 1.35f;
+	const float InvGrid = 1.0f / GridScale;
+	float2 BorderWarp = (float2(
+		AcWorldValueNoise2(LWCAbsXY, 1550.0f, 11.0f),
+		AcWorldValueNoise2(LWCAbsXY, 1550.0f, 23.0f)) - 0.5f) * 0.42f;
+	float2 P = PrimaryUV * GridScale + BorderWarp;
+	// Basis: e1 = (1, 0), e2 = (0.5, sqrt(3)/2); inverse maps P -> simplex (s, t).
+	float2 S = float2(P.x - 0.57735027f * P.y, 1.15470054f * P.y);
+	float2 Cell = floor(S);
+	float2 F = frac(S);
+
+	float2 V0, V1, V2;
+	float3 Bary;
+	if (F.x + F.y < 1.0f)
+	{
+		V0 = Cell;
+		V1 = Cell + float2(1.0f, 0.0f);
+		V2 = Cell + float2(0.0f, 1.0f);
+		Bary = float3(1.0f - F.x - F.y, F.x, F.y);
+	}
+	else
+	{
+		V0 = Cell + float2(1.0f, 1.0f);
+		V1 = Cell + float2(0.0f, 1.0f);
+		V2 = Cell + float2(1.0f, 0.0f);
+		Bary = float3(F.x + F.y - 1.0f, 1.0f - F.x, 1.0f - F.y);
+	}
+
+	float2 Verts[3] = { V0, V1, V2 };
+	float3 Cols[3];
+	float Lums[3];
+	float2 SliceOffset = float2(Slice * 17.0f, Slice * 31.0f);
+
+	[unroll] for (int K = 0; K < 3; ++K)
+	{
+		float3 C = float3(0.0f, 0.0f, 0.0f);
+		if (Bary[K] > 0.015f)
+		{
+			float3 H = AcTerrainHash32(Verts[K] + SliceOffset);
+			float Ang = H.z * 6.2831853f;
+			float Ca = cos(Ang);
+			float Sa = sin(Ang);
+			float Sc = lerp(0.88f, 1.14f, frac(H.x * 7.31f + H.y * 13.7f));
+			// Anchor UV to the simplex vertex center in unwarped tile space for full float32 precision.
+			float2 CenterUV = float2(Verts[K].x + 0.5f * Verts[K].y, 0.86602540f * Verts[K].y) * InvGrid;
+			float2 LocalUV = PrimaryUV - CenterUV;
+			float2 RotUV = float2(Ca * LocalUV.x - Sa * LocalUV.y, Sa * LocalUV.x + Ca * LocalUV.y) * Sc + H.xy;
+			float2 Dx = float2(Ca * UVdx.x - Sa * UVdx.y, Sa * UVdx.x + Ca * UVdx.y) * Sc;
+			float2 Dy = float2(Ca * UVdy.x - Sa * UVdy.y, Sa * UVdy.x + Ca * UVdy.y) * Sc;
+			C = Texture2DArraySampleGrad(TerrainArray, TerrainSampler, float3(RotUV, Slice), Dx, Dy).rgb;
+		}
+		Cols[K] = C;
+		Lums[K] = dot(C, float3(0.299f, 0.587f, 0.114f));
+	}
+
+	// Contrast-preserving height-like hex blend: cell interiors stay razor-sharp while transitions
+	// hide inside natural luminance grain/cracks instead of ghosting two textures together.
+	float3 W = Bary * Bary * Bary;
+	float MeanLum = max(Lums[0] * Bary.x + Lums[1] * Bary.y + Lums[2] * Bary.z, 0.005f);
+	float3 Contrast = saturate(float3(Lums[0], Lums[1], Lums[2]) / MeanLum * 0.55f + 0.45f);
+	W *= Contrast;
+	W = W * W;
+	W /= max(W.x + W.y + W.z, 1e-5f);
+	return Cols[0] * W.x + Cols[1] * W.y + Cols[2] * W.z;
+}
+
+void AcTerrainEvaluateAntiTile(
+	Texture2DArray TerrainArray,
+	SamplerState TerrainSampler,
+	float2 PrimaryUV,
+	float2 UVdx,
+	float2 UVdy,
+	FWSVector2 LWCAbsXY,
+	float PixelDepth,
+	float BaseType,
+	float OverType,
+	float WtR,
+	float3 BaseIn,
+	float3 OverIn,
+	float EnhanceStrength,
+	float AntiTileStrength,
+	out float3 OutBase,
+	out float3 OutOver)
+{
+	OutBase = BaseIn;
+	OutOver = OverIn;
+	float Strength = saturate(EnhanceStrength) * saturate(AntiTileStrength);
+	[branch] if (Strength <= 0.001f)
+	{
+		return;
+	}
+
+	[branch] if (WtR < 0.999f && AcSeasonIsWaterType(BaseType) < 0.5f)
+	{
+		float3 StochBase = AcTerrainSampleHexSlice(
+			TerrainArray, TerrainSampler, PrimaryUV, UVdx, UVdy, LWCAbsXY, round(BaseType));
+		OutBase = lerp(BaseIn, StochBase, Strength);
+	}
+	[branch] if (WtR > 0.001f && AcSeasonIsWaterType(OverType) < 0.5f)
+	{
+		float3 StochOver = AcTerrainSampleHexSlice(
+			TerrainArray, TerrainSampler, PrimaryUV, UVdx, UVdy, LWCAbsXY, round(OverType));
+		OutOver = lerp(OverIn, StochOver, Strength);
+	}
+}
+
+// ---- Pillar 3A: Organic multi-scale noise warp for biome and road control weights ----
+
+void AcTerrainWarpBlendWeights(
+	FWSVector2 LWCAbsXY,
+	float PixelDepth,
+	float WtR,
+	float WtG,
+	float BaseType,
+	float OverType,
+	float EnhanceStrength,
+	float EdgeWarpStrength,
+	out float OutWtR,
+	out float OutWtG)
+{
+	OutWtR = WtR;
+	OutWtG = WtG;
+	float Strength = saturate(EnhanceStrength) * clamp(EdgeWarpStrength, 0.0f, 2.0f);
+	float WaterPair = max(AcSeasonIsWaterType(BaseType), AcSeasonIsWaterType(OverType));
+	// Strictly zero at endpoints so pure interiors stay clean and road cores never break open.
+	float BiomeEnv = smoothstep(0.015f, 0.22f, WtR) * (1.0f - smoothstep(0.78f, 0.985f, WtR));
+	float RoadEnv = smoothstep(0.03f, 0.24f, WtG) * (1.0f - smoothstep(0.58f, 0.82f, WtG));
+	[branch] if (Strength <= 0.001f || WaterPair > 0.5f || (BiomeEnv <= 0.0001f && RoadEnv <= 0.0001f))
+	{
+		return;
+	}
+
+	float N0 = AcWorldValueNoise2(LWCAbsXY, 520.0f, 41.0f) - 0.5f;
+	float N1 = AcWorldValueNoise2(LWCAbsXY, 165.0f, 43.0f) - 0.5f;
+	float NearFade = 1.0f - smoothstep(3500.0f, 9500.0f, PixelDepth);
+	float N2 = (NearFade > 0.01f) ? ((AcWorldValueNoise2(LWCAbsXY, 52.0f, 47.0f) - 0.5f) * NearFade) : 0.0f;
+	float Warp = (N0 * 0.54f + N1 * 0.30f + N2 * 0.16f) * Strength;
+
+	OutWtR = saturate(WtR + Warp * 0.62f * BiomeEnv);
+	OutWtG = saturate(WtG + Warp * 0.46f * RoadEnv);
+}
+
+// ---- Pillar 2 helper: non-periodic 3D fractured cliff rock & buttress relief height ----
+
+float3 AcTerrainSampleTriplanarSlice(
+	Texture2DArray TerrainArray,
+	SamplerState TerrainSampler,
+	float2 UV_X,
+	float2 UV_Y,
+	float2 UV_Z,
+	float2 TriDxX,
+	float2 TriDyX,
+	float2 TriDxY,
+	float2 TriDyY,
+	float2 TriDxZ,
+	float2 TriDyZ,
+	float3 TriW,
+	float Slice)
+{
+	float3 SampleCol = float3(0.0f, 0.0f, 0.0f);
+	if (TriW.x > 0.005f)
+	{
+		SampleCol += TriW.x * Texture2DArraySampleGrad(
+			TerrainArray, TerrainSampler, float3(UV_X, Slice), TriDxX, TriDyX).rgb;
+	}
+	if (TriW.y > 0.005f)
+	{
+		SampleCol += TriW.y * Texture2DArraySampleGrad(
+			TerrainArray, TerrainSampler, float3(UV_Y, Slice), TriDxY, TriDyY).rgb;
+	}
+	if (TriW.z > 0.005f)
+	{
+		SampleCol += TriW.z * Texture2DArraySampleGrad(
+			TerrainArray, TerrainSampler, float3(UV_Z, Slice), TriDxZ, TriDyZ).rgb;
+	}
+	return SampleCol;
+}
+
+float AcTerrainCliffHeight(
+	float3 WorldM3,
+	float3 TriW,
+	float FineFade,
+	out float OutButtress,
+	out float OutBlock,
+	out float OutStrata,
+	out float OutCrevice)
+{
+	// Broad vertical/diagonal rock buttresses and recessed couloirs (~30 m scale, world-axis locked).
+	float BroadButtress = AcTerrainTriplanarRidged(WorldM3, TriW, 0.032f, float2(5.1f, 19.3f), 0.58f);
+	// Medium fractured blocky rock slabs (~10 m scale, subtly horizontally bedded).
+	float BlockSlab = AcTerrainTriplanarRidged(WorldM3, TriW, 0.095f, float2(21.4f, 8.9f), 1.35f);
+	// Non-periodic irregular horizontal geological bedding strata: varied ~2..6 m layer thicknesses
+	// that dip, undulate, and pinch out laterally without rhythmic sine-wave zebra stripes.
+	float BedWarp = (AcTerrainTriplanarFbm(WorldM3, TriW, 0.032f, float2(3.7f, 11.2f)) - 0.5f) * 5.2f;
+	float ZStrata = WorldM3.z * 0.38f + BedWarp;
+	float LatCoord = (WorldM3.x * 0.71f - WorldM3.y * 0.70f) * 0.022f;
+	float BedBroad = AcTerrainNoise2D(float2(ZStrata, LatCoord));
+	float BedFine = AcTerrainNoise2D(float2(ZStrata * 2.35f + 7.3f, LatCoord * 1.75f + 13.1f));
+	float RawStrata = BedBroad * 0.60f + BedFine * 0.40f;
+	float StrataShelf = smoothstep(0.22f, 0.78f, RawStrata);
+	float StrataSeam = 1.0f - smoothstep(0.03f, 0.18f, abs(RawStrata - 0.46f));
+
+	// Irregular angular rock fracture planes (~4.5 m scale) and sparse dark fracture cracks.
+	float FracturePlane = AcTerrainTriplanarFbm(WorldM3, TriW, 0.21f, float2(13.7f, 29.4f));
+	float CrackNoise = AcTerrainTriplanarRidged(WorldM3, TriW, 0.18f, float2(37.2f, 11.6f), 1.05f);
+	float JointCrack = 1.0f - smoothstep(0.03f, 0.20f, CrackNoise);
+	float Crevice = saturate(max(JointCrack, StrataSeam * 0.72f));
+
+	float FineGrain = (FineFade > 0.01f)
+		? ((AcTerrainTriplanarFbm(WorldM3, TriW, 0.72f, float2(41.2f, 13.7f)) - 0.5f) * FineFade)
+		: 0.0f;
+
+	OutButtress = BroadButtress;
+	OutBlock = saturate(BlockSlab * 0.65f + FracturePlane * 0.35f);
+	OutStrata = StrataShelf;
+	OutCrevice = Crevice;
+	return BroadButtress * 0.34f + OutBlock * 0.30f + StrataShelf * 0.36f - Crevice * 0.18f + FineGrain * 0.12f;
+}
+
+float AcTerrainCliffHeightScalar(float3 WorldM3, float3 TriW, float FineFade)
+{
+	float B, K, S, C;
+	return AcTerrainCliffHeight(WorldM3, TriW, FineFade, B, K, S, C);
+}
+
+// ---- Pillar 1B + Pillar 2 + Pillar 3B: Macro breakup, road verge shoulder, and 3D triplanar cliffs ----
+
+void AcTerrainEvaluateEnhancement(
+	FWSVector3 LWCAbsWorld,
+	FWSVector2 LWCAbsXY,
+	float3 RelWorldPosCm,
+	float3 VertexNormalWS,
+	float3x3 TangentToWorld,
+	float3 IncomingColor,
+	float3 IncomingNormal,
+	float IncomingRoughness,
+	float IncomingCoverage,
+	float IncomingNormalCoverage,
+	float BaseType,
+	float OverType,
+	float WtR,
+	float OverWeight,
+	float RoadWeight,
+	float RoadCoverage,
+	float BedrockSuppress,
+	float TownWear,
+	Texture2DArray TerrainArray,
+	SamplerState TerrainSampler,
+	float PixelDepth,
+	float EnhanceStrength,
+	float MacroStrength,
+	float CliffStrength,
+	out float3 OutColor,
+	out float3 OutNormal,
+	out float OutRoughness,
+	out float OutCoverage,
+	out float OutNormalCoverage)
+{
+	OutColor = IncomingColor;
+	OutNormal = IncomingNormal;
+	OutRoughness = IncomingRoughness;
+	OutCoverage = IncomingCoverage;
+	OutNormalCoverage = IncomingNormalCoverage;
+
+	// Precompute exact camera-relative metric derivatives outside any branch for clean mip selection.
+	float3 RelM = RelWorldPosCm * 0.01f;
+	const float RockTileFreq = 1.0f / 9.5f;
+	float2 TriDxX = ddx(RelM.yz) * RockTileFreq;
+	float2 TriDyX = ddy(RelM.yz) * RockTileFreq;
+	float2 TriDxY = ddx(RelM.xz) * RockTileFreq;
+	float2 TriDyY = ddy(RelM.xz) * RockTileFreq;
+	float2 TriDxZ = ddx(RelM.xy) * RockTileFreq;
+	float2 TriDyZ = ddy(RelM.xy) * RockTileFreq;
+
+	float Enhance = saturate(EnhanceStrength);
+	[branch] if (Enhance <= 0.001f)
+	{
+		return;
+	}
+
+	// Never disturb water surfaces, lakes, rivers, or shorelines (16..20, 22).
+	float WaterWeight = lerp(AcSeasonIsWaterType(BaseType), AcSeasonIsWaterType(OverType), saturate(WtR));
+	float DryLand = 1.0f - smoothstep(0.01f, 0.12f, WaterWeight);
+	[branch] if (DryLand <= 0.001f)
+	{
+		return;
+	}
+
+	float OverW = saturate(OverWeight);
+	float SnowMask = lerp(AcTerrainIsSnowOrIce(BaseType), AcTerrainIsSnowOrIce(OverType), OverW);
+	float BlueIceMask = lerp(AcTerrainIsBlueIce(BaseType), AcTerrainIsBlueIce(OverType), OverW);
+	float WarmRockMask = lerp(AcTerrainIsWarmRockBiome(BaseType), AcTerrainIsWarmRockBiome(OverType), OverW);
+	float SandMask = lerp(AcTerrainIsSand(BaseType), AcTerrainIsSand(OverType), OverW);
+	float ObsidianMask = lerp(AcTerrainIsObsidian(BaseType), AcTerrainIsObsidian(OverType), OverW);
+	float VolcanicMask = lerp(AcTerrainIsVolcanic(BaseType), AcTerrainIsVolcanic(OverType), OverW);
+	float SwampMask = lerp(AcTerrainIsSwampOrMoss(BaseType), AcTerrainIsSwampOrMoss(OverType), OverW);
+	float GrassMask = lerp(AcTerrainIsGrassFamily(BaseType), AcTerrainIsGrassFamily(OverType), OverW);
+	// Regional studies (BarrenMountains, DesertCoast, Wetland, Tundra, ObsidianPlains) and physical
+	// road beds set IncomingNormalCoverage to their active mask, while global Holtburg Turf leaves it 0.
+	// Yielding here preserves bespoke regional art while allowing steep grassy cliffs to break into rock.
+	float AuthoredSuppress = saturate(max(max(BedrockSuppress, ObsidianMask), IncomingNormalCoverage));
+
+	float3 Color = IncomingColor;
+
+	// ---- Pillar 1B: Multi-scale world-space macro albedo breakup (11..88 m scale) ----
+	float MacroAmt = clamp(MacroStrength, 0.0f, 2.0f) * Enhance * DryLand;
+	[branch] if (MacroAmt > 0.001f)
+	{
+		float Broad = AcWorldValueNoise2(LWCAbsXY, 8800.0f, 61.0f);
+		float Medium = AcWorldValueNoise2(LWCAbsXY, 2600.0f, 67.0f);
+		float Local = AcWorldValueNoise2(LWCAbsXY, 1100.0f, 73.0f);
+		float Drift = AcWorldValueNoise2(LWCAbsXY, 4800.0f, 71.0f);
+		float MacroField = Broad * 0.44f + Medium * 0.36f + Local * 0.20f;
+
+		// Restrain macro swings on authored town turf (already has 48 m macro), bright snow, roads, and bespoke bedrock.
+		float TurfCalm = lerp(1.0f, 0.42f, saturate(IncomingCoverage));
+		float SnowCalm = lerp(1.0f, 0.26f, saturate(SnowMask + BlueIceMask));
+		float RoadCalm = 1.0f - saturate(RoadWeight) * 0.72f;
+		float WearCalm = 1.0f - saturate(TownWear) * 0.55f;
+		float EffectiveMacro = MacroAmt * TurfCalm * SnowCalm * RoadCalm * WearCalm * (1.0f - AuthoredSuppress);
+
+		float LumaGain = lerp(0.84f, 1.14f, MacroField);
+		float3 WarmCool = lerp(float3(0.960f, 0.992f, 1.038f), float3(1.045f, 1.006f, 0.955f), Drift);
+		// Desert sands benefit from slightly stronger sunlit dune-flank variation.
+		float BiomeScale = lerp(1.0f, 1.18f, SandMask);
+		Color *= lerp(float3(1.0f, 1.0f, 1.0f), LumaGain * WarmCool, saturate(EffectiveMacro * BiomeScale));
+	}
+
+	// ---- Pillar 3B: Organic compacted-earth / dusty-gravel road verge shoulder ----
+	float RoadW = saturate(RoadWeight);
+	float VergeBand = smoothstep(0.05f, 0.26f, RoadW) * (1.0f - smoothstep(0.44f, 0.80f, RoadW));
+	// Yield to Holtburg physical paving bed (IncomingNormalCoverage) and keep snow/water clean.
+	float VergeMask = VergeBand * DryLand * (1.0f - saturate(IncomingNormalCoverage))
+		* (1.0f - saturate(SnowMask + BlueIceMask)) * (1.0f - AuthoredSuppress) * Enhance;
+	[branch] if (VergeMask > 0.005f)
+	{
+		float VNoise = AcWorldValueNoise2(LWCAbsXY, 260.0f, 79.0f) * 0.65f
+			+ AcWorldValueNoise2(LWCAbsXY, 85.0f, 83.0f) * 0.35f;
+		float GroundLum = dot(Color, float3(0.299f, 0.587f, 0.114f));
+		float3 EarthTone = lerp(
+			GroundLum * float3(1.08f, 0.94f, 0.76f),
+			GroundLum * float3(1.14f, 1.00f, 0.82f),
+			SandMask);
+		float3 VergeCol = lerp(Color, EarthTone, 0.52f) * lerp(0.88f, 1.04f, VNoise);
+		Color = lerp(Color, VergeCol, VergeMask * smoothstep(0.22f, 0.78f, VNoise) * 0.55f);
+	}
+
+	// ---- Pillar 2: Slope-driven 3D triplanar cliff rock & weathered alpine granite ----
+	float3 NormalWS = normalize(VertexNormalWS);
+	float SlopeSin = length(NormalWS.xy);
+	float RoadCut = 1.0f - smoothstep(0.24f, 0.64f, max(RoadW, RoadCoverage * 0.75f));
+	// Yield to bespoke regional ground studies (BarrenMountains bedrock, DesertCoast, Wetland, Tundra,
+	// Volcanic caldera), except on sheer Snow/Ice/BlueIce cliff faces where regional frost layers smear
+	// smooth frost over vertical walls (still honoring BedrockSuppress for Volcanic/Tundra bedrock).
+	float CliffAuthoredSuppress = saturate(max(
+		max(BedrockSuppress, ObsidianMask),
+		IncomingNormalCoverage * (1.0f - saturate(SnowMask + BlueIceMask))));
+	float CliffScale = clamp(CliffStrength, 0.0f, 2.0f) * Enhance * DryLand * (1.0f - CliffAuthoredSuppress) * RoadCut;
+	// Steep slope ramp: general hills start exposing rock strata past ~25 deg (SlopeSin ~0.42);
+	// desert sand dunes hold up to angle of repose (~33 deg, SlopeSin ~0.54) before breaking into
+	// stratified sandstone cliffs; alpine snow holds slightly steeper (~34 deg, SlopeSin ~0.55).
+	float GeneralSlope = smoothstep(0.42f, 0.70f, SlopeSin);
+	float SandSlope = smoothstep(0.54f, 0.80f, SlopeSin);
+	float AlpineSlope = smoothstep(0.55f, 0.80f, SlopeSin);
+	float BlueIceSlope = smoothstep(0.47f, 0.75f, SlopeSin);
+	float SlopeDrive = lerp(GeneralSlope, SandSlope, SandMask);
+	SlopeDrive = lerp(SlopeDrive, AlpineSlope, SnowMask);
+	SlopeDrive = lerp(SlopeDrive, BlueIceSlope, BlueIceMask);
+
+	[branch] if (SlopeDrive * CliffScale > 0.002f)
+	{
+		float3 AbsM3 = WSDemote(LWCAbsWorld) * 0.01f;
+		float3 TriW = AcTerrainTriplanarWeights(NormalWS);
+		float FineFade = 1.0f - smoothstep(2500.0f, 8500.0f, PixelDepth);
+
+		float Buttress = 0.5f;
+		float Block = 0.5f;
+		float Strata = 0.5f;
+		float Crevice = 0.0f;
+		float H0 = AcTerrainCliffHeight(AbsM3, TriW, FineFade, Buttress, Block, Strata, Crevice);
+
+		// Organic strata-and-buttress modulated transition from soil/grass/snow to exposed cliff rock.
+		float OrganicTrigger = SlopeDrive + (Buttress - 0.5f) * 0.24f + (Strata - 0.5f) * 0.24f + (Block - 0.5f) * 0.12f;
+		float CliffMask = smoothstep(0.22f, 0.70f, OrganicTrigger) * smoothstep(0.02f, 0.16f, SlopeDrive) * saturate(CliffScale);
+
+		[branch] if (CliffMask > 0.002f)
+		{
+			// Exact LWC-wrapped triplanar UV coordinates for TerrainArray (0 extra SRVs, 0 extra samplers).
+			const float RockFreqCm = RockTileFreq * 0.01f;
+			float3 WrappedUV = WSFracDemote(WSMultiply(LWCAbsWorld, float3(RockFreqCm, RockFreqCm, RockFreqCm)));
+			float2 UV_X = WrappedUV.yz;
+			float2 UV_Y = WrappedUV.xz;
+			float2 UV_Z = WrappedUV.xy;
+
+			// Choose native TerrainArray rock slice matching biome family, blending smoothly across
+			// biome borders so steep cliff faces never show a hard slice swap:
+			// 27 = BlueIce on glacial walls, 13 = SedimentaryRock in warm/desert biomes, 0 = BarrenRock elsewhere.
+			float3 TriSample = float3(0.0f, 0.0f, 0.0f);
+			if (BlueIceMask >= 0.99f)
+			{
+				TriSample = AcTerrainSampleTriplanarSlice(
+					TerrainArray, TerrainSampler, UV_X, UV_Y, UV_Z,
+					TriDxX, TriDyX, TriDxY, TriDyY, TriDxZ, TriDyZ, TriW, 27.0f);
+			}
+			else
+			{
+				if (WarmRockMask <= 0.01f)
+				{
+					TriSample = AcTerrainSampleTriplanarSlice(
+						TerrainArray, TerrainSampler, UV_X, UV_Y, UV_Z,
+						TriDxX, TriDyX, TriDxY, TriDyY, TriDxZ, TriDyZ, TriW, 0.0f);
+				}
+				else if (WarmRockMask >= 0.99f)
+				{
+					TriSample = AcTerrainSampleTriplanarSlice(
+						TerrainArray, TerrainSampler, UV_X, UV_Y, UV_Z,
+						TriDxX, TriDyX, TriDxY, TriDyY, TriDxZ, TriDyZ, TriW, 13.0f);
+				}
+				else
+				{
+					float3 CoolTri = AcTerrainSampleTriplanarSlice(
+						TerrainArray, TerrainSampler, UV_X, UV_Y, UV_Z,
+						TriDxX, TriDyX, TriDxY, TriDyY, TriDxZ, TriDyZ, TriW, 0.0f);
+					float3 WarmTri = AcTerrainSampleTriplanarSlice(
+						TerrainArray, TerrainSampler, UV_X, UV_Y, UV_Z,
+						TriDxX, TriDyX, TriDxY, TriDyY, TriDxZ, TriDyZ, TriW, 13.0f);
+					TriSample = lerp(CoolTri, WarmTri, WarmRockMask);
+				}
+				if (BlueIceMask > 0.01f)
+				{
+					float3 IceTri = AcTerrainSampleTriplanarSlice(
+						TerrainArray, TerrainSampler, UV_X, UV_Y, UV_Z,
+						TriDxX, TriDyX, TriDxY, TriDyY, TriDxZ, TriDyZ, TriW, 27.0f);
+					TriSample = lerp(TriSample, IceTri, BlueIceMask);
+				}
+			}
+
+			// True-metric 3D finite-difference gradient projected tangentially onto NormalWS.
+			float StepM = lerp(0.35f, 1.60f, saturate(PixelDepth / 22000.0f));
+			// One call in a loop: three calls inlined three copies of the height field (#9352).
+			float3 StepHeight = float3(0.0f, 0.0f, 0.0f);
+			[loop] for (int Axis = 0; Axis < 3; ++Axis)
+			{
+				float3 Unit = float3(Axis == 0, Axis == 1, Axis == 2);
+				StepHeight += Unit * AcTerrainCliffHeightScalar(AbsM3 + Unit * StepM, TriW, FineFade);
+			}
+			float ReliefAmp = lerp(1.10f, 1.50f, smoothstep(0.55f, 0.88f, SlopeSin)) * (0.72f + 0.28f * FineFade);
+			float3 RawGrad = (H0 - StepHeight) * (ReliefAmp / StepM);
+			float3 TangGrad = RawGrad - NormalWS * dot(RawGrad, NormalWS);
+			float GradLen = length(TangGrad);
+			if (GradLen > 0.68f)
+			{
+				TangGrad *= (0.68f / GradLen);
+			}
+			float3 PerturbedWorldN = normalize(NormalWS + TangGrad);
+
+			// Exact 3x3 adjugate inverse of TangentToWorld to reconstruct tangent-space cliff normal.
+			float3 R0 = TangentToWorld[0];
+			float3 R1 = TangentToWorld[1];
+			float3 R2 = TangentToWorld[2];
+			float3 C0 = cross(R1, R2);
+			float3 C1 = cross(R2, R0);
+			float3 C2 = cross(R0, R1);
+			float Det = dot(R0, C0);
+			float3 CliffNormalTS = (abs(Det) > 1e-5f)
+				? normalize(float3(dot(PerturbedWorldN, C0), dot(PerturbedWorldN, C1), dot(PerturbedWorldN, C2)) * (Det < 0.0f ? -1.0f : 1.0f))
+				: normalize(float3(dot(PerturbedWorldN, R0), dot(PerturbedWorldN, R1), dot(PerturbedWorldN, NormalWS)));
+
+			// Extract normalized texture detail around the slice's mean luminance so biome palettes stay calibrated.
+			float TexLum = dot(TriSample, float3(0.299f, 0.587f, 0.114f));
+			float StrataTone = lerp(0.76f, 1.24f, Strata * 0.58f + Buttress * 0.42f) * (1.0f - Crevice * 0.42f);
+
+			// 1) Temperate / Osteth weathered stratified limestone-granite rock.
+			float3 TempLayerA = TriSample * float3(0.86f, 0.84f, 0.80f);
+			float3 TempLayerB = TriSample * float3(1.14f, 1.10f, 1.02f);
+			float3 TemperateRock = lerp(TempLayerA, TempLayerB, Strata) * StrataTone;
+			// Subtle moss/lichen dusting on upward-facing fractured ledges in grass/forest/swamp regions.
+			float PocketUp = smoothstep(0.18f, 0.52f, PerturbedWorldN.z) * smoothstep(0.32f, 0.78f, Strata * 0.6f + Block * 0.4f);
+			float MossPresence = saturate(GrassMask * 0.65f + SwampMask * 0.90f) * (1.0f - WarmRockMask) * (1.0f - SnowMask);
+			TemperateRock = lerp(TemperateRock, float3(0.048f, 0.068f, 0.026f) * (0.75f + 0.50f * TexLum), PocketUp * MossPresence * 0.45f);
+
+			// 2) Warm desert / sandstone / canyon rock with non-periodic irregular bedding bands.
+			float3 WarmBandA = TriSample * float3(0.90f, 0.72f, 0.58f);
+			float3 WarmBandB = TriSample * float3(1.18f, 1.04f, 0.86f);
+			float3 WarmRock = lerp(WarmBandA, WarmBandB, Strata) * StrataTone;
+			WarmRock = lerp(WarmRock, WarmRock * float3(0.72f, 0.64f, 0.56f), Crevice * 0.45f);
+
+			// 3) Dark swamp/shale and volcanic basalt (outside caldera bedrock).
+			float3 DarkRock = TriSample * float3(0.68f, 0.70f, 0.72f) * StrataTone;
+			float3 BaseRock = lerp(TemperateRock, WarmRock, WarmRockMask);
+			BaseRock = lerp(BaseRock, DarkRock, saturate(VolcanicMask * 0.85f + SwampMask * 0.42f));
+
+			// 4) Weathered blocky alpine granite/slate with non-periodic snow couloirs and patchy ledges.
+			// Keep horizontal bedding subtle inside the grey granite itself; snow cling stays driven by
+			// broad irregular couloirs and pockets (never periodic stripes).
+			float RockDetail = clamp(TexLum / 0.145f, 0.60f, 1.42f);
+			float3 AlpineGranite = lerp(float3(0.130f, 0.140f, 0.155f), float3(0.295f, 0.312f, 0.340f),
+				smoothstep(0.14f, 0.86f, Buttress * 0.46f + Block * 0.34f + Strata * 0.20f)) * lerp(0.84f, 1.18f, RockDetail * 0.5f + 0.25f);
+			AlpineGranite *= (1.0f - Crevice * 0.32f);
+
+			// Broken, non-periodic snow clinging in recessed gullies/couloirs and irregular rock pockets.
+			float CouloirTrough = (1.0f - Buttress) * 0.62f + (1.0f - Block) * 0.38f;
+			float SnowPatchBroad = AcTerrainTriplanarFbm(AbsM3, TriW, 0.038f, float2(19.7f, 3.1f));
+			float SnowEdgeNoise = AcTerrainTriplanarFbm(AbsM3, TriW, 0.19f, float2(7.4f, 41.9f));
+			float SlopeShed = 1.0f - smoothstep(0.66f, 0.96f, SlopeSin);
+			float CouloirSnow = smoothstep(0.42f, 0.72f,
+				CouloirTrough * 0.58f + SnowPatchBroad * 0.42f + (SnowEdgeNoise - 0.5f) * 0.28f)
+				* (0.30f + 0.70f * SlopeShed);
+			// Drive upward pocket snow from geometric NormalWS + broad/block noise (not StrataZ) so alpine snow never stripes.
+			float PocketSnow = smoothstep(0.32f, 0.62f, NormalWS.z + (Block - 0.5f) * 0.32f)
+				* smoothstep(0.40f, 0.76f, SnowPatchBroad * 0.55f + SnowEdgeNoise * 0.45f) * 0.78f;
+			float TotalAlpineSnow = saturate(max(CouloirSnow, PocketSnow) * (1.0f - Crevice * 0.55f));
+			float3 AlpineSnow = lerp(float3(0.42f, 0.46f, 0.52f), float3(0.52f, 0.55f, 0.60f),
+				smoothstep(0.20f, 0.80f, SnowPatchBroad * 0.55f + (1.0f - Crevice) * 0.45f));
+			float3 AlpineCliff = lerp(AlpineGranite, AlpineSnow, TotalAlpineSnow * 0.90f);
+
+			// 5) Fractured glacial BlueIce cliffs (cyan-turquoise facets + frosted snow-ice pockets).
+			float3 GlacialCore = lerp(float3(0.085f, 0.215f, 0.275f), TriSample * float3(0.95f, 1.12f, 1.16f),
+				smoothstep(0.15f, 0.84f, Buttress * 0.48f + Block * 0.52f));
+			GlacialCore *= (1.0f - Crevice * 0.30f);
+			float FrostRim = saturate(PocketSnow * 0.80f + smoothstep(0.66f, 0.92f, Buttress) * 0.26f);
+			float3 BlueIceCliff = lerp(GlacialCore, float3(0.50f, 0.64f, 0.70f), FrostRim * 0.62f);
+
+			float3 FinalRock = lerp(BaseRock, AlpineCliff, SnowMask);
+			FinalRock = lerp(FinalRock, BlueIceCliff, BlueIceMask);
+
+			Color = lerp(Color, FinalRock, CliffMask);
+			OutNormal = normalize(lerp(IncomingNormal, CliffNormalTS, CliffMask));
+			// Preserve matte dry reflectance on rock (matching M_AcFarTerrain), slightly crisper on BlueIce.
+			float TargetRough = lerp(0.95f, 0.76f, BlueIceMask);
+			OutRoughness = lerp(IncomingRoughness, TargetRough, CliffMask);
+			OutCoverage = max(IncomingCoverage, CliffMask);
+			// Replace stretched planar turf/weather normals cleanly on exposed rock faces while keeping
+			// a small share of wet-weather normal streaks during rain.
+			OutNormalCoverage = max(IncomingNormalCoverage, CliffMask * 0.85f);
+		}
+	}
+
+	OutColor = Color;
+}
+
+#endif

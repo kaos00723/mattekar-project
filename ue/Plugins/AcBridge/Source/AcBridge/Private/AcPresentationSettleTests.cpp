@@ -10,7 +10,9 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPresentationSettleTest,
 	"Mattekar.Rendering.Presentation.SettleAndSleep",
@@ -57,6 +59,66 @@ bool FAcPresentationSettleTest::RunTest(const FString&)
 	for (int32 Step = 0; Step < 5; ++Step) { Tick(.6f); }
 	TestFalse(TEXT("An owner with a lantern never settles"), Owner->bSettled);
 	TestEqual(TEXT("An owner with a lantern ticks every frame"), Owner->GetComponentTickInterval(), 0.0f);
+
+	World->DestroyWorld(false);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMaskedSourceShadowTest,
+	"Mattekar.Rendering.Presentation.MaskedSourceShadow",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// Issue #9386: a source whose every slot is masked away still cost a draw per section in every shadow map.
+bool FAcMaskedSourceShadowTest::RunTest(const FString&)
+{
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UMaterialInterface* Mask = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Mattekar/Rendition/WorldArt/Sho/Smith/M_hidden.M_hidden"));
+	UMaterialInterface* Drawn = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineMaterials/WorldGridMaterial.WorldGridMaterial"));
+	if (!TestNotNull(TEXT("Engine cube"), Cube) || !TestNotNull(TEXT("Mask"), Mask) || !TestNotNull(TEXT("Drawn finish"), Drawn)) { return false; }
+	IConsoleVariable* FieldShadows = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DistanceFieldShadowing"));
+	if (!TestNotNull(TEXT("Distance field shadow switch"), FieldShadows)) { return false; }
+	const int32 SavedFieldShadows = FieldShadows->GetInt();
+	const auto SetFieldShadows = [FieldShadows](int32 Value) { FieldShadows->SetWithCurrentPriority(Value); };
+	ON_SCOPE_EXIT { SetFieldShadows(SavedFieldShadows); };
+	SetFieldShadows(0);
+	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
+	if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
+	const auto MakeOwner = [World, Cube](UMaterialInterface* Finish, EComponentMobility::Type Mobility = EComponentMobility::Static)
+	{
+		AActor* Actor = World->SpawnActor<AActor>();
+		auto* Source = NewObject<UStaticMeshComponent>(Actor);
+		Actor->SetRootComponent(Source);
+		Source->SetStaticMesh(Cube);
+		Source->SetMobility(Mobility);
+		Source->RegisterComponent();
+		UAcHoltburgPresentationComponent::AddSurface(*Source, 0, Finish);
+		return Actor->FindComponentByClass<UAcHoltburgPresentationComponent>();
+	};
+
+	UAcHoltburgPresentationComponent* Masked = MakeOwner(Mask);
+	Masked->Present(true);
+	TestFalse(TEXT("A masked-away source casts no dynamic shadow"), Masked->Source->bCastDynamicShadow);
+	TestTrue(TEXT("It keeps CastShadow for the owners that read it"), Masked->Source->CastShadow);
+	TestTrue(TEXT("It stays in the main pass, and so in Lumen"), Masked->Source->bRenderInMainPass);
+	Masked->Source->SetMaterial(0, Drawn);
+	Masked->UpdateSourceShadow(true);
+	TestFalse(TEXT("A slot that shows something else gives the shadow back"), Masked->bSourceShadowSuppressed);
+	Masked->Present(true);
+	TestTrue(TEXT("Its own mask suppresses it again"), Masked->bSourceShadowSuppressed);
+	SetFieldShadows(1);
+	TestTrue(TEXT("With distance field shadows on, which ignore the mask, it keeps its shadow"), Masked->Source->bCastDynamicShadow);
+	SetFieldShadows(0);
+	TestTrue(TEXT("Turning them off suppresses it again, without waiting for a tick"), Masked->bSourceShadowSuppressed);
+	Masked->Present(false);
+	TestTrue(TEXT("Classic gives the source its shadow back"), Masked->Source->bCastDynamicShadow);
+
+	UAcHoltburgPresentationComponent* Movable = MakeOwner(Mask, EComponentMobility::Movable);
+	Movable->Present(true);
+	TestTrue(TEXT("A movable source, whose slots a fade can swap, keeps its shadow"), Movable->Source->bCastDynamicShadow);
+
+	UAcHoltburgPresentationComponent* Restyled = MakeOwner(Drawn);
+	Restyled->Present(true);
+	TestTrue(TEXT("A restyled source that draws keeps its shadow"), Restyled->Source->bCastDynamicShadow);
 
 	World->DestroyWorld(false);
 	return true;

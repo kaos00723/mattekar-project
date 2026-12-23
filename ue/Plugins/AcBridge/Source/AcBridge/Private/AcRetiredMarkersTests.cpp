@@ -57,6 +57,17 @@ bool FAcRetiredMarkerLightTest::RunTest(const FString&)
 	Passage->SetRootComponent(Shell);
 	Shell->RegisterComponent();
 	Shell->SetWorldTransform(FTransform(FRotator(0., 90., 0.), FVector(2100., 4600., -600.)));
+	const FVector Deck = Shell->GetComponentTransform().TransformPosition(FVector(.08, -.68, 2.77));
+	TestFalse(TEXT("An undressed floor keeps its pool"),
+		AcRetiredMarkers::IsMineGalleryPool(*Shell, AcRetiredMarkers::WarmChamberMarker, Deck));
+	Shell->ComponentTags.Add(AcRetiredMarkers::MineGalleryTag);
+	TestTrue(TEXT("A fitted gallery owns its central floor pool"),
+		AcRetiredMarkers::IsMineGalleryPool(*Shell, AcRetiredMarkers::WarmChamberMarker, Deck));
+	TestFalse(TEXT("A raised or offset light or another setup stays"),
+		AcRetiredMarkers::IsMineGalleryPool(*Shell, AcRetiredMarkers::WarmChamberMarker, Deck + FVector(0., 0., 150.)) ||
+		AcRetiredMarkers::IsMineGalleryPool(*Shell, AcRetiredMarkers::WarmChamberMarker, Deck + FVector(100., 0., 0.)) ||
+		AcRetiredMarkers::IsMineGalleryPool(*Shell, AcRetiredMarkers::GreenPassageMarker, Deck));
+	Shell->ComponentTags.Remove(AcRetiredMarkers::MineGalleryTag);
 	USceneComponent* Grade = NewObject<USceneComponent>(Passage);
 	Grade->SetupAttachment(Shell);
 	Grade->ComponentTags.Add(TEXT("MattekarEarthTunnelJunction"));

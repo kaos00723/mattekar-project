@@ -77,6 +77,22 @@ def material(shader_path, *, alembic=False, wedding=False):
     return mat
 
 
+def lit_paper(mat):
+    """1 on the lantern's glowing paper, role 7 in pavilion.hlsl, else 0. The lamp keeps it clear of snow."""
+    mel = unreal.MaterialEditingLibrary
+    color = mel.create_material_expression(mat, unreal.MaterialExpressionVertexColor)
+    mask = mel.create_material_expression(mat, unreal.MaterialExpressionCustom)
+    mask.set_editor_property('description', 'Lit lantern paper')
+    mask.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    mask.set_editor_property('code', 'return abs(Role * 10 - 7) < .5 ? 1 : 0;')
+    role = unreal.CustomInput()
+    role.set_editor_property('input_name', 'Role')
+    mask.set_editor_property('inputs', [role])
+    if not mel.connect_material_expressions(color, 'A', mask, 'Role'):
+        raise RuntimeError('Cannot connect the lit paper role')
+    return mask
+
+
 def alembic_material(shader_path):
     """The flask's glass chamber shares a mesh with its opaque metal hood."""
     mat = material(shader_path, alembic=True)

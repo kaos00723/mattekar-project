@@ -108,10 +108,11 @@ void UAcPreWorldDomain::TickDomain(
 {
 	(void)Dt;
 	// While the roster is up, load what the first in-world frames would otherwise load synchronously
-	// (#8327). Held for the session; a headless run renders none of it.
+	// (#8327), ahead of the scenery behind the roster: one still queued at entry blocks the game thread
+	// on everything in flight (#9380). Held for the session; a headless run renders none of it.
 	if (!Ctx.bInWorld && !WorldEntryAssets.IsRequested() && FApp::CanEverRender())
 	{
-		WorldEntryAssets.Request(AcWorldEntryAssets::Gather());
+		WorldEntryAssets.RequestFirst(AcWorldEntryAssets::Gather());
 		TFuture<void> Prewarms[] = {AcRetailContracts::PrewarmTable(), UAcRemasteredSky::PrewarmCatalogue()};
 		for (TFuture<void>& Prewarm : Prewarms)
 		{

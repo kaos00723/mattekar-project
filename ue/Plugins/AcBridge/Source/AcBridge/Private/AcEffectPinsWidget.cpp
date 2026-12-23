@@ -245,8 +245,8 @@ FAcUiRichTooltipContent UAcEffectPinsWidget::GetPinTooltip(int32 Index) const
 	}
 	// Resolved afresh, so the time left is the second's.
 	const TArray<AcMagicEffectPins::FResolvedPin> Fresh = AcMagicEffectPins::Resolve(
-		MakeArrayView(&Domain->GetEffectPins()[Index], 1), Model->GetEffectValues(), Model->GetSpellValues(),
-		Domain->GetEffectElapsedSeconds());
+		MakeArrayView(&Domain->GetEffectPins()[Index], 1), Model->GetEffectValues(),
+		[Model](int64 SpellId) { return Model->FindSpell(SpellId); }, Domain->GetEffectElapsedSeconds());
 	const AcMagicEffectPins::FResolvedPin& Pin = Fresh[0];
 	Content.AddTitle(Pin.Name.IsEmpty() ? LOCTEXT("Unnamed", "Pinned effect") : FText::FromString(Pin.Name));
 	if (Pin.IsActive())
@@ -273,7 +273,7 @@ void UAcEffectPinsWidget::Refresh()
 	const UAcMagicModel* Model = Domain ? Domain->GetModel() : nullptr;
 	const bool bValid = Model && Model->IsValid();
 	Resolved = bValid ? AcMagicEffectPins::Resolve(Domain->GetEffectPins(), Model->GetEffectValues(),
-		Model->GetSpellValues(), Domain->GetEffectElapsedSeconds()) : TArray<AcMagicEffectPins::FResolvedPin>();
+		[Model](int64 SpellId) { return Model->FindSpell(SpellId); }, Domain->GetEffectElapsedSeconds()) : TArray<AcMagicEffectPins::FResolvedPin>();
 	// Nothing pinned, or nothing to resolve against: hidden, except as Edit HUD's placeholder (ADR 0046 P5-1).
 	SetVisibility(!Resolved.IsEmpty() || IsHudLayoutUnlocked() ? ESlateVisibility::SelfHitTestInvisible
 		: ESlateVisibility::Collapsed);

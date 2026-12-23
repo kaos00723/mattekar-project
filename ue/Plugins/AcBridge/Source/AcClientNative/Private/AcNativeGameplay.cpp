@@ -968,15 +968,16 @@ EAcNativeGameplayResult FAcNativeGameplayQueue::Enqueue(FAcNativeGameplayCommand
 		return EAcNativeGameplayResult::Busy;
 	}
 	const FAcNativeAppraiseCommand* Appraise = std::get_if<FAcNativeAppraiseCommand>(&Command);
-	if (!Appraise || !Appraise->bBackground)
+	const FAcNativeChatCommand* Chat = std::get_if<FAcNativeChatCommand>(&Command);
+	const bool bFromPlugin = bPluginCommands || (Chat && Chat->bFromPlugin);
+	if (!bFromPlugin && (!Appraise || !Appraise->bBackground))
 	{
 		NotePlayerCommand();
 	}
 	// An admin command goes to the server as Talk chat text that starts with '@' ('/' is converted to '@' on parse).
 	// #8754: hold only after a player-typed target-using admin command or an explicit admin appraise (ac.Native.Appraise),
 	// never after plugin-sent commands, non-targeting '@' verbs, or ordinary/selection-driven foreground examines.
-	const FAcNativeChatCommand* Chat = std::get_if<FAcNativeChatCommand>(&Command);
-	const bool bAdminCommand = Chat && !Chat->bFromPlugin && Chat->Room == EAcNativeChatRoom::None &&
+	const bool bAdminCommand = Chat && !bFromPlugin && Chat->Room == EAcNativeChatRoom::None &&
 		Chat->GroupChannel == EAcNativeGroupChatChannel::None && Chat->Emote == EAcNativeEmote::None &&
 		Chat->Recipient.IsEmpty() && Chat->RecipientId == 0 && !Chat->Local &&
 		AcIsNativeAdminCommandText(Chat->Text);

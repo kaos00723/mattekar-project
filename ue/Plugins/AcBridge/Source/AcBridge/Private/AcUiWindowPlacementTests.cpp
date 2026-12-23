@@ -6,6 +6,7 @@
 #include "AcRadar.h"
 #include "AcSocialWidget.h"
 #include "AcTargetHud.h"
+#include "AcTestScratch.h"
 #include "AcUiLayoutCheck.h"
 #include "AcUiPanelRegistry.h"
 #include "AcUiWindowManager.h"
@@ -258,7 +259,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiPlacesUnplacedWindowsTest,
 bool FAcUiPlacesUnplacedWindowsTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("WindowPlacement"),
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("WindowPlacement"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root, false, true); };
 	FHudLayoutTestViewport Viewport;
@@ -658,7 +659,7 @@ bool FAcUiOversizedWindowKeepsTitleBarTest::RunTest(const FString& Parameters)
 		AddWarning(TEXT("No renderer: the painted window is not measured"));
 		return true;
 	}
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("WindowPlacement"),
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("WindowPlacement"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root, false, true); };
 	FHudLayoutTestViewport Viewport;

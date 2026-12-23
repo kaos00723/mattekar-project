@@ -85,7 +85,7 @@ def material(shader_path=None):
     specular.set_editor_property('r', .3)
     mel.connect_material_property(specular, '', unreal.MaterialProperty.MP_SPECULAR)
     # The authored-prop owner binds these props to their source object's weather (#2770).
-    weather.compose_exterior(mat, {'response': weather.OAK})
+    weather.compose_exterior(mat, {'response': weather.OAK, 'allow_snow': True})
     mel.recompile_material(mat)
     return mat
 

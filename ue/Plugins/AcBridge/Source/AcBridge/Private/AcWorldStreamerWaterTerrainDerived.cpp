@@ -6,7 +6,9 @@
 
 #include "AcWorldStreamer.h"
 #include "AcWorldStreamerState.h"
+#include "AcWaterBuild.h"
 #include "AcWaterTerrainGrid.h"
+#include "AcWorldStreamerWaterFlow.h"
 #include "Util/AcFrameMath.h"
 #include "Util/AcTerrainMath.h"
 
@@ -14,10 +16,10 @@
 
 using AcUtil::AcToUe; // AC metres -> UE centimetres (the height table is in metres)
 
-bool UAcWorldStreamer::HasTerrainDerivedWater(uint32 LandblockWord) const
+bool AcWaterBuild::HasTerrainDerivedWater(const FTerrainView& Terrain, uint32 Landblock)
 {
-	const FAcLandblockTerrain* T = State().WorldTerrain.Find(LandblockWord);
-	if (!T || State().WorldVertexDim <= 1 || T->Terrain.Num() != State().WorldVertexDim * State().WorldVertexDim)
+	const FAcLandblockTerrain* T = Terrain.World.Find(Landblock);
+	if (!T || Terrain.VertexDim <= 1 || T->Terrain.Num() != Terrain.VertexDim * Terrain.VertexDim)
 	{
 		return false;
 	}
@@ -29,6 +31,58 @@ bool UAcWorldStreamer::HasTerrainDerivedWater(uint32 LandblockWord) const
 		}
 	}
 	return false;
+}
+
+static AcWaterBuild::FTerrainView LiveTerrain(const FAcWorldStreamerState& State)
+{
+	return {State.WorldVertexDim, State.WorldCellSizeM, State.WorldHeightTable, State.WorldTerrain};
+}
+
+bool UAcWorldStreamer::HasTerrainDerivedWater(uint32 LandblockWord) const
+{
+	return AcWaterBuild::HasTerrainDerivedWater(LiveTerrain(State()), LandblockWord);
+}
+
+AcWaterBuild::FTerrain UAcWorldStreamer::CaptureWaterTerrain(uint32 Landblock) const
+{
+	check(IsInGameThread());
+	AcWaterBuild::FTerrain Terrain;
+	Terrain.VertexDim = State().WorldVertexDim;
+	Terrain.CellSizeM = State().WorldCellSizeM;
+	Terrain.HeightTable = State().WorldHeightTable;
+	const int32 LbX = static_cast<int32>((Landblock >> 8) & 0xffu);
+	const int32 LbY = static_cast<int32>(Landblock & 0xffu);
+	for (int32 X = FMath::Max(0, LbX - 2); X <= FMath::Min(0xff, LbX + 2); ++X)
+	{
+		for (int32 Y = FMath::Max(0, LbY - 2); Y <= FMath::Min(0xff, LbY + 2); ++Y)
+		{
+			const uint32 Word = (static_cast<uint32>(X) << 8) | static_cast<uint32>(Y);
+			const FAcLandblockTerrain* World = State().WorldTerrain.Find(Word);
+			if (World)
+			{
+				Terrain.World.Add(Word, *World);
+			}
+			const FAcLandblockTerrain* Rendered = FMath::Abs(X - LbX) <= 1 && FMath::Abs(Y - LbY) <= 1
+				? FindRenderTerrain(Word) : nullptr;
+			if (Rendered && Rendered != World)
+			{
+				Terrain.DatBlocks.Add(Word, *Rendered);
+			}
+		}
+	}
+	const int32 Cells = Terrain.VertexDim - 1;
+	for (int32 Gx = FMath::Max(0, (LbX - 1) * Cells); Gx <= (LbX + 2) * Cells; ++Gx)
+	{
+		for (int32 Gy = FMath::Max(0, (LbY - 1) * Cells); Gy <= (LbY + 2) * Cells; ++Gy)
+		{
+			const uint32 Key = AcWorldStreamerWaterFlow::PackGlobalVertexKey(Gx, Gy);
+			if (const FVector3f* Flow = State().RiverFlowField.Find(Key))
+			{
+				Terrain.RiverFlow.Add(Key, *Flow);
+			}
+		}
+	}
+	return Terrain;
 }
 
 bool UAcWorldStreamer::HasSeaWater(uint32 LandblockWord) const
@@ -83,17 +137,17 @@ float AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(uint8 TerrainType)
 	}
 }
 
-void UAcWorldStreamer::SampleTerrainDerivedWater(double AcXcm, double AcYcm,
-	float& OutLandWeight, float& OutTypeWeight) const
+void AcWaterBuild::SampleTerrainDerivedWater(const FTerrainView& Terrain, double AcXcm, double AcYcm,
+	float& OutLandWeight, float& OutTypeWeight)
 {
 	OutLandWeight = 1.0f;
 	OutTypeWeight = 0.0f;
-	if (State().WorldVertexDim <= 1 || State().WorldCellSizeM <= 0.0f)
+	if (Terrain.VertexDim <= 1 || Terrain.CellSizeM <= 0.0f)
 	{
 		return;
 	}
-	const int32 CellDim = State().WorldVertexDim - 1;
-	const double CellCm = static_cast<double>(State().WorldCellSizeM) * AcToUe;
+	const int32 CellDim = Terrain.VertexDim - 1;
+	const double CellCm = static_cast<double>(Terrain.CellSizeM) * AcToUe;
 	const double BlockCm = CellCm * CellDim;
 	const int32 LbX = FMath::FloorToInt(static_cast<float>(AcXcm / BlockCm));
 	const int32 LbY = FMath::FloorToInt(static_cast<float>(AcYcm / BlockCm));
@@ -101,9 +155,9 @@ void UAcWorldStreamer::SampleTerrainDerivedWater(double AcXcm, double AcYcm,
 	{
 		return;
 	}
-	const FAcLandblockTerrain* T = State().WorldTerrain.Find(
+	const FAcLandblockTerrain* T = Terrain.World.Find(
 		(static_cast<uint32>(LbX) << 8) | static_cast<uint32>(LbY));
-	if (!T || T->Terrain.Num() != State().WorldVertexDim * State().WorldVertexDim)
+	if (!T || T->Terrain.Num() != Terrain.VertexDim * Terrain.VertexDim)
 	{
 		return;
 	}
@@ -120,7 +174,7 @@ void UAcWorldStreamer::SampleTerrainDerivedWater(double AcXcm, double AcYcm,
 	float WaterBlend = 0.0f;
 	for (int32 Corner = 0; Corner < 4; ++Corner)
 	{
-		const uint16 Word = T->Terrain[Corners[Corner][0] * State().WorldVertexDim + Corners[Corner][1]];
+		const uint16 Word = T->Terrain[Corners[Corner][0] * Terrain.VertexDim + Corners[Corner][1]];
 		const uint8 Type = static_cast<uint8>((Word >> 2) & 0x1f);
 		if (AcWaterTerrainGrid::IsWaterTerrainType(Type))
 		{
@@ -134,6 +188,12 @@ void UAcWorldStreamer::SampleTerrainDerivedWater(double AcXcm, double AcYcm,
 	}
 	OutLandWeight = FMath::Clamp(Land, 0.0f, 1.0f);
 	OutTypeWeight = WaterBlend > 1.0e-6f ? FMath::Clamp(WeightedType / WaterBlend, 0.0f, 1.0f) : 0.0f;
+}
+
+void UAcWorldStreamer::SampleTerrainDerivedWater(double AcXcm, double AcYcm,
+	float& OutLandWeight, float& OutTypeWeight) const
+{
+	AcWaterBuild::SampleTerrainDerivedWater(LiveTerrain(State()), AcXcm, AcYcm, OutLandWeight, OutTypeWeight);
 }
 
 FAcWaterDigest UAcWorldStreamer::TerrainDerivedWaterBodyId()
@@ -219,14 +279,19 @@ bool UAcWorldStreamer::PrepareTerrainDerivedWaterBinding(
 	OutBinding.MaximumXcm = static_cast<int32>(FMath::RoundToDouble((LbX + 1) * BlockCm));
 	OutBinding.MaximumYcm = static_cast<int32>(FMath::RoundToDouble((LbY + 1) * BlockCm));
 	OutBinding.bTerrainDerived = true;
+	return true;
+}
+
+bool AcWaterBuild::FillTerrainDerivedCoverage(const FTerrainView& Terrain, FAcWaterTerrainOwnershipBindingV1& Binding)
+{
 	// The centre planes on the binding are the exact derived planes for the bound block; the
 	// padded build recomputes them in place from the same function, so both agree texel for texel.
-	const int32 N = static_cast<int32>(OutBinding.GridSide);
-	const double TexelCm = BlockCm / N;
-	OutBinding.Coverage.SetNumUninitialized(N * N);
-	OutBinding.Validity.Init(1, N * N);
-	OutBinding.RouteBoundary.Init(0, N * N);
-	OutBinding.ShoreBand.Init(255, N * N);
+	const int32 N = static_cast<int32>(Binding.GridSide);
+	const double TexelCm = static_cast<double>(Terrain.CellSizeM) * AcToUe * (Terrain.VertexDim - 1) / N;
+	Binding.Coverage.SetNumUninitialized(N * N);
+	Binding.Validity.Init(1, N * N);
+	Binding.RouteBoundary.Init(0, N * N);
+	Binding.ShoreBand.Init(255, N * N);
 	bool bHasWater = false;
 	for (int32 Row = 0; Row < N; ++Row)
 	{
@@ -234,36 +299,25 @@ bool UAcWorldStreamer::PrepareTerrainDerivedWaterBinding(
 		{
 			float LandWeight = 1.0f;
 			float TypeWeight = 0.0f;
-			SampleTerrainDerivedWater(
-				OutBinding.MinimumXcm + (Col + 0.5) * TexelCm,
-				OutBinding.MinimumYcm + (Row + 0.5) * TexelCm, LandWeight, TypeWeight);
+			SampleTerrainDerivedWater(Terrain,
+				Binding.MinimumXcm + (Col + 0.5) * TexelCm,
+				Binding.MinimumYcm + (Row + 0.5) * TexelCm, LandWeight, TypeWeight);
 			const uint8 Coverage = static_cast<uint8>(
 				FMath::RoundToInt(255.0f * FMath::Clamp(1.0f - LandWeight, 0.0f, 1.0f)));
-			OutBinding.Coverage[Row * N + Col] = Coverage;
+			Binding.Coverage[Row * N + Col] = Coverage;
 			bHasWater |= Coverage != 0;
 		}
 	}
-	if (!bHasWater)
-	{
-		OutBinding = {};
-		OutError = TEXT("terrain-derived water binding covers no water texel");
-		return false;
-	}
-	OutBinding.OwnerBit = 0;
-	for (uint8& NeighborOwnerBit : OutBinding.NeighborOwnerBits)
-	{
-		NeighborOwnerBit = 0;
-	}
-	return OutBinding.IsPreparedTerrainClassic();
+	return bHasWater;
 }
 
-bool UAcWorldStreamer::ResolveWaterSheetVertexZ(int32 LbX, int32 LbY, int32 GX, int32 GY,
-	float& OutSheetZcm, bool& bOutWaterVertex) const
+bool AcWaterBuild::ResolveSheetVertexZ(const FTerrainView& Terrain, int32 LbX, int32 LbY, int32 GX, int32 GY,
+	float& OutSheetZcm, bool& bOutWaterVertex)
 {
 	OutSheetZcm = 0.0f;
 	bOutWaterVertex = false;
-	const int32 VD = State().WorldVertexDim;
-	if (VD <= 1 || State().WorldHeightTable.Num() == 0)
+	const int32 VD = Terrain.VertexDim;
+	if (VD <= 1 || Terrain.HeightTable.Num() == 0)
 	{
 		return false;
 	}
@@ -277,7 +331,7 @@ bool UAcWorldStreamer::ResolveWaterSheetVertexZ(int32 LbX, int32 LbY, int32 GX, 
 		OutRecord = nullptr;
 		if (BX >= 0 && BX <= 0xff && BY >= 0 && BY <= 0xff)
 		{
-			OutRecord = State().WorldTerrain.Find((static_cast<uint32>(BX) << 8) | static_cast<uint32>(BY));
+			OutRecord = Terrain.World.Find((static_cast<uint32>(BX) << 8) | static_cast<uint32>(BY));
 		}
 		if (OutRecord && (OutRecord->Terrain.Num() != VD * VD || OutRecord->Height.Num() != VD * VD))
 		{
@@ -298,7 +352,7 @@ bool UAcWorldStreamer::ResolveWaterSheetVertexZ(int32 LbX, int32 LbY, int32 GX, 
 		const FAcLandblockTerrain* R = nullptr;
 		int32 Index = 0;
 		Resolve(X, Y, R, Index);
-		return R ? State().WorldHeightTable[R->Height[Index]] * AcToUe : 0.0f;
+		return R ? Terrain.HeightTable[R->Height[Index]] * AcToUe : 0.0f;
 	};
 	if (IsWaterAt(GX, GY))
 	{
@@ -362,7 +416,7 @@ bool UAcWorldStreamer::GetWaterSurfaceHeightAtAcCm(double AcXcm, double AcYcm,
 	for (int32 Corner = 0; Corner < 4; ++Corner)
 	{
 		bool bWater = false;
-		if (!ResolveWaterSheetVertexZ(LbX, LbY, Corners[Corner][0], Corners[Corner][1],
+		if (!AcWaterBuild::ResolveSheetVertexZ(LiveTerrain(State()), LbX, LbY, Corners[Corner][0], Corners[Corner][1],
 			CornerZ[Corner], bWater))
 		{
 			return false;
@@ -380,23 +434,23 @@ bool UAcWorldStreamer::GetWaterSurfaceHeightAtAcCm(double AcXcm, double AcYcm,
 	return true;
 }
 
-bool UAcWorldStreamer::BuildTerrainDerivedWaterSheet(uint32 LandblockWord,
-	TArray<FVector>& OutPositionsAcCm, TArray<int32>& OutTriangles) const
+bool AcWaterBuild::BuildTerrainDerivedSheet(const FTerrainView& Terrain, uint32 Landblock,
+	TArray<FVector>& OutPositionsAcCm, TArray<int32>& OutTriangles)
 {
 	OutPositionsAcCm.Reset();
 	OutTriangles.Reset();
-	const FAcLandblockTerrain* T = State().WorldTerrain.Find(LandblockWord);
-	if (!T || State().WorldVertexDim <= 1 || State().WorldHeightTable.Num() == 0 ||
-		T->Terrain.Num() != State().WorldVertexDim * State().WorldVertexDim ||
-		T->Height.Num() != State().WorldVertexDim * State().WorldVertexDim)
+	const FAcLandblockTerrain* T = Terrain.World.Find(Landblock);
+	if (!T || Terrain.VertexDim <= 1 || Terrain.HeightTable.Num() == 0 ||
+		T->Terrain.Num() != Terrain.VertexDim * Terrain.VertexDim ||
+		T->Height.Num() != Terrain.VertexDim * Terrain.VertexDim)
 	{
 		return false;
 	}
-	const int32 VD = State().WorldVertexDim;
+	const int32 VD = Terrain.VertexDim;
 	const int32 CD = VD - 1;
-	const float CellCm = State().WorldCellSizeM * AcToUe;
-	const int32 LbX = static_cast<int32>((LandblockWord >> 8) & 0xffu);
-	const int32 LbY = static_cast<int32>(LandblockWord & 0xffu);
+	const float CellCm = Terrain.CellSizeM * AcToUe;
+	const int32 LbX = static_cast<int32>((Landblock >> 8) & 0xffu);
+	const int32 LbY = static_cast<int32>(Landblock & 0xffu);
 	// Per-vertex sheet height (ResolveWaterSheetVertexZ): a water vertex keeps its authored
 	// height; a land vertex takes the lowest water height among its eight neighbours (a land
 	// corner of an emitted cell always has one: the cell's water corner is 8-adjacent to it).
@@ -414,7 +468,7 @@ bool UAcWorldStreamer::BuildTerrainDerivedWaterSheet(uint32 LandblockWord,
 		OutRecord = nullptr;
 		if (BX >= 0 && BX <= 0xff && BY >= 0 && BY <= 0xff)
 		{
-			OutRecord = State().WorldTerrain.Find((static_cast<uint32>(BX) << 8) | static_cast<uint32>(BY));
+			OutRecord = Terrain.World.Find((static_cast<uint32>(BX) << 8) | static_cast<uint32>(BY));
 		}
 		if (OutRecord && (OutRecord->Terrain.Num() != VD * VD || OutRecord->Height.Num() != VD * VD))
 		{
@@ -429,7 +483,7 @@ bool UAcWorldStreamer::BuildTerrainDerivedWaterSheet(uint32 LandblockWord,
 		{
 			const int32 Index = X * VD + Y;
 			bool bWater = false;
-			bHasZ[Index] = ResolveWaterSheetVertexZ(LbX, LbY, X, Y, SheetZ[Index], bWater);
+			bHasZ[Index] = ResolveSheetVertexZ(Terrain, LbX, LbY, X, Y, SheetZ[Index], bWater);
 			bWaterVertex[Index] = bWater;
 			if (!bHasZ[Index] || bWater)
 			{
@@ -460,7 +514,7 @@ bool UAcWorldStreamer::BuildTerrainDerivedWaterSheet(uint32 LandblockWord,
 			}
 			if (!bAnySeaNeighbor)
 			{
-				const float TerrainZcm = State().WorldHeightTable[T->Height[Index]] * AcToUe;
+				const float TerrainZcm = Terrain.HeightTable[T->Height[Index]] * AcToUe;
 				if (TerrainZcm > SheetZ[Index] &&
 					TerrainZcm - SheetZ[Index] <= MaxInlandCoplanarBankRiseCm)
 				{

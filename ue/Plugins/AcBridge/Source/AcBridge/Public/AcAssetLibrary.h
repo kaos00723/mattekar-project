@@ -448,9 +448,10 @@ public:
 	uint64 GetAuthoredSurfaceMaterialGeneration() const { return SurfaceShaderGeneration + AuthoredSurfaceTierGeneration; }
 	/** Publish only an effective tier change. Invalid metadata forces tier zero and never loads here. */
 	bool SetSurfaceShaderTier(uint8 Tier);
-	/** Resolve an eligible stable source to its already-preloaded tier MIC; ineligible sources pass through. */
+	/** Resolve an eligible stable source to its already-preloaded tier MIC; ineligible sources pass through.
+	 *  Terrain only: neither flag selects the Common ground, bNeedsObsidianTerrain alone the NoVolcanic one. */
 	UMaterialInterface* ResolveSurfaceShaderVariant(UMaterialInterface* Source,
-		bool bAllowVolcanicTerrain = true, bool bAllowTundraTerrain = true) const;
+		bool bAllowVolcanicTerrain = true, bool bNeedsObsidianTerrain = true) const;
 	/** The material a raw authored slot shows at the current tier: a master's tier MIC, one shared MID
 	 *  carrying a child instance's parameters over its tier MIC, or Authored itself. Cached per tier. */
 	UMaterialInterface* ResolveSurfaceShaderMaterial(UMaterialInterface* Authored);

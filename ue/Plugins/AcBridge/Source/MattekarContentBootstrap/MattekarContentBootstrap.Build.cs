@@ -8,6 +8,7 @@ public class MattekarContentBootstrap : ModuleRules
 		bWarningsAsErrors = true;
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "Json" });
 		PrivateDependencyModuleNames.AddRange(new string[] { "PakFile", "Projects" });
+		PrivateIncludePathModuleNames.Add("MattekarSettingsBootstrap"); // AcTestScratch.h, header-only
 		PrivateIncludePaths.Add(System.IO.Path.Combine(ModuleDirectory, "..", "MattekarRendition", "Public"));
 		PrivateDefinitions.Add("MATTEKARRENDITION_API=");
 		AddEngineThirdPartyPrivateStaticDependencies(Target, "OpenSSL");

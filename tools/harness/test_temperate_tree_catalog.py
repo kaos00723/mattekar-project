@@ -66,7 +66,7 @@ class TreeProvenanceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'cliff detail does not match'):
                 trees._tree_specs(*args)
 
-    def test_gilded_rail_requires_its_rod_record(self):
+    def test_brass_rail_requires_its_rod_record(self):
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary)
             asset = 'rail-ice'
@@ -76,7 +76,7 @@ class TreeProvenanceTests(unittest.TestCase):
                 return hashlib.sha256(data).hexdigest()
 
             surface = dict(paint='rail-ice.png', paint_sha256=save('rail-ice.png', b'cloth'),
-                           rod='gilt.hlsl', rod_sha256=save('gilt.hlsl', b'gilt'))
+                           rod='brass.hlsl', rod_sha256=save('brass.hlsl', b'brass'))
             record = dict(provenance='ProjectAuthored', spdx_license='MIT',
                           export=dict(sha256=save(asset+'.glb', GLB)),
                           promotion=dict(sha256=save(asset+'.mesh.json', b'{}')), surface=surface)
@@ -86,7 +86,7 @@ class TreeProvenanceTests(unittest.TestCase):
                 return trees._tree_specs(source, asset, '/Game/Rails/rail-ice.rail-ice', 0x02001280, 'rails', 1)
 
             specs()
-            save('gilt.hlsl', b'other gilt')
+            save('brass.hlsl', b'other brass')
             with self.assertRaisesRegex(ValueError, 'rod finish'):
                 specs()
             del surface['rod'], surface['rod_sha256']

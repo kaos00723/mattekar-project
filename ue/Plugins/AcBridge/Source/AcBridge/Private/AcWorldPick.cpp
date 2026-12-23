@@ -1,7 +1,17 @@
 #include "AcWorldPick.h"
 
+#include "Engine/StaticMesh.h"
+
 namespace AcWorldPick
 {
+	FBox DrawnBounds(const UStaticMesh& Mesh)
+	{
+		FBox Bounds = Mesh.GetBoundingBox();
+		Bounds.Min += Mesh.GetNegativeBoundsExtension();
+		Bounds.Max -= Mesh.GetPositiveBoundsExtension();
+		return Bounds;
+	}
+
 	bool IntersectRayTriangle(const FVector& Origin, const FVector& Direction,
 		const FVector& A, const FVector& B, const FVector& C, double& OutT)
 	{
@@ -35,8 +45,8 @@ namespace AcWorldPick
 		return true;
 	}
 
-	bool IntersectRayBox(const FVector& Origin, const FVector& Direction, const FPickBox& Box,
-		double& OutT)
+	static bool ClipRayToBox(const FVector& Origin, const FVector& Direction, const FPickBox& Box,
+		double& OutEnter, double& OutExit)
 	{
 		const FVector LocalOrigin = Box.Rotation.UnrotateVector(Origin - Box.Center);
 		const FVector LocalDirection = Box.Rotation.UnrotateVector(Direction);
@@ -68,7 +78,31 @@ namespace AcWorldPick
 				return false;
 			}
 		}
-		OutT = Enter;
+		OutEnter = Enter;
+		OutExit = Exit;
+		return true;
+	}
+
+	bool IntersectRayBox(const FVector& Origin, const FVector& Direction, const FPickBox& Box,
+		double& OutT)
+	{
+		double Exit = 0.0;
+		return ClipRayToBox(Origin, Direction, Box, OutT, Exit);
+	}
+
+	bool IntersectRayBounds(const FVector& Origin, const FVector& Direction, const FPickBox& Box,
+		double& OutT)
+	{
+		double Enter = 0.0;
+		double Exit = 0.0;
+		if (!ClipRayToBox(Origin, Direction, Box, Enter, Exit))
+		{
+			return false;
+		}
+		const FVector LocalOrigin = Box.Rotation.UnrotateVector(Origin - Box.Center);
+		const bool bInside = FMath::Abs(LocalOrigin.X) < Box.Extent.X && FMath::Abs(LocalOrigin.Y) < Box.Extent.Y &&
+			FMath::Abs(LocalOrigin.Z) < Box.Extent.Z;
+		OutT = bInside ? Exit : Enter;
 		return true;
 	}
 

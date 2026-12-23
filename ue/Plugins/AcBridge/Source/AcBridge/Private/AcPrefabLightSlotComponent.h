@@ -81,6 +81,7 @@ private:
 
 	FString SlotId;
 	EAcLightSlotKind Kind = EAcLightSlotKind::WallTorch;
+	EAcLanternWick LanternWick = EAcLanternWick::Full;
 	FTransform Mount = FTransform::Identity;
 	uint32 FixtureSetup = 0;
 	bool bRock = false;
@@ -113,6 +114,14 @@ private:
 	TObjectPtr<UAcEffectsDomain> Effects = nullptr;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMeshComponent>> TorchMeshes;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> LanternGlass = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> LanternFlame = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<USceneComponent> HoistDrop = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<class UMaterialParameterCollection> WindCollection = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UPointLightComponent> TorchLight = nullptr;
 	UPROPERTY(Transient)

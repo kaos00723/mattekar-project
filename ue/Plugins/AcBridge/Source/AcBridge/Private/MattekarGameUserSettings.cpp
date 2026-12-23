@@ -4,8 +4,15 @@
 #include "AcBridgeLog.h"
 #include "MattekarPlayerSettings.h"
 #include "MattekarSettingsBootstrap.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Scalability.h"
+
+// t.MaxFPS 0 alone does not last: every change of cap (entering the world, focus, another display) publishes
+// t.MaxFPS again at whatever priority it was last set with.
+static TAutoConsoleVariable<int32> CVarFrameRateUncapped(TEXT("ac.FrameRateUncapped"), 0,
+	TEXT("1 lifts every frame rate cap Mattekar applies (the player's limits, the pre-world cap and the unfocused cap) ")
+	TEXT("while it is set, for performance runs. Never saved; 0 puts the caps back."));
 
 bool MattekarResolutionScale::IsUnset(float RawValue)
 {
@@ -31,15 +38,31 @@ float MattekarFrameRate::Normalize(float Limit)
 	return !FMath::IsFinite(Limit) || Limit <= 0.0f ? 0.0f : FMath::Clamp(FMath::RoundToFloat(Limit), Min, Max);
 }
 
-float MattekarFrameRate::ResolveEffective(float Limit, float BackgroundLimit, bool bHasFocus,
-	TOptional<float> PreWorldRefreshRate, TOptional<float> UnfocusedOverrideLimit)
+float MattekarFrameRate::NormalizeForeground(float Limit)
 {
+	return Limit == MatchDisplay ? MatchDisplay : Normalize(Limit);
+}
+
+float MattekarFrameRate::FromRefreshRate(float RefreshRate)
+{
+	return FMath::IsFinite(RefreshRate) && RefreshRate > 0.0f ? RefreshRate : FallbackRefreshRate;
+}
+
+float MattekarFrameRate::MatchDisplayLimit(float RefreshRate)
+{
+	return FMath::Max(FromRefreshRate(RefreshRate), MatchDisplayMin);
+}
+
+float MattekarFrameRate::ResolveEffective(float Limit, float BackgroundLimit, bool bHasFocus,
+	TOptional<float> PreWorldRefreshRate, TOptional<float> UnfocusedOverrideLimit, TOptional<float> DisplayRefreshRate)
+{
+	if (Limit == MatchDisplay)
+	{
+		Limit = DisplayRefreshRate.IsSet() ? MatchDisplayLimit(DisplayRefreshRate.GetValue()) : 0.0f;
+	}
 	if (PreWorldRefreshRate.IsSet())
 	{
-		constexpr float FallbackRefreshRate = 60.0f;
-		const float RefreshRate = PreWorldRefreshRate.GetValue();
-		const float PreWorldLimit = FMath::IsFinite(RefreshRate) && RefreshRate > 0.0f
-			? RefreshRate : FallbackRefreshRate;
+		const float PreWorldLimit = FromRefreshRate(PreWorldRefreshRate.GetValue());
 		Limit = Limit > 0.0f ? FMath::Min(Limit, PreWorldLimit) : PreWorldLimit;
 	}
 	if (!bHasFocus && BackgroundLimit > 0.0f)
@@ -60,35 +83,64 @@ float MattekarFrameRate::ResolveEffective(float Limit, float BackgroundLimit, bo
 void UMattekarGameUserSettings::SetToDefaults()
 {
 	Super::SetToDefaults();
+	bFrameRateUnlimited = false;
 	BackgroundFrameRateLimit = 0.0f;
 }
 
 float UMattekarGameUserSettings::GetEffectiveFrameRateLimit()
 {
-	return MattekarFrameRate::ResolveEffective(Super::GetEffectiveFrameRateLimit(),
-		BackgroundFrameRateLimit, AcAppFocus::HasInputFocus(), PreWorldRefreshRate, UnfocusedOverrideLimit);
+	return ResolvePublishedFrameRateLimit(AcAppFocus::HasInputFocus());
+}
+
+float UMattekarGameUserSettings::ResolvePublishedFrameRateLimit(bool bHasFocus) const
+{
+	return CVarFrameRateUncapped.GetValueOnGameThread() != 0 ? 0.0f
+		: MattekarFrameRate::ResolveEffective(GetForegroundFrameRateLimit(), BackgroundFrameRateLimit, bHasFocus,
+			PreWorldRefreshRate, UnfocusedOverrideLimit, DisplayRefreshRate);
+}
+
+float UMattekarGameUserSettings::GetForegroundFrameRateLimit() const
+{
+	const float Limit = GetFrameRateLimit();
+	return Limit == 0.0f && !bFrameRateUnlimited ? MattekarFrameRate::MatchDisplay : Limit;
+}
+
+void UMattekarGameUserSettings::SetForegroundFrameRateLimit(float Value)
+{
+	const float Limit = MattekarFrameRate::NormalizeForeground(Value);
+	bFrameRateUnlimited = Limit == 0.0f;
+	SetFrameRateLimit(FMath::Max(Limit, 0.0f));
 }
 
 void UMattekarGameUserSettings::UpdateRuntimeFrameRateLimit(bool bHasFocus,
-	TOptional<float> InPreWorldRefreshRate, TOptional<float> InUnfocusedOverrideLimit)
+	TOptional<float> InPreWorldRefreshRate, TOptional<float> InUnfocusedOverrideLimit,
+	TOptional<float> InDisplayRefreshRate)
 {
 	const bool bBackgroundActive = BackgroundFrameRateLimit > 0.0f && !bHasFocus;
+	const bool bUncapped = CVarFrameRateUncapped.GetValueOnGameThread() != 0;
+	const bool bMatchedRateChanged = InDisplayRefreshRate != DisplayRefreshRate
+		&& GetForegroundFrameRateLimit() == MattekarFrameRate::MatchDisplay;
+	// Kept whatever the limit is, so an apply that switches to MatchDisplay publishes the right rate.
+	DisplayRefreshRate = InDisplayRefreshRate;
 	if (bBackgroundActive != bBackgroundFrameRateLimitActive || InPreWorldRefreshRate != PreWorldRefreshRate
-		|| InUnfocusedOverrideLimit != UnfocusedOverrideLimit)
+		|| InUnfocusedOverrideLimit != UnfocusedOverrideLimit || bMatchedRateChanged
+		|| bUncapped != bFrameRateUncappedActive)
 	{
+		bFrameRateUncappedActive = bUncapped;
 		bBackgroundFrameRateLimitActive = bBackgroundActive;
 		PreWorldRefreshRate = InPreWorldRefreshRate;
 		UnfocusedOverrideLimit = InUnfocusedOverrideLimit;
-		SetFrameRateLimitCVar(MattekarFrameRate::ResolveEffective(
-			Super::GetEffectiveFrameRateLimit(), BackgroundFrameRateLimit, bHasFocus, PreWorldRefreshRate,
-			UnfocusedOverrideLimit));
+		SetFrameRateLimitCVar(ResolvePublishedFrameRateLimit(bHasFocus));
 	}
 }
 
 void UMattekarGameUserSettings::EndRuntimeFrameRateLimit()
 {
 	const bool bHadRuntimeLimit = PreWorldRefreshRate.IsSet() || UnfocusedOverrideLimit.IsSet()
-		|| bBackgroundFrameRateLimitActive || BackgroundFrameRateLimit > 0.0f;
+		|| bBackgroundFrameRateLimitActive || BackgroundFrameRateLimit > 0.0f || bFrameRateUncappedActive
+		|| (DisplayRefreshRate.IsSet() && GetForegroundFrameRateLimit() == MattekarFrameRate::MatchDisplay);
+	bFrameRateUncappedActive = false;
+	DisplayRefreshRate.Reset();
 	bBackgroundFrameRateLimitActive = false;
 	PreWorldRefreshRate.Reset();
 	UnfocusedOverrideLimit.Reset();
@@ -299,7 +351,7 @@ void UMattekarGameUserSettings::ValidateSettings()
 
 	if (!MattekarFrameRate::IsValid(GetFrameRateLimit()))
 	{
-		SetFrameRateLimit(0.0f);
+		SetForegroundFrameRateLimit(MattekarFrameRate::MatchDisplay);
 		bRepaired = true;
 	}
 	if (!MattekarFrameRate::IsValid(BackgroundFrameRateLimit))

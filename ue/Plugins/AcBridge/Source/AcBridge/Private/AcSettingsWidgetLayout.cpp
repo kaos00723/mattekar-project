@@ -657,7 +657,7 @@ void UAcSettingsWidget::AddCopyColumn(
 UHorizontalBox* UAcSettingsWidget::MakeSliderRow(
 	FName Name, const FText& Label, const FText& Description,
 	TObjectPtr<UAcUiSlider>& OutSlider, TObjectPtr<UTextBlock>& OutValue,
-	float MinValue, float MaxValue, float Step)
+	float MinValue, float MaxValue, float Step, float ValueColumnWidth)
 {
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), Name);
 	UVerticalBox* Copy = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
@@ -690,7 +690,7 @@ UHorizontalBox* UAcSettingsWidget::MakeSliderRow(
 	OutValue->SetAutoWrapText(false);
 	USizeBox* ValueWidth = WidgetTree->ConstructWidget<USizeBox>(
 		USizeBox::StaticClass(), *FString::Printf(TEXT("%sValueWidth"), *Name.ToString()));
-	ValueWidth->SetWidthOverride(ScaledUnits(SettingsValueColumnWidth));
+	ValueWidth->SetWidthOverride(ScaledUnits(ValueColumnWidth));
 	ValueWidth->AddChild(OutValue);
 	UAcUiButton* Up = MakeStepButton(*FString::Printf(TEXT("%sUp"), *Name.ToString()),
 		NSLOCTEXT("MattekarSettings", "IncreaseSymbol", "+"), FText::Format(

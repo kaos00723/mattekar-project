@@ -9,6 +9,7 @@ public class AcClientNative : ModuleRules
 		bWarningsAsErrors = true;
 		PublicDependencyModuleNames.Add("Core");
 		PrivateDependencyModuleNames.AddRange(new[] { "AcClientCore", "Json", "Sockets" });
+		PrivateIncludePathModuleNames.Add("MattekarSettingsBootstrap"); // AcTestScratch.h, header-only
 		PrivateIncludePaths.Add(Path.GetFullPath(
 			Path.Combine(ModuleDirectory, "..", "..", "..", "..", "..", "shared", "include")));
 	}

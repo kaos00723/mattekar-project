@@ -282,14 +282,20 @@ bool UAcCreaturePilotComponent::RefreshSourceBinding(USkeletalMeshComponent& Dri
 	bWaitingForSource = false;
 	if (Mesh == SourceMesh.Get()) { return true; }
 	// The runtime cache can replace a mesh when the motion changes. Pointer
-	// identity is not rig identity: retain the fit only for the same bone layout
+	// identity is not rig identity: retain the fit only for the same part bones
 	// and placement frames. The snapshot stays memory-only under Serialize's gate.
+	// An outfit adds seam bones after the parts, which the fit never reads. One
+	// built after the pilot attached must not drop it to the Local body (#9372).
 	const FReferenceSkeleton& Reference = Mesh->GetRefSkeleton();
-	if (Reference.GetNum() != SourceReference.GetNum())
-	{ OutError = TEXT("source bone count changed; reattach to recalibrate"); return false; }
-	for (int32 Bone = 0; Bone < Reference.GetNum(); ++Bone)
+	const FName NextPart(*FString::Printf(TEXT("Part%02d"), PartBones.Num()));
+	if (Reference.FindBoneIndex(NextPart) != SourceReference.FindBoneIndex(NextPart))
+	{ OutError = TEXT("source part count changed; reattach to recalibrate"); return false; }
+	TArray<int32, TInlineAllocator<64>> FitBones(PartBones);
+	FitBones.Add(0);
+	for (const int32 Bone : FitBones)
 	{
-		if (Reference.GetBoneName(Bone) != SourceReference.GetBoneName(Bone) ||
+		if (!Reference.IsValidIndex(Bone) || !SourceReference.IsValidIndex(Bone) ||
+			Reference.GetBoneName(Bone) != SourceReference.GetBoneName(Bone) ||
 			Reference.GetParentIndex(Bone) != SourceReference.GetParentIndex(Bone) ||
 			!Reference.GetRefBonePose()[Bone].Equals(SourceReference.GetRefBonePose()[Bone],0.000001))
 		{ OutError = TEXT("source part skeleton or placement frames changed; reattach to recalibrate"); return false; }

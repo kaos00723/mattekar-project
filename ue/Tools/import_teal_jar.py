@@ -48,10 +48,12 @@ def validate_source():
     return data
 
 
-def glass_material():
+def glass_material(tint=(.012, .30, .20), transmittance=(.24, .74, .72), veil=.25, foot=None):
     """One layer of blown glass: only the wall facing the camera draws. A two-sided shell blends its far wall and foot in
     index order, which showed as a dark saw-toothed patch (#9194). It is thin
-    translucent, so whatever stands behind it is filtered teal. Vertex alpha adds density at the thick foot and lip."""
+    translucent, so whatever stands behind it is filtered teal. Vertex alpha adds density at the thick foot and lip;
+    with a foot colour the dense glass only filters toward that colour and stays clear, instead of also gaining a lit film,
+    and the film thickens with vertex red from about a quarter of the veil to all of it."""
     mat = unreal.new_object(unreal.Material)
     mat.set_editor_property('blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT)
     mat.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_THIN_TRANSLUCENT)
@@ -70,13 +72,13 @@ def glass_material():
         if not mel.connect_material_property(source, pin, target):
             raise RuntimeError('Cannot connect teal glass '+str(target))
 
-    tint = node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(.012, .30, .20, 1))
-    output(tint, '', unreal.MaterialProperty.MP_BASE_COLOR)
+    output(node(unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(*tint, 1)), '', unreal.MaterialProperty.MP_BASE_COLOR)
     for value, target in ((.11, unreal.MaterialProperty.MP_ROUGHNESS), (.32, unreal.MaterialProperty.MP_SPECULAR)):
         output(node(unreal.MaterialExpressionConstant, r=value), '', target)
     shared = dict(UV=node(unreal.MaterialExpressionTextureCoordinate), P=node(unreal.MaterialExpressionWorldPosition),
                   N=node(unreal.MaterialExpressionVertexNormalWS), Camera=node(unreal.MaterialExpressionCameraVectorWS),
                   Density=node(unreal.MaterialExpressionVertexColor))
+    shared['Rise'] = shared['Density']
 
     def custom(kind, code, names):
         made = node(unreal.MaterialExpressionCustom, output_type=kind, code=code)
@@ -87,23 +89,26 @@ def glass_material():
             inputs.append(entry)
         made.set_editor_property('inputs', inputs)
         for name in names:
-            if not mel.connect_material_expressions(shared[name], 'A' if name == 'Density' else '', made, name):
+            if not mel.connect_material_expressions(shared[name], {'Density': 'A', 'Rise': 'R'}.get(name, ''), made, name):
                 raise RuntimeError('Cannot connect teal glass '+name)
         return made
 
+    veil_code = '{} * lerp(.26, 1, Rise) * (1 - .8 * Density)'.format(veil) if foot else str(veil)
     # The wall thickens toward its silhouette.
     output(custom(unreal.CustomMaterialOutputType.CMOT_FLOAT1,
-                  'float Edge = 1 - saturate(dot(normalize(N), Camera)); return saturate(.25 + .6 * Density + .30 * Edge * Edge * Edge);',
-                  ('N', 'Camera', 'Density')), '', unreal.MaterialProperty.MP_OPACITY)
+                  'float Edge = 1 - saturate(dot(normalize(N), Camera)); return saturate({} + {} * Density + .30 * Edge * Edge * Edge);'.format(veil_code, 0 if foot else .6),
+                  ('N', 'Camera', 'Density') + (('Rise',) if foot else ())), '', unreal.MaterialProperty.MP_OPACITY)
     # The engine lengthens the path through the wall toward its silhouette.
     film = node(unreal.MaterialExpressionThinTranslucentMaterialOutput)
     if not mel.connect_material_expressions(custom(unreal.CustomMaterialOutputType.CMOT_FLOAT3,
-                                                   'return pow(float3(.24, .74, .72), 1 + 2 * Density);', ('Density',)),
+                                                   'return lerp(float3({}, {}, {}), float3({}, {}, {}), Density);'.format(*transmittance, *foot) if foot else
+                                                   'return pow(float3({}, {}, {}), 1 + 2 * Density);'.format(*transmittance), ('Density',)),
                                             '', film, 'TransmittanceColor'):
         raise RuntimeError('Cannot connect teal glass transmittance')
     # Very shallow waviness in the blown glass, from stable local UVs.
     output(custom(unreal.CustomMaterialOutputType.CMOT_FLOAT3, '''
 float H = .030 * sin(UV.x * 38 + sin(UV.y * 19)) + .010 * sin(UV.x * 88 + UV.y * 33);
+''' + ('H *= saturate(UV.y * 8 - .8); // calm where the rings close at the crown' if foot else '') + '''
 float3 Normal = normalize(N);
 float3 Dx = ddx(P), Dy = ddy(P), Across = cross(Dy, Normal), Along = cross(Normal, Dx);
 float D = dot(Dx, Across);

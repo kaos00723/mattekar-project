@@ -122,6 +122,39 @@ namespace
 	}
 }
 
+/** The open archives' verified indexes, by path and header. Weak: an index lives as long as a reader holds it, so an archive
+ *  replaced on disk is read afresh once its readers are gone, and at once when its header differs. */
+struct FAcRuntimeContentArchive::FOpenIndexes
+{
+	struct FOpen
+	{
+		TStaticArray<uint8, SHA256_DIGEST_LENGTH> HeaderDigest;
+		TWeakPtr<const FIndex, ESPMode::ThreadSafe> Index;
+	};
+	FCriticalSection Mutex;
+	TMap<FString, FOpen> ByPath;
+
+	static FOpenIndexes& Get()
+	{
+		static FOpenIndexes Indexes;
+		return Indexes;
+	}
+	TSharedPtr<const FIndex, ESPMode::ThreadSafe> Find(const FString& Path, const uint8* HeaderDigest)
+	{
+		FScopeLock Lock(&Mutex);
+		const FOpen* Open = ByPath.Find(Path);
+		return Open && FMemory::Memcmp(Open->HeaderDigest.GetData(), HeaderDigest, SHA256_DIGEST_LENGTH) == 0
+			? Open->Index.Pin() : nullptr;
+	}
+	void Add(const FString& Path, const uint8* HeaderDigest, const TSharedRef<const FIndex, ESPMode::ThreadSafe>& Index)
+	{
+		FScopeLock Lock(&Mutex);
+		FOpen& Open = ByPath.FindOrAdd(Path);
+		FMemory::Memcpy(Open.HeaderDigest.GetData(), HeaderDigest, SHA256_DIGEST_LENGTH);
+		Open.Index = Index;
+	}
+};
+
 TSharedPtr<FAcRuntimeContentArchive, ESPMode::ThreadSafe>
 FAcRuntimeContentArchive::Load(const FString& Path, FString& OutError)
 {
@@ -207,98 +240,110 @@ FAcRuntimeContentArchive::Load(const FString& Path, FString& OutError)
 		return nullptr;
 	}
 
-	TArray<uint8> Index;
-	Index.SetNumUninitialized(static_cast<int32>(IndexSize));
-	if (!ReadAt(*File, IndexOffset, Index.GetData(), Index.Num()))
-	{
-		Fail(OutError, TEXT("runtime content archive index is truncated"));
-		return nullptr;
-	}
-	if (!HashBytes(Index.GetData(), IndexSize, Digest) ||
-		FMemory::Memcmp(Digest, Header + 136, SHA256_DIGEST_LENGTH) != 0)
-	{
-		Fail(OutError, TEXT("runtime content archive index SHA-256 mismatch"));
-		return nullptr;
-	}
-	// The data-region digest (header offset 168) is deliberately not recomputed here: Read verifies
-	// every record against its own index digest, so a corrupt record fails at first use, and
-	// activation SHA-256-validates a Local set's artifacts before committing it. Hashing the
-	// whole data region per open cost seconds of game-thread time per launch (issue #1930).
-	if (!CheckZeroRange(*File, IndexOffset + IndexSize,
-		DataOffset - IndexOffset - IndexSize))
-	{
-		Fail(OutError, TEXT("runtime content archive index padding is non-zero"));
-		return nullptr;
-	}
-
 	TSharedPtr<FAcRuntimeContentArchive, ESPMode::ThreadSafe> Result =
 		MakeShared<FAcRuntimeContentArchive, ESPMode::ThreadSafe>();
 	Result->ArchivePath = Path;
 	FMemory::Memcpy(Result->SourceIdentity.GetData(), Header + 72, 32);
-	Result->Entries.Reserve(static_cast<int32>(RecordCount));
-	uint64 ExpectedOffset = DataOffset;
-	for (uint64 Number = 0; Number < RecordCount; ++Number)
+	const TSharedPtr<const FIndex, ESPMode::ThreadSafe> OpenIndex = FOpenIndexes::Get().Find(Path, Header + 200);
+	const bool bReused = OpenIndex.IsValid();
+	if (OpenIndex)
 	{
-		const uint8* Entry = Index.GetData() + Number * EntryBytes;
-		const uint16 RawKind = ReadLittle16(Entry);
-		const uint16 Flags = ReadLittle16(Entry + 2);
-		const uint32 SourceId = ReadLittle32(Entry + 4);
-		const uint32 Variant = ReadLittle32(Entry + 8);
-		const uint32 Codec = ReadLittle32(Entry + 12);
-		const uint64 Offset = ReadLittle64(Entry + 16);
-		const uint64 StoredBytes = ReadLittle64(Entry + 24);
-		const uint64 RawBytes = ReadLittle64(Entry + 32);
-		const uint32 Alignment = ReadLittle32(Entry + 40);
-		const uint32 Reserved = ReadLittle32(Entry + 44);
-		if (!IsKnownKind(RawKind) || Flags != 0 || Codec != 0 ||
-			Alignment != RecordAlignment || Reserved != 0 || !IsZero(Entry + 80, 16) ||
-			StoredBytes == 0 || StoredBytes != RawBytes || StoredBytes > MaxRecordBytes)
+		Result->SharedIndex = OpenIndex;
+	}
+	else
+	{
+		TArray<uint8> IndexBytes;
+		IndexBytes.SetNumUninitialized(static_cast<int32>(IndexSize));
+		if (!ReadAt(*File, IndexOffset, IndexBytes.GetData(), IndexBytes.Num()))
 		{
-			Fail(OutError, FString::Printf(
-				TEXT("runtime content archive entry %llu is unsupported"), Number));
+			Fail(OutError, TEXT("runtime content archive index is truncated"));
 			return nullptr;
 		}
-		const EAcRuntimeContentKind Kind = static_cast<EAcRuntimeContentKind>(RawKind);
-		if (Result->Entries.Num() > 0)
+		if (!HashBytes(IndexBytes.GetData(), IndexSize, Digest) ||
+			FMemory::Memcmp(Digest, Header + 136, SHA256_DIGEST_LENGTH) != 0)
 		{
-			const FEntry& Previous = Result->Entries.Last();
-			if (!KeyLess(Previous.Kind, Previous.SourceId, Previous.Variant,
-				Kind, SourceId, Variant))
+			Fail(OutError, TEXT("runtime content archive index SHA-256 mismatch"));
+			return nullptr;
+		}
+		// The data-region digest (header offset 168) is deliberately not recomputed here: Read verifies
+		// every record against its own index digest, so a corrupt record fails at first use, and
+		// activation SHA-256-validates a Local set's artifacts before committing it. Hashing the
+		// whole data region per open cost seconds of game-thread time per launch (issue #1930).
+		if (!CheckZeroRange(*File, IndexOffset + IndexSize,
+			DataOffset - IndexOffset - IndexSize))
+		{
+			Fail(OutError, TEXT("runtime content archive index padding is non-zero"));
+			return nullptr;
+		}
+
+		TSharedRef<FIndex, ESPMode::ThreadSafe> Parsed = MakeShared<FIndex, ESPMode::ThreadSafe>();
+		Parsed->Reserve(static_cast<int32>(RecordCount));
+		uint64 ExpectedOffset = DataOffset;
+		for (uint64 Number = 0; Number < RecordCount; ++Number)
+		{
+			const uint8* Entry = IndexBytes.GetData() + Number * EntryBytes;
+			const uint16 RawKind = ReadLittle16(Entry);
+			const uint16 Flags = ReadLittle16(Entry + 2);
+			const uint32 SourceId = ReadLittle32(Entry + 4);
+			const uint32 Variant = ReadLittle32(Entry + 8);
+			const uint32 Codec = ReadLittle32(Entry + 12);
+			const uint64 Offset = ReadLittle64(Entry + 16);
+			const uint64 StoredBytes = ReadLittle64(Entry + 24);
+			const uint64 RawBytes = ReadLittle64(Entry + 32);
+			const uint32 Alignment = ReadLittle32(Entry + 40);
+			const uint32 Reserved = ReadLittle32(Entry + 44);
+			if (!IsKnownKind(RawKind) || Flags != 0 || Codec != 0 ||
+				Alignment != RecordAlignment || Reserved != 0 || !IsZero(Entry + 80, 16) ||
+				StoredBytes == 0 || StoredBytes != RawBytes || StoredBytes > MaxRecordBytes)
 			{
-				Fail(OutError, TEXT("runtime content archive keys are duplicated or unsorted"));
+				Fail(OutError, FString::Printf(
+					TEXT("runtime content archive entry %llu is unsupported"), Number));
 				return nullptr;
 			}
+			const EAcRuntimeContentKind Kind = static_cast<EAcRuntimeContentKind>(RawKind);
+			if (Parsed->Num() > 0)
+			{
+				const FEntry& Previous = Parsed->Last();
+				if (!KeyLess(Previous.Kind, Previous.SourceId, Previous.Variant,
+					Kind, SourceId, Variant))
+				{
+					Fail(OutError, TEXT("runtime content archive keys are duplicated or unsorted"));
+					return nullptr;
+				}
+			}
+			ExpectedOffset = Align(ExpectedOffset);
+			if (Offset != ExpectedOffset || Offset > FileBytes || Offset % RecordAlignment != 0 ||
+				StoredBytes > FileBytes - Offset)
+			{
+				Fail(OutError, FString::Printf(
+					TEXT("runtime content archive entry %llu has an invalid extent"), Number));
+				return nullptr;
+			}
+			// Inter-record padding is not read back: nothing consumes it, and one seek + read per
+			// record scattered across a multi-GB archive is its own cold-start cost.
+			FEntry& Added = Parsed->AddDefaulted_GetRef();
+			Added.Kind = Kind;
+			Added.SourceId = SourceId;
+			Added.Variant = Variant;
+			Added.Offset = Offset;
+			Added.StoredBytes = StoredBytes;
+			FMemory::Memcpy(Added.Digest.GetData(), Entry + 48, 32);
+			ExpectedOffset = Offset + StoredBytes;
 		}
-		ExpectedOffset = Align(ExpectedOffset);
-		if (Offset != ExpectedOffset || Offset > FileBytes || Offset % RecordAlignment != 0 ||
-			StoredBytes > FileBytes - Offset)
+		if (ExpectedOffset != FileBytes)
 		{
-			Fail(OutError, FString::Printf(
-				TEXT("runtime content archive entry %llu has an invalid extent"), Number));
+			Fail(OutError, TEXT("runtime content archive has unindexed trailing data"));
 			return nullptr;
 		}
-		// Inter-record padding is not read back: nothing consumes it, and one seek + read per
-		// record scattered across a multi-GB archive is its own cold-start cost.
-		FEntry& Parsed = Result->Entries.AddDefaulted_GetRef();
-		Parsed.Kind = Kind;
-		Parsed.SourceId = SourceId;
-		Parsed.Variant = Variant;
-		Parsed.Offset = Offset;
-		Parsed.StoredBytes = StoredBytes;
-		FMemory::Memcpy(Parsed.Digest.GetData(), Entry + 48, 32);
-		ExpectedOffset = Offset + StoredBytes;
-	}
-	if (ExpectedOffset != FileBytes)
-	{
-		Fail(OutError, TEXT("runtime content archive has unindexed trailing data"));
-		return nullptr;
+		Result->SharedIndex = Parsed;
+		FOpenIndexes::Get().Add(Path, Header + 200, Parsed);
 	}
 	Result->File = MoveTemp(File);
 	UE_LOG(LogAcRuntimeContent, Log,
-		TEXT("runtime content archive opened: %s (%llu records, %.1f MB) in %.1f ms"),
+		TEXT("runtime content archive opened: %s (%llu records, %.1f MB) in %.1f ms%s"),
 		*FPaths::GetCleanFilename(Path), RecordCount,
 		static_cast<double>(FileBytes) / (1024.0 * 1024.0),
-		(FPlatformTime::Seconds() - StartSeconds) * 1000.0);
+		(FPlatformTime::Seconds() - StartSeconds) * 1000.0, bReused ? TEXT(" (index already open)") : TEXT(""));
 	return Result;
 }
 
@@ -314,20 +359,21 @@ TSharedPtr<FAcRuntimeContentArchive, ESPMode::ThreadSafe> FAcRuntimeContentArchi
 	TSharedPtr<FAcRuntimeContentArchive, ESPMode::ThreadSafe> Result = MakeShared<FAcRuntimeContentArchive, ESPMode::ThreadSafe>();
 	Result->Layers = InLayers;
 	Result->ArchivePath = InLayers[0]->ArchivePath;
+	TSharedRef<FIndex, ESPMode::ThreadSafe> Merged = MakeShared<FIndex, ESPMode::ThreadSafe>();
 	TArray<uint8> Identities;
 	for (int32 LayerIndex = 0; LayerIndex < InLayers.Num(); ++LayerIndex)
 	{
 		const FAcRuntimeContentArchive& Source = *InLayers[LayerIndex];
 		Identities.Append(Source.SourceIdentity.GetData(), Source.SourceIdentity.Num());
-		for (const FEntry& Entry : Source.Entries)
+		for (const FEntry& Entry : Source.Entries())
 		{
-			FEntry& Copy = Result->Entries.Add_GetRef(Entry);
+			FEntry& Copy = Merged->Add_GetRef(Entry);
 			// A layer of a layered view reads from its own owner, which itself may be layered.
 			Copy.Layer = LayerIndex;
 		}
 	}
 	// Put the earliest layer first for duplicate keys without a stable sort of the full index.
-	Algo::Sort(Result->Entries, [](const FEntry& Left, const FEntry& Right)
+	Algo::Sort(*Merged, [](const FEntry& Left, const FEntry& Right)
 	{
 		if (Left.Kind == Right.Kind && Left.SourceId == Right.SourceId && Left.Variant == Right.Variant)
 		{
@@ -336,20 +382,21 @@ TSharedPtr<FAcRuntimeContentArchive, ESPMode::ThreadSafe> FAcRuntimeContentArchi
 		return KeyLess(Left.Kind, Left.SourceId, Left.Variant, Right.Kind, Right.SourceId, Right.Variant);
 	});
 	int32 Kept = 0;
-	for (int32 Index = 0; Index < Result->Entries.Num(); ++Index)
+	for (int32 Index = 0; Index < Merged->Num(); ++Index)
 	{
-		const FEntry& Entry = Result->Entries[Index];
+		const FEntry& Entry = (*Merged)[Index];
 		if (Kept > 0)
 		{
-			const FEntry& Previous = Result->Entries[Kept - 1];
+			const FEntry& Previous = (*Merged)[Kept - 1];
 			if (Previous.Kind == Entry.Kind && Previous.SourceId == Entry.SourceId && Previous.Variant == Entry.Variant)
 			{
 				continue;
 			}
 		}
-		Result->Entries[Kept++] = Entry;
+		(*Merged)[Kept++] = Entry;
 	}
-	Result->Entries.SetNum(Kept);
+	Merged->SetNum(Kept);
+	Result->SharedIndex = Merged;
 	uint8 Digest[SHA256_DIGEST_LENGTH]{};
 	if (!HashBytes(Identities.GetData(), Identities.Num(), Digest))
 	{
@@ -364,11 +411,11 @@ const FAcRuntimeContentArchive::FEntry* FAcRuntimeContentArchive::FindEntry(
 	EAcRuntimeContentKind Kind, uint32 SourceId, uint32 Variant) const
 {
 	int32 Low = 0;
-	int32 High = Entries.Num();
+	int32 High = Entries().Num();
 	while (Low < High)
 	{
 		const int32 Middle = Low + (High - Low) / 2;
-		const FEntry& Candidate = Entries[Middle];
+		const FEntry& Candidate = Entries()[Middle];
 		if (KeyLess(Candidate.Kind, Candidate.SourceId, Candidate.Variant,
 			Kind, SourceId, Variant))
 		{
@@ -379,11 +426,11 @@ const FAcRuntimeContentArchive::FEntry* FAcRuntimeContentArchive::FindEntry(
 			High = Middle;
 		}
 	}
-	if (Low >= Entries.Num())
+	if (Low >= Entries().Num())
 	{
 		return nullptr;
 	}
-	const FEntry& Entry = Entries[Low];
+	const FEntry& Entry = Entries()[Low];
 	if (Entry.Kind != Kind || Entry.SourceId != SourceId || Entry.Variant != Variant)
 	{
 		return nullptr;
@@ -418,11 +465,11 @@ void FAcRuntimeContentArchive::EnumerateVariants(
 	// Lower bound at (Kind, SourceId, 0): the first entry not ordered before it (same binary search as
 	// FindEntry, but against Variant 0 so we land on the start of the (Kind, SourceId) run).
 	int32 Low = 0;
-	int32 High = Entries.Num();
+	int32 High = Entries().Num();
 	while (Low < High)
 	{
 		const int32 Middle = Low + (High - Low) / 2;
-		const FEntry& Candidate = Entries[Middle];
+		const FEntry& Candidate = Entries()[Middle];
 		if (KeyLess(Candidate.Kind, Candidate.SourceId, Candidate.Variant, Kind, SourceId, 0u))
 		{
 			Low = Middle + 1;
@@ -432,9 +479,9 @@ void FAcRuntimeContentArchive::EnumerateVariants(
 			High = Middle;
 		}
 	}
-	for (int32 Index = Low; Index < Entries.Num(); ++Index)
+	for (int32 Index = Low; Index < Entries().Num(); ++Index)
 	{
-		const FEntry& Entry = Entries[Index];
+		const FEntry& Entry = Entries()[Index];
 		if (Entry.Kind != Kind || Entry.SourceId != SourceId)
 		{
 			break;  // left the contiguous (Kind, SourceId) run
@@ -450,11 +497,11 @@ void FAcRuntimeContentArchive::EnumerateRecords(
 	// Lower bound at (Kind, 0, 0), then the contiguous run of this kind (the index is sorted by
 	// (Kind, SourceId, Variant), the same order FindEntry searches).
 	int32 Low = 0;
-	int32 High = Entries.Num();
+	int32 High = Entries().Num();
 	while (Low < High)
 	{
 		const int32 Middle = Low + (High - Low) / 2;
-		const FEntry& Candidate = Entries[Middle];
+		const FEntry& Candidate = Entries()[Middle];
 		if (KeyLess(Candidate.Kind, Candidate.SourceId, Candidate.Variant, Kind, 0u, 0u))
 		{
 			Low = Middle + 1;
@@ -464,9 +511,9 @@ void FAcRuntimeContentArchive::EnumerateRecords(
 			High = Middle;
 		}
 	}
-	for (int32 Index = Low; Index < Entries.Num(); ++Index)
+	for (int32 Index = Low; Index < Entries().Num(); ++Index)
 	{
-		const FEntry& Entry = Entries[Index];
+		const FEntry& Entry = Entries()[Index];
 		if (Entry.Kind != Kind)
 		{
 			break;

@@ -3,6 +3,7 @@
 #include "AcLocalSettingsScope.h"
 #include "AcMagicWidget.h"
 #include "AcJumpBar.h"
+#include "AcTestScratch.h"
 #include "AcTextStyle.h"
 #include "AcTooltipWidget.h"
 #include "AcUiClassicArt.h"
@@ -835,7 +836,7 @@ bool FAcUiWindowFrameTitleClickTest::RunTest(const FString& Parameters)
 		return true;
 	}
 	FScopedHudLayoutLock Lock(0);
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("WindowFrameTitleClick"),
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("WindowFrameTitleClick"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root, false, true); };
 	FHudLayoutTestViewport Viewport;

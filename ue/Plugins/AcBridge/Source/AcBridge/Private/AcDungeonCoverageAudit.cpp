@@ -13,6 +13,7 @@
 #include "AcServerObjectOwner.h"
 #include "AcWorldStreamer.h"
 #include "Containers/Ticker.h"
+#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "HAL/FileManager.h"
@@ -22,6 +23,7 @@
 #include "Misc/Guid.h"
 #include "Misc/OutputDevice.h"
 #include "Misc/Paths.h"
+#include "UObject/UObjectGlobals.h"
 #include "Util/AcFrameMath.h"
 
 /** Cells built per batch, before their neighbours. */
@@ -60,6 +62,10 @@ struct FCoverageJob
 	int32 Next = 0;
 	TArray<int32> Batch;
 	double BatchStart = 0.0;
+	/** The batch about to start asked for its collection, and that collection has run. */
+	bool bCollectionRequested = false;
+	bool bCollected = false;
+	FDelegateHandle GarbageCollectedHandle;
 	/** When the streamer last finished building a cell (any cell), and its build count then. */
 	double LastProgress = 0.0;
 	uint64 LastBuildCount = 0;
@@ -172,6 +178,7 @@ static void FinishCoverage(bool bComplete)
 	FCoverageJob& Job = *GCoverageJob;
 	if (UAcWorldStreamer* Streamer = Job.Streamer.Get()) { Streamer->SetProbeEnvCells({}); }
 	FTSTicker::GetCoreTicker().RemoveTicker(Job.Ticker);
+	FCoreUObjectDelegates::GetPostGarbageCollect().Remove(Job.GarbageCollectedHandle);
 	// Written aside and moved into place, so the caller never reads a partial file.
 	const FString Partial = Job.Prefix + TEXT(".partial");
 	if (bComplete && FFileHelper::SaveStringArrayToFile(Job.Rows, *Partial, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM) &&
@@ -212,6 +219,16 @@ static bool TickCoverage(float)
 			FinishCoverage(true);
 			return false;
 		}
+		// Each batch generates its cells' whole landblocks, faster than the engine's minute timer collects the ones
+		// released before it: uncollected, they exhausted commit (#9125). A full purge does not wait for asset loads.
+		if (!Job.bCollected && GEngine)
+		{
+			if (!Job.bCollectionRequested) { GEngine->ForceGarbageCollection(true); }
+			Job.bCollectionRequested = true;
+			return true;
+		}
+		Job.bCollectionRequested = false;
+		Job.bCollected = false;
 		TSet<uint32> Probes;
 		TSet<uint32> Landblocks;
 		while (Job.Next < Job.Requests.Num() && Job.Batch.Num() < CoverageBatchCells)
@@ -340,6 +357,10 @@ static void RunDungeonCoverage(const TArray<FString>& Arguments, UWorld* World, 
 	Job->Rows.Add(CoverageHeader);
 	GCoverageJob = MoveTemp(Job);
 	GCoverageJob->Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&TickCoverage));
+	GCoverageJob->GarbageCollectedHandle = FCoreUObjectDelegates::GetPostGarbageCollect().AddLambda([]()
+	{
+		if (GCoverageJob && GCoverageJob->bCollectionRequested) { GCoverageJob->bCollected = true; }
+	});
 	WriteCoverageProgress(*GCoverageJob);
 	Output.Logf(TEXT("AC_DUNGEON_COVERAGE_STARTED cells=%d"), GCoverageJob->Requests.Num());
 }

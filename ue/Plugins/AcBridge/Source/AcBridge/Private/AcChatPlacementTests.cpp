@@ -1,4 +1,5 @@
 #include "AcChat.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -34,7 +35,7 @@ bool FAcChatDeferredPlacementTest::RunTest(const FString& Parameters)
 	}
 	for (bool bTooling : {false, true})
 	{
-		const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(),
+		const FString Root = FPaths::Combine(AcTestScratch::Dir(),
 			TEXT("ChatPlacement"), FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root, false, true); };
 		FHudLayoutTestViewport Viewport;
@@ -111,7 +112,7 @@ bool FAcChatGripMinimumTest::RunTest(const FString& Parameters)
 		AddWarning(TEXT("No renderer: the painted chat is skipped"));
 		return true;
 	}
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("ChatGrip"),
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("ChatGrip"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root, false, true); };
 	constexpr uint32 Gid = 0x50000033u;
@@ -174,7 +175,7 @@ bool FAcChatEditHudHideTest::RunTest(const FString& Parameters)
 		AddWarning(TEXT("No renderer: the painted chat is skipped"));
 		return true;
 	}
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("ChatHide"),
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("ChatHide"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root, false, true); };
 	constexpr uint32 Gid = 0x50000034u;

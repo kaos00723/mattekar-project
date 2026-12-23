@@ -14,7 +14,7 @@
 #include "Misc/Parse.h"
 #include "AcTownBannerFrameLoadComponent.h"
 
-// Each town banner's own art surface; the painting is T_<surface>. Holtburg (0x020006EF) is not here.
+// Each town banner's own art surface; the painting is T_<surface>. Holtburg (0x020006EF) is not here: UAcTownBannerFrameLoadComponent knows its.
 static const uint32 BannerSurfaces[] = {
 	// Sho: Baishi, Hebian-to, Lin, Mayoi, Nanto, Sawato, Shoushi, Tou-Tou, Yanshi.
 	0x08000D3F, 0x08000D12, 0x08000D5F, 0x08000D14, 0x08000D60, 0x08000D40, 0x08000CFB, 0x08000D61, 0x08000D15,
@@ -25,7 +25,6 @@ static const uint32 BannerSurfaces[] = {
 };
 
 static const FName BoundTag(TEXT("TownBannerBound"));
-static constexpr float WeatherWaitSeconds = 5.0f;
 
 bool AcTownBanners::IsBannerSetup(uint32 SetupId)
 {
@@ -54,8 +53,7 @@ TArray<FSoftObjectPath> AcTownBanners::AssetPaths()
 	return Result;
 }
 
-// The slot that carries a town banner's own art, and its painting.
-static int32 FindBannerSlot(const UMeshComponent& Source, FSoftObjectPath& OutPainting)
+int32 AcTownBanners::FindBannerSlot(const UMeshComponent& Source, FSoftObjectPath& OutPainting)
 {
 	const TArray<FName> Names = Source.GetMaterialSlotNames();
 	for (int32 Slot = 0; Slot < Names.Num(); ++Slot)
@@ -63,7 +61,7 @@ static int32 FindBannerSlot(const UMeshComponent& Source, FSoftObjectPath& OutPa
 		const FString Name = Names[Slot].ToString();
 		if (Name.StartsWith(TEXT("surface_0x")))
 		{
-			OutPainting = AcTownBanners::PaintingPath(FParse::HexNumber(Name.RightChop(10)));
+			OutPainting = PaintingPath(FParse::HexNumber(Name.RightChop(10)));
 			if (OutPainting.IsValid()) { return Slot; }
 		}
 	}
@@ -88,10 +86,9 @@ UMaterialInstanceDynamic* AcTownBanners::MakeMaterial(UMaterialInterface& Origin
 	return Material;
 }
 
-// The mirror wraps a banner's slots in their weather (#2770) a few frames after it spawns. A painting
-// copied from the wrapper keeps the slot's weather and surface tier; one copied before it is dry.
-static bool AwaitsWeather(const UMeshComponent& Source, const UMaterialInterface* Current)
+bool AcTownBanners::AwaitsWeather(const UMeshComponent& Source, const UMaterialInterface* Current, float WaitedSeconds)
 {
+	if (WaitedSeconds >= 5.0f) { return false; }
 	const UWorld* World = Source.GetWorld();
 	UAcBridgeSubsystem* Bridge = World ? World->GetSubsystem<UAcBridgeSubsystem>() : nullptr;
 	const UAcWorldStreamer* Weather = Bridge ? Bridge->GetDomain<UAcWorldStreamer>() : nullptr;
@@ -117,7 +114,7 @@ static void Bind(UMeshComponent& Source, uint32 SetupId, TOptional<float> Waited
 	AActor* Actor = Source.GetOwner();
 	if (!Actor || !AcTownBanners::IsBannerSetup(SetupId) || Source.ComponentHasTag(BoundTag)) { return; }
 	FSoftObjectPath Path;
-	const int32 Slot = FindBannerSlot(Source, Path);
+	const int32 Slot = AcTownBanners::FindBannerSlot(Source, Path);
 	if (Slot == INDEX_NONE) { return; }
 	UTexture* Painting = Cast<UTexture>(Path.ResolveObject());
 	// A slot under a fade the effects domain no longer knows has no stable material yet.
@@ -136,8 +133,7 @@ static void Bind(UMeshComponent& Source, uint32 SetupId, TOptional<float> Waited
 		}
 		// A missing frame still gets the town's painting on its native plaque.
 	}
-	const bool bWaitForWeather = WaitedSeconds.Get(0.0f) < WeatherWaitSeconds;
-	const bool bReady = Painting && Original && !(bWaitForWeather && AwaitsWeather(Source, Original));
+	const bool bReady = Painting && Original && !AcTownBanners::AwaitsWeather(Source, Original, WaitedSeconds.Get(0.0f));
 	// Not a component's MID: a later re-wrap by the mirror wraps it as the banner's own surface.
 	UMaterialInstanceDynamic* Material = bReady ? AcTownBanners::MakeMaterial(*Original, *Painting, *Actor) : nullptr;
 	if (!Material)
@@ -152,8 +148,10 @@ static void Bind(UMeshComponent& Source, uint32 SetupId, TOptional<float> Waited
 
 void AcTownBanners::Attach(UMeshComponent& Source, uint32 SetupId)
 {
-	UAcTownBannerFrameLoadComponent::Attach(Source, SetupId);
-	Bind(Source, SetupId);
+	if (!UAcTownBannerFrameLoadComponent::Attach(Source, SetupId))
+	{
+		Bind(Source, SetupId);
+	}
 }
 
 UAcTownBannerLoadComponent::UAcTownBannerLoadComponent()
@@ -190,7 +188,7 @@ void UAcTownBannerLoadComponent::TickComponent(float DeltaTime, ELevelTick TickT
 		return;
 	}
 	FSoftObjectPath Path;
-	if (FindBannerSlot(*Source, Path) == INDEX_NONE || !Path.ResolveObject())
+	if (AcTownBanners::FindBannerSlot(*Source, Path) == INDEX_NONE || !Path.ResolveObject())
 	{
 		UE_LOG(LogAcObjectMirror, Warning, TEXT("Town banner 0x%08X on %s: painting %s did not load; keeping the retail banner"),
 			SetupId, *GetNameSafe(GetOwner()), *Path.ToString());
@@ -198,8 +196,8 @@ void UAcTownBannerLoadComponent::TickComponent(float DeltaTime, ELevelTick TickT
 		return;
 	}
 	// Attach while the request still holds the painting; the banner's material holds it after. A slot
-	// still under a fade keeps this owner until the fade lets go; one the mirror has not wrapped by
-	// WeatherWaitSeconds binds dry rather than stay retail.
+	// still under a fade keeps this owner until the fade lets go; one the mirror is late to wrap
+	// binds dry rather than stay retail.
 	WaitedSeconds += DeltaTime;
 	Bind(*Source, SetupId, WaitedSeconds);
 	if (Source->ComponentHasTag(BoundTag)) { DestroyComponent(); }

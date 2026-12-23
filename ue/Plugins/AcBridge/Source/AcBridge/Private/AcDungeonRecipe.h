@@ -13,6 +13,40 @@
 class UMaterialInterface;
 class UStaticMesh;
 struct FProcMeshSection;
+struct FAcEnvCell;
+
+/** A rectangular bay. Upper bays must open down onto a matching lower bay. */
+USTRUCT()
+struct FAcDungeonFrameBay
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere)
+	int64 Shape = 0;
+
+	UPROPERTY(EditAnywhere)
+	int64 Wall = 0;
+
+	UPROPERTY(EditAnywhere)
+	int64 Deck = 0;
+
+	UPROPERTY(EditAnywhere)
+	bool bUpper = false;
+
+	/** A gallery floor and its flat lid must match across the horizontal portal. */
+	UPROPERTY(EditAnywhere)
+	bool bFlatRoof = false;
+
+	/** Low passages carry two exposed wall courses and their own ceiling. */
+	UPROPERTY(EditAnywhere)
+	int64 UpperWall = 0;
+
+	UPROPERTY(EditAnywhere)
+	int64 Roof = 0;
+
+	bool IsPassage() const { return Roof != 0; }
+	bool Matches(const FAcEnvCell& Cell) const;
+};
 
 /**
  * A recipe's inputs as the generator's workers read them: plain, immutable data copied from the
@@ -57,6 +91,18 @@ struct FAcDungeonRecipeKit
 	FString Name;
 	TSet<uint32> WallSurfaces;
 	FSoftObjectPath WallFinish;
+	TArray<FAcDungeonFrameBay> FrameBays;
+	FSoftObjectPath FrameMember;
+	FSoftObjectPath BrokenTimber;
+	FSoftObjectPath FrameFinish;
+	FSoftObjectPath BankFinish;
+	FSoftObjectPath PassageCorner;
+	FSoftObjectPath PassageDoorFrame;
+	FSoftObjectPath RetainingBoards;
+	FSoftObjectPath RampCleats;
+	FSoftObjectPath BankScree;
+	FSoftObjectPath GallerySpoil;
+	FSoftObjectPath EarthThreshold;
 	TSet<uint32> FloorSurfaces;
 	TSet<uint32> CeilingSurfaces;
 	TArray<FSoftObjectPath> CeilingPieces;
@@ -92,6 +138,42 @@ public:
 	FAcDungeonRecipeKit Kit() const;
 
 private:
+	/** Optional post-and-beam lining. The centred member runs along Z, with X facing the room. */
+	UPROPERTY(EditAnywhere)
+	TArray<FAcDungeonFrameBay> FrameBays;
+	UPROPERTY(EditAnywhere)
+	TSoftObjectPtr<UStaticMesh> FrameMember;
+	/** Mine timber with an intact seat at -Z and a splintered end at +Z. */
+	UPROPERTY(EditAnywhere)
+	TSoftObjectPtr<UStaticMesh> BrokenTimber;
+	/** Finish shared by generated and placed supports in fitted cells. */
+	UPROPERTY(EditAnywhere)
+	TSoftObjectPtr<UMaterialInterface> FrameFinish;
+	/** World-projected wall, floor and soffit finish for the framed bays only. */
+	UPROPERTY(EditAnywhere)
+	TSoftObjectPtr<UMaterialInterface> BankFinish;
+	/** Rounded outside turn. Local X and Y face into the two passage arms. */
+	UPROPERTY(EditAnywhere)
+	TSoftObjectPtr<UStaticMesh> PassageCorner;
+	/** Surround in the placed door frame setup's local coordinates. */
+	UPROPERTY(EditAnywhere)
+	TSoftObjectPtr<UStaticMesh> PassageDoorFrame;
+	/** Horizontal boards against a bank, origin at the wall foot, X into the passage. */
+	UPROPERTY(EditAnywhere)
+	TSoftObjectPtr<UStaticMesh> RetainingBoards;
+	/** Shallow cross timbers, centred on the walking plane with local Y downhill. */
+	UPROPERTY(EditAnywhere)
+	TSoftObjectPtr<UStaticMesh> RampCleats;
+	/** Two-metre patch of loose earth. X points into the cut, Z follows the floor normal. */
+	UPROPERTY(EditAnywhere)
+	TSoftObjectPtr<UStaticMesh> BankScree;
+	/** Shallow chips and slate spilled across gallery decks. */
+	UPROPERTY(EditAnywhere)
+	TSoftObjectPtr<UStaticMesh> GallerySpoil;
+	/** Mine dirt at a level Earthen opening. Local X points into the chamber. */
+	UPROPERTY(EditAnywhere)
+	TSoftObjectPtr<UStaticMesh> EarthThreshold;
+
 	/** Actual cell surface ids (the cell's Surfaces, not slot order) whose wall bases take the strips. */
 	UPROPERTY(EditAnywhere)
 	TArray<int64> WallSurfaces;

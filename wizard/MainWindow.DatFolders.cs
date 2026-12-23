@@ -192,7 +192,7 @@ public partial class MainWindow
         bool makeDefault = folders.All(folder => folder.Id != PlayerDatFolders.RetailId)
             && source == PlayerDatFolders.RetailWorldSource;
         string cache = PlayerLayout.CacheDirectory(Root);
-        RequireFreeSpace(Root, GeneratedAllowanceBytes);
+        DiskSpace.Require(Root, DiskSpace.InstallAllowanceBytes);
         if (!DatFolderSlots.IsPrepared(tools))
         {
             int code = await PrepareDefaultDatSlotAsync(tools, cache, previous, previous, ct);
@@ -373,7 +373,7 @@ public partial class MainWindow
         {
             throw new InvalidDataException("This folder has been removed.");
         }
-        RequireFreeSpace(Root, GeneratedAllowanceBytes);
+        DiskSpace.Require(Root, DiskSpace.InstallAllowanceBytes);
         bool makeDefault = PlayerDatFolders.Default(settings.DatFolders)?.Id == current.Id;
         await PrepareFolderContentAsync(tools, PlayerLayout.CacheDirectory(Root), current.Path, settings,
             makeDefault, cancellationToken);

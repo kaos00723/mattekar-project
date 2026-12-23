@@ -3,6 +3,9 @@
 #include "Containers/Array.h"
 #include "Containers/Set.h"
 #include "HAL/Platform.h"
+#include "Math/Transform.h"
+
+class UStaticMesh;
 
 /**
  * The parts whose World Art model may stand in for them inside a composite Setup (UAcAuthoredCompositeComponent).
@@ -22,11 +25,19 @@ namespace AcCompositePartArt
 		case 0x01004D43: // 02001BF5
 		case 0x01004D44: // 02001BF8
 		case 0x01004D45: // 02001BF6
+		// The herb sprig on the alchemist's table, beside retail flasks and a retail mortar.
+		case 0x01003693: // 020012A0
 			return true;
 		default:
 			return false;
 		}
 	}
+
+	/**
+	 * How Mesh sits in the part's own frame. Identity unless Mesh is a World Art model that has to be fitted to the
+	 * retail parts around it; the retail mesh a part falls back to is never moved.
+	 */
+	FTransform Fit(uint32 GfxId, const UStaticMesh& Mesh);
 
 	/**
 	 * Adds a placed model to Models once, and with a composite Setup the parts of it that are on the list: they

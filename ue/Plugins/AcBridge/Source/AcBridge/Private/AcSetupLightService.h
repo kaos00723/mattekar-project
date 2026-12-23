@@ -76,6 +76,8 @@ public:
 	 * follows its night schedule (#3010).
 	 */
 	void ApplyFixtureHousingTreatment(AActor* Actor, bool bActive);
+	/** The same for an actor whose own setup lights are enrolled as a fixture's, by whether they are lit now. */
+	void RefreshFixtureHousing(AActor& Actor);
 
 	/** Whether AttachSetupLights saw this actor as an outdoor placement (its bOutdoor). */
 	static bool IsOutdoorPlacement(const AActor& Actor);

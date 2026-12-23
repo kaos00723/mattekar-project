@@ -21,4 +21,7 @@ namespace AcWallArtAmbient
 	void RefreshOutdoorBanners(const UWorld& World);
 	/** Whether Select lit this as a crest banner in the open, on the native share its material then brings down. */
 	bool IsOutdoorBanner(const UPrimitiveComponent& Component);
+	/** AcDungeonAmbientChannels::SelectOccupant for a mirrored object's piece. A banner the server plants as a creature
+	 *  keeps the banner's share: the occupant share on top of it would darken the cloth twice. */
+	void SelectOccupant(UPrimitiveComponent& Component, bool bOccupant);
 }

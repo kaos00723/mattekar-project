@@ -7,6 +7,7 @@
 #include "AcMapModel.h"
 #include "AcMapSurface.h"
 #include "AcMapWindow.h"
+#include "AcTestScratch.h"
 #include "AcUiModelTestAccess.h"
 #include "AcUiWindowManager.h"
 #include "Kit/AcUiButton.h"
@@ -33,7 +34,7 @@ namespace AcMapWindowTests
 	struct FOpenMap
 	{
 		FHudLayoutTestViewport Viewport;
-		FString ScratchDir = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("MapWindowTests"),
+		FString ScratchDir = FPaths::Combine(AcTestScratch::Dir(), TEXT("MapWindowTests"),
 			FGuid::NewGuid().ToString());
 		UMattekarMapSubsystem* Map = nullptr;
 		UAcUiWindowManager* WindowManager = nullptr;

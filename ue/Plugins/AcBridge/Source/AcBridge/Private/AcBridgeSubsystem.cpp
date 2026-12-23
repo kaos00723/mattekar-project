@@ -288,8 +288,6 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	// The window dusk curve uses UAcLightingController's previous-frame sun height.
 	// The gradual fade tolerates this one-frame delay (ADR 0010).
 	Domains.Add(NewObject<UAcWinterFestiveDomain>(this));
-	// #4719: the far terrain reads the streamer's terrain record and draws past its window.
-	Domains.Add(NewObject<UAcFarTerrainDomain>(this));
 	// #8413: the accessibility terrain highlights read the streamer's terrain record and its origin rebase.
 	Domains.Add(NewObject<UAcTerrainHighlightDomain>(this));
 	// #2892 P2: the character autopilot steers from this frame's player pose (after the streamer's
@@ -326,6 +324,10 @@ void UAcBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	// follows SurfaceResponse in the accepted environment suffix. Until ADR 0028 installs a
 	// prepared candidate it is a bounded no-op and owns no artifact discovery or settings.
 	Domains.Add(NewObject<UAcBiomeDressingDomain>(this));
+	// #4719 / #8996: the far terrain reads the streamer's terrain record, this frame's weather fog,
+	// and regional ground visibility deferral (updated by BiomeDressing above) so near/far handoffs
+	// stay atomic across both approach and retreat.
+	Domains.Add(NewObject<UAcFarTerrainDomain>(this));
 	// ADR 0031 P2A: dormant water staging follows BiomeDressing and consumes only
 	// already-realized exterior landblocks. It creates no component or terrain ownership change.
 	Domains.Add(NewObject<UAcWaterDomain>(this));

@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcTownWearArtifact.h"
 #include "AcBiomeArtifactBinary.h"
+#include "AcTestScratch.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
@@ -112,7 +113,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcTownWearTierTest, "AcBridge.Biome.TownWear.T
 bool FAcTownWearTierTest::RunTest(const FString&)
 {
 	using namespace AcTownWearTestPrivate;
-	const FString Root = FPaths::ConvertRelativePathToFull(FPaths::AutomationTransientDir() / TEXT("TownWearTier"));
+	const FString Root = FPaths::ConvertRelativePathToFull(AcTestScratch::Dir() / TEXT("TownWearTier"));
 	IFileManager::Get().DeleteDirectory(*Root, false, true);
 	FString Error;
 	TestFalse(TEXT("no tier opens nothing"), FAcTownWearArtifact::OpenTier(Root, Error).IsValid());

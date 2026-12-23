@@ -26,7 +26,7 @@ const AcCore::FPublicWeenieDesc* FAcNativeSessionWorker::FindSelectionDescriptio
 	return nullptr;
 }
 
-void FAcNativeSessionWorker::SetSelection(uint32 ObjectId)
+void FAcNativeSessionWorker::SetSelection(uint32 ObjectId, bool bFromPlugin)
 {
 	FScopeLock Lock(&UpdateMutex);
 	if (Update.Phase != EAcNativeSessionPhase::InWorld || bCloseRequested.load())
@@ -39,7 +39,7 @@ void FAcNativeSessionWorker::SetSelection(uint32 ObjectId)
 	}
 	bCombatAutoTargetPending = false;
 	bEarlyAutoTargetPending = false;
-	if (ChangeSelectionLocked(ObjectId))
+	if (ChangeSelectionLocked(ObjectId) && !bFromPlugin)
 	{
 		GameplayCommands.NotePlayerCommand();
 	}

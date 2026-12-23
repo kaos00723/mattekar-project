@@ -65,6 +65,11 @@ uint64 UAcWorldStreamer::GetTerrainSourceStamp(uint32 LandblockWord) const
 	return UsesDatOutdoorTerrain(LandblockWord) ? State().WorldDatOverlayGeneration : 0;
 }
 
+uint64 UAcWorldStreamer::GetTerrainSourceRevision() const
+{
+	return State().TerrainSourceRevision;
+}
+
 bool UAcWorldStreamer::CanRenderOutdoorTerrain(uint32 Word)
 {
 	PrepareDatOutdoorBlock(Word);
@@ -145,6 +150,7 @@ void UAcWorldStreamer::PrepareDatOutdoorBlock(uint32 Word)
 			Word, Block.Terrain.IsSet(), Block.Placements.Num());
 	}
 	State().DatOutdoorBlocks.Add(Word, MoveTemp(Block));
+	++State().TerrainSourceRevision;
 }
 
 void UAcWorldStreamer::RetireDatTerrain(uint32 Word)
@@ -231,8 +237,11 @@ void UAcWorldStreamer::ClearDatOutdoorCache()
 		State().SceneDistinctModels.Remove(Block.Key);
 	}
 	State().DatOutdoorBlocks.Reset();
+	++State().TerrainSourceRevision;
 	State().DatOutdoorMeshes.Reset();
 	State().CheckedDatOutdoorBlocks.Reset();
+	State().RoomsSeenFromOutside.Reset();
+	State().StreamSteadyKey = {};
 	State().LoggedDatOutdoorBlocks.Reset();
 	State().DatOutdoorHeightTable.Reset();
 	State().DatOutdoorTiles.Reset();
@@ -258,9 +267,11 @@ void UAcWorldStreamer::RefreshDatOutdoorOverlay(const AcCore::FDatOverlayChanges
 	}
 	for (uint32 Word : Changed)
 	{
+		ForgetRoomsSeenFromOutside(Word);
 		if (State().CheckedDatOutdoorBlocks.Remove(Word) || State().TerrainActors.Contains(Word) || State().SceneActors.Contains(Word))
 		{
 			State().DatOutdoorBlocks.Remove(Word);
+			++State().TerrainSourceRevision;
 			RetireDatOutdoorBlock(Word);
 		}
 	}

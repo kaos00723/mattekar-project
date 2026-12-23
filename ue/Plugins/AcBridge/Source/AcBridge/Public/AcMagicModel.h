@@ -143,6 +143,8 @@ public:
 	/**
 	 * ADR 0046 P3-14c: the catalog definition for SpellId -- a learned spell, an active effect's, or
 	 * one an appraised item names -- or null. Points into the model: valid until its next snapshot.
+	 * The native session resolves any spell of the DAT's table here (SpellSource), so an item's spells keep
+	 * their names whatever else is appraised (#9325); only the bridge lists an item's spells in the snapshot.
 	 */
 	const FAcMagicSpellValue* FindSpell(int64 SpellId) const;
 	/** The player's active effects of SpellId (a spell can be layered), in snapshot order. */
@@ -182,6 +184,9 @@ private:
 	void RebaseEffectCountdowns(double AgeSeconds);
 	void SetDisplayEffectDurations(bool bDisplay);
 	void SetUnavailable(const FString& Message);
+	/** Where FindSpell looks up a spell the snapshot does not list: the domain's, or none. */
+	using FSpellSource = TFunction<bool(int64 SpellId, FAcMagicSpellValue& Out)>;
+	void SetSpellSource(FSpellSource Source) { SpellSource = MoveTemp(Source); }
 
 	UPROPERTY(Transient) bool bConnected = false;
 	UPROPERTY(Transient) bool bValid = false;
@@ -194,6 +199,9 @@ private:
 	UPROPERTY(Transient) TArray<FAcMagicEffectValue> Effects;
 	/** SpellId -> index into Spells. */
 	TMap<int64, int32> SpellIndex;
+	FSpellSource SpellSource;
+	/** What SpellSource answered, by id: only spells someone looked up, so never more than the DAT's table holds. */
+	mutable TMap<int64, TUniquePtr<FAcMagicSpellValue>> SourcedSpells;
 	TArray<int32> SpellbookOrder;
 	double ObservedSeconds = 0.0;
 	bool bLastChangeCatalogOnly = false;

@@ -8,6 +8,7 @@
 #include "Math/Vector.h"
 
 class USceneComponent;
+class UStaticMesh;
 
 /**
  * Cursor-ray object picking rules, kept free of the world so they are testable: the ray tests
@@ -36,6 +37,12 @@ namespace AcWorldPick
 	 */
 	bool IsPickEffect(const USceneComponent& Component);
 
+	/**
+	 * The mesh's own local box, without the clearance its bounds carry so wind sway is not culled. That clearance
+	 * is empty air: a swaying fern's is far wider than the fern, and took clicks meant for the wall beside it.
+	 */
+	FBox DrawnBounds(const UStaticMesh& Mesh);
+
 	/** A box in world space: Rotation and Center place it, Extent is its world-unit half size. */
 	struct FPickBox
 	{
@@ -50,6 +57,14 @@ namespace AcWorldPick
 
 	/** Distance along the ray to where it enters Box (0 when Origin is inside); false on a miss. */
 	bool IntersectRayBox(const FVector& Origin, const FVector& Direction, const FPickBox& Box,
+		double& OutT);
+
+	/**
+	 * Distance along the ray to a box that stands in for finer geometry: where the ray enters it or, from inside,
+	 * where it leaves. An eye inside the box is not touching the object, so whatever the ray meets before the far
+	 * side is nearer (#9344).
+	 */
+	bool IntersectRayBounds(const FVector& Origin, const FVector& Direction, const FPickBox& Box,
 		double& OutT);
 
 	/**

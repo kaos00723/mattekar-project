@@ -1,5 +1,6 @@
 #include "AcDungeonExplorationStore.h"
 #include "AcDungeonMap.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -278,7 +279,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcDungeonExplorationSaveTest, "Mattekar.Dungeo
 bool FAcDungeonExplorationSaveTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	const FString Directory = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("DungeonExploration"),
+	const FString Directory = FPaths::Combine(AcTestScratch::Dir(), TEXT("DungeonExploration"),
 		FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Directory, false, true); };
 	const FString Path = FPaths::Combine(Directory, TEXT("50000047.json"));

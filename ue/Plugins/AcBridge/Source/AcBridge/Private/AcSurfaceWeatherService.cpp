@@ -232,6 +232,10 @@ UMaterialInstanceDynamic* UAcSurfaceWeatherService::BindAuthoredSurfaceWeather(U
 		Authored->GetScalarParameterValue(TEXT("SurfaceResponseStrength"), AuthoredStrength);
 		MID->SetScalarParameterValue(TEXT("SurfaceResponseStrength"),
 			Key.ResponseClass / 255.0f * AuthoredStrength);
+		// Snow lies in the pattern the original's does: in the world on a standing surface, along the UVs on a moving one.
+		float SnowWorldProjection = 0.0f;
+		NativeWrapper->GetScalarParameterValue(TEXT("SurfaceSnowWorldProjection"), SnowWorldProjection);
+		MID->SetScalarParameterValue(TEXT("SurfaceSnowWorldProjection"), SnowWorldProjection);
 		Streamer.BindSurfaceCoverage(*MID, Key.LandblockWord);
 		if (CarriesExteriorGate(Authored))
 		{

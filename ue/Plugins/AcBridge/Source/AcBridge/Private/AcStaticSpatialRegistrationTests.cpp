@@ -1,3 +1,4 @@
+#include "AcSeasonDomain.h"
 #include "AcSurfaceResponseDomain.h"
 #include "AcWorldStreamer.h"
 #include "AcWorldStreamerState.h"
@@ -367,6 +368,67 @@ bool FAcStaticSnowBindingDeltaTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("bare ground clears the old snow either way"), Binding->History, 0.0f);
 	}
 	TestEqual(TEXT("the budget holds one of the two"), Crowded->ActiveStaticSpatialGroupKeys.Num(), 1);
+
+	// In Winter both rest under the season's cover, and the one left out still follows deeper live snow.
+	Crowded->Season = NewObject<UAcSeasonDomain>();
+	FAcSeasonInputs Winter;
+	Winter.Setting = EAcSeason::Winter;
+	Winter.bAvailable = true;
+	Winter.bRemasteredWorldArt = true;
+	Crowded->Season->PublishInputsForTesting(Winter);
+	for (UStaticMeshComponent* Neighbour : Neighbours)
+	{
+		CrowdedStreamer->SetStaticSurfaceSnowRestingFloor(*Neighbour, 0.7f);
+	}
+	for (const float LiveDepth : {0.0f, 1.0f})
+	{
+		Crowded->SnowCoverDepth = LiveDepth;
+		Crowded->UpdateStaticSnowHistory();
+		for (const UStaticMeshComponent* Neighbour : Neighbours)
+		{
+			const FAcStaticSnowBinding* Binding = CrowdedStreamer->StaticSnow->FindBindingForComponent(*Neighbour);
+			if (!TestNotNull(TEXT("the neighbour is still bound"), Binding)) { continue; }
+			const bool bAdmitted = Crowded->ActiveStaticSpatialGroupKeys.Contains(Binding->StableGroupKey);
+			TestEqual(TEXT("a resting placement shows a value"), Binding->Mode, uint8{2});
+			TestEqual(TEXT("it shows the winter's cover or deeper snow"), Binding->History,
+				!bAdmitted && LiveDepth > 0.0f ? 1.0f : 0.7f);
+		}
+	}
+
+	// A placement that streams out and back in wears its settled snow again, though its history did not change.
+	UAcWorldStreamer* ReturnStreamer = NewObject<UAcWorldStreamer>();
+	UAcSurfaceResponseDomain* Returning = NewObject<UAcSurfaceResponseDomain>();
+	Returning->Streamer = ReturnStreamer;
+	Returning->Assets = NewObject<UAcAssetLibrary>();
+	UAcSurfaceResponseDomain::FAcStaticSnowHistory Settled;
+	Settled.DepthM = 1.0f;
+	Returning->StaticSnowHistory.Add(UAcWorldStreamer::StaticSnowKey(0x5555, 1), Settled);
+	for (uint64 Visit = 1; Visit <= 2; ++Visit)
+	{
+		UStaticMeshComponent* Placed = NewObject<UStaticMeshComponent>(ReturnStreamer);
+		FAcStaticSnowBinding Binding;
+		Binding.Component = Placed;
+		Binding.MaterialInstances.Add(UMaterialInstanceDynamic::Create(
+			UMaterial::GetDefaultMaterial(MD_Surface), ReturnStreamer));
+		Binding.StableGroupKey = UAcWorldStreamer::StaticSnowKey(0x5555, 1);
+		Binding.StreamGeneration = Visit;
+		Binding.GroupPlacementCount = 1;
+		Binding.SpatialKind = EAcStaticSnowSpatialKindV1::HismGroup;
+		ReturnStreamer->AddStaticSnowBinding(0x5555, 1, MoveTemp(Binding));
+		Returning->EnvironmentSpatialService.BeginFrame(7, Visit, true);
+		Returning->UpdateStaticSnowHistory();
+		if (const FAcStaticSnowBinding* Bound = ReturnStreamer->StaticSnow->FindBindingForComponent(*Placed))
+		{
+			TestEqual(TEXT("each visit follows the placement's own history"), Bound->Mode, uint8{2});
+			TestEqual(TEXT("each visit shows the settled snow"), Bound->History, 1.0f);
+		}
+		else
+		{
+			AddError(TEXT("the returning placement is not bound"));
+		}
+		ReturnStreamer->RemoveStaticSnowBindings(0x5555, EAcStaticSnowSpatialKindV1::HismGroup);
+		Returning->RefreshStaticSnowBindings();
+	}
 	return true;
 }
 

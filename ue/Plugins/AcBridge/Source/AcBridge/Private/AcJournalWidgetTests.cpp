@@ -1,4 +1,5 @@
 #include "AcJournalWidget.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -344,7 +345,7 @@ bool FAcJournalWidgetTimerCommitTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	const FString Scratch = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("JournalTimerCommit"));
+	const FString Scratch = FPaths::Combine(AcTestScratch::Dir(), TEXT("JournalTimerCommit"));
 	ON_SCOPE_EXIT
 	{
 		Open.Journal->RemoveFromParent();
@@ -942,7 +943,7 @@ bool FAcUiSettleJournalTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	const FString Scratch = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("JournalSettle"));
+	const FString Scratch = FPaths::Combine(AcTestScratch::Dir(), TEXT("JournalSettle"));
 	ON_SCOPE_EXIT
 	{
 		Open.Journal->RemoveFromParent();

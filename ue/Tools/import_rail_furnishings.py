@@ -127,6 +127,14 @@ def post_finish(node, bindings, stitches):
     return (art.trees.SOURCE.with_name('RailFurnishings') / 'post.hlsl').read_text(encoding='ascii')
 
 
+def old_brass(node, bindings, source):
+    """The rods of the tapestries and the Sanamar pole share the skin of the society posts."""
+    skin = node(unreal.MaterialExpressionTextureObject)
+    quiet(skin, 'texture', unreal.load_asset('/Game/Mattekar/Rendition/WorldArt/TornHangings/T_OldBrass'))
+    bindings['OldBrass'] = skin
+    return '\nconst float BrassCode = 9;\n' + (source / 'brass.hlsl').read_text(encoding='ascii')
+
+
 def pennant_material(root, source):
     paint = import_map(root, source, 'T_Pennants', unreal.TextureCompressionSettings.TC_BC7, True)
     relief = import_map(root, source, 'T_PennantRelief', unreal.TextureCompressionSettings.TC_BC7)
@@ -165,14 +173,13 @@ def build():
     atlas.set_editor_property('never_stream', True)
     if not unreal.EditorAssetLibrary.save_loaded_asset(atlas, only_if_is_dirty=False):
         raise RuntimeError('Cannot save the rail device atlas')
-    # Field 4 of the sheet is the gold leaf of the tapestries' rods and the Sanamar pole.
-    gilt = '\nconst float GiltField = 4;\n' + (source / 'gilt.hlsl').read_text(encoding='ascii')
-    finish = (source / 'picture.hlsl').read_text(encoding='ascii') + gilt
+    picture = (source / 'picture.hlsl').read_text(encoding='ascii')
     fixed = art.material(root, shader, devices=atlas, metal=True,
-                         finish=lambda node, bindings: finish)
+                         finish=lambda node, bindings: picture + old_brass(node, bindings, source))
     stitches = import_map(root, source, 'T_SanamarStitch', unreal.TextureCompressionSettings.TC_MASKS)
     flags = art.material(root, shader, devices=atlas, master='M_RailFlags', motion=flag_motion_and_sky, metal=True,
-                         finish=lambda node, bindings: post_finish(node, bindings, stitches) + gilt)
+                         finish=lambda node, bindings: post_finish(node, bindings, stitches)
+                         + old_brass(node, bindings, source))
     solid = art.material(root, source / 'relic.hlsl', master='M_RailRelics')
     for asset in dict.fromkeys(art.trees.RAIL_FURNISHINGS.values()):
         if asset.startswith('wind-'):

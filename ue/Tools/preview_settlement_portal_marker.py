@@ -62,7 +62,7 @@ def bronze_material():
             if not (editing.connect_material_expressions(source, output, relay, '')
                     and editing.connect_material_property(relay, '', prop)):
                 raise RuntimeError('Cannot preserve bronze dry output ' + output)
-        weather.compose_exterior(result, {'response': weather.IRON})
+        weather.compose_exterior(result, {'response': weather.IRON, 'allow_snow': True})
     errors = unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(result)
     if errors:
         raise RuntimeError('Bronze material failed: ' + str(errors))

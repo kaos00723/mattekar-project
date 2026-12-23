@@ -10,6 +10,7 @@
 #include "AcRetainedPartPresentation.h"
 #include "AcRetainedPartAnimInstance.h"
 #include "AcCrowdTuning.h"
+#include "AcHoldPacing.h"
 #include "AcLowerBodySplit.h"
 #include "AcNativeServerPath.h"
 #include "AcCharacterPresentationParticipants.h"
@@ -25,6 +26,7 @@
 #include "AcRuntimeContentCacheDomain.h"
 #include "AcRuntimeSkeletalCacheDomain.h"
 #include "AcRuntimeAnimSequence.h"
+#include "AcTeleportGate.h"
 #include "Util/AcManifest.h"
 #include "Engine/SkeletalMesh.h"
 #include "Misc/CommandLine.h"
@@ -58,6 +60,14 @@
 // frame index, so the position in the baked sequence is frame / this fps. MUST match the datpipe
 // constant (hand-mirrored, like RuntimeSkeletalMotionKey).
 static constexpr float AcRuntimeAuthoritativeAnimFps = 30.0f;
+
+// A change of clothes keeps the previous outfit at most this long while the new one is built (#9280); a part that is
+// still loading after that shows the Classic body in the new clothes.
+static constexpr double AcOutfitHoldSeconds = 2.0;
+
+// A character new in view stays unseen at most this long while a worker puts its first outfit together (#9372), a few
+// frames as a rule; it would otherwise flash its Classic body first. After that it shows the Classic body.
+static constexpr double AcOutfitAwaitSeconds = 0.25;
 
 static TAutoConsoleVariable<int32> CVarCharacterPoseRate(
 	TEXT("ac.CharacterPoseRate"), 1,
@@ -118,6 +128,26 @@ bool UAcCharacterPresentationDomain::IsPoseDue(uint32 ObjectId, const ASkeletalM
 	return AcCharacterLod::IsPoseDue(GFrameCounter, ObjectId, AcCharacterLod::PoseInterval(Level, bDrawnLately));
 }
 
+// The engine drops a bone update while the mesh was not drawn in the last second
+// (USkinnedMeshComponent::SendRenderDynamicData_Concurrent; never in the editor, PIE included), and a rig this domain
+// poses never refreshes itself (bNoSkeletonUpdate). So a motion that finished undrawn stayed drawn part way (#9337).
+static void AcNotePoseSend(const USkeletalMeshComponent& Component, FAcActorMirrorState& State)
+{
+	State.bPoseSendDropped = !GIsEditor && !Component.bRecentlyRendered &&
+		Component.VisibilityBasedAnimTickOption != EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+}
+
+/** Once the pose rests, sends it if it was dropped: one send per motion, none while an undrawn rig still moves. */
+static void AcSendRestingPose(USkeletalMeshComponent& Component, FAcActorMirrorState& State)
+{
+	if (State.bPoseSendDropped)
+	{
+		State.bPoseSendDropped = false;
+		// The engine's public way to force the next bone update; the unseen jump to this pose must not blur either.
+		Component.ClearMotionVector();
+	}
+}
+
 // A missing single-node instance cannot accept a playback rate.
 /** #7283 (b): how long a creature on the server's path fades from its old clip into a new one. */
 
@@ -164,6 +194,36 @@ void UAcCharacterPresentationDomain::ApplyCommittedCharacterRigSteady(
 	TGuardValue<uint32> PresentingFlags(PresentingObjectFlags, Object.flags);
 	TGuardValue<uint32> PresentingClass(PresentingWeenieClassId, Object.weenie_class_id);
 	TGuardValue<bool> PoseDue(bPresentingPoseDue, IsPoseDue(Object.object_id, Actor));
+	USkeletalMesh* Drawn = Actor.GetSkeletalMeshComponent() ? Actor.GetSkeletalMeshComponent()->GetSkeletalMeshAsset() : nullptr;
+	const double Now = FPlatformTime::Seconds();
+	const bool bMayHold = Drawn && FindRestoredOutfit(*Drawn) &&
+		(State.OutfitHeldSinceSeconds == 0.0 || Now - State.OutfitHeldSinceSeconds < AcOutfitHoldSeconds);
+	TGuardValue<USkeletalMesh*> HeldOutfit(PresentingHeldOutfit, bMayHold ? Drawn : nullptr);
+	TGuardValue<bool> PresentedHeld(bPresentedHeldOutfit, false);
+	TGuardValue<bool> OutfitBuilding(bPresentingOutfitBuilding, false);
+	ON_SCOPE_EXIT
+	{
+		// The build may have finished between two asks this frame, so go by what the actor draws in the end.
+		const USkeletalMeshComponent* Component = Actor.GetSkeletalMeshComponent();
+		const bool bHeld = bPresentedHeldOutfit && Component && Component->GetSkeletalMeshAsset() == PresentingHeldOutfit;
+		State.OutfitHeldSinceSeconds = !bHeld ? 0.0
+			: State.OutfitHeldSinceSeconds != 0.0 ? State.OutfitHeldSinceSeconds : Now;
+		const USkeletalMesh* Presented = Component ? Component->GetSkeletalMeshAsset() : nullptr;
+		const bool bAwaits = State.BodyPresentedFrame == 0 && bPresentingOutfitBuilding && Presented && !FindRestoredOutfit(*Presented) &&
+			(State.OutfitAwaitedSinceSeconds == 0.0 || Now - State.OutfitAwaitedSinceSeconds < AcOutfitAwaitSeconds);
+		if (!bAwaits && State.OutfitAwaitedSinceSeconds != 0.0)
+		{
+			UE_LOG(LogAcCharacter, Verbose, TEXT("new character setup 0x%08X shown %.0f ms after it appeared, %s its outfit"),
+				Object.setup_id, (Now - State.OutfitAwaitedSinceSeconds) * 1000.0,
+				Presented && FindRestoredOutfit(*Presented) ? TEXT("in") : TEXT("still without"));
+		}
+		State.OutfitAwaitedSinceSeconds = !bAwaits ? 0.0
+			: State.OutfitAwaitedSinceSeconds != 0.0 ? State.OutfitAwaitedSinceSeconds : Now;
+		if (State.BodyPresentedFrame == 0 && Presented && !bAwaits)
+		{
+			State.BodyPresentedFrame = GFrameCounter;
+		}
+	};
 	// An authoritative rig is posed here: ApplyAuthoritativeRuntimeRig refreshes its bones when the
 	// retail cursor moves and HoldRuntimeRig keeps them. Its clock is stopped, so the component's
 	// own tick would only re-evaluate the same pose every frame (#3816). Re-derived on every exit,
@@ -425,6 +485,7 @@ bool UAcCharacterPresentationDomain::ApplyAuthoritativeRuntimeRig(
 		State.AuthoritativePositionedFrame.GetValue() == PositionedFrame && !bPartsChanged)
 	{
 		++ProfileAuthoritativeHeld;
+		AcSendRestingPose(*Component, State);
 	}
 	else if (!bPresentingPoseDue && !bPresentingReviewClip && State.AuthoritativePositionedFrame.IsSet())
 	{
@@ -451,6 +512,7 @@ bool UAcCharacterPresentationDomain::ApplyAuthoritativeRuntimeRig(
 		// presentation call site), so pose the runtime rig here at the positioned frame.
 		Component->TickAnimation(0.0f, false);
 		Component->RefreshBoneTransforms();
+		AcNotePoseSend(*Component, State);
 		State.AuthoritativePositionedFrame = PositionedFrame;
 	}
 	State.bUsingAuthoritativePlayback = true;
@@ -460,7 +522,12 @@ bool UAcCharacterPresentationDomain::ApplyAuthoritativeRuntimeRig(
 	return true;
 }
 
-void UAcCharacterPresentationDomain::MaintainRuntimeRigComposition(
+// While the opaque portal tunnel covers the world, composing characters may take this much of a frame. A town's crowd
+// arrives in the hold's first frames; composing it all as it came took 10-20 ms of each, a visible stutter as the tunnel
+// opened (#9240). Once the tunnel starts to give way, on time or at the hold's limit, whatever is left composes at once.
+static constexpr double AcHoldComposeBudgetSeconds = 0.003;
+
+bool UAcCharacterPresentationDomain::MaintainRuntimeRigComposition(
 	FAcActorMirrorState& State, AActor* Actor, uint32 SetupId,
 	const TArray<int32>* SwapIndices, const TArray<int32>* OverrideIndices,
 	const TArray<int32>* ShiftIndices, const AcBridgeFrame* Frame, const TArray<uint32>& PalHashes,
@@ -478,6 +545,13 @@ void UAcCharacterPresentationDomain::MaintainRuntimeRigComposition(
 		{
 			Leader->SetVisibility(true, /*bPropagateToChildren=*/false);
 		}
+	}
+
+	// The previous outfit is still drawn while the new one is built (#9280): keep its own colours too. The new mesh moves
+	// the signature below, so it composes in the frame it appears. So does a new character still unseen (#9372).
+	if (State.OutfitHeldSinceSeconds != 0.0 || State.OutfitAwaitedSinceSeconds != 0.0)
+	{
+		return false;
 	}
 
 	// Recover the applied rig-cache key from the mesh sentinel. The trailing hex field is the FindCompose
@@ -562,7 +636,23 @@ void UAcCharacterPresentationDomain::MaintainRuntimeRigComposition(
 			return RuntimeContentCache != nullptr &&
 				RuntimeContentCache->IsRequestPending(static_cast<uint32>(Key >> 32), static_cast<uint32>(Key));
 		});
-	if (bInputsMoved || bRetryIncomplete)
+	const bool bCompose = bInputsMoved || bRetryIncomplete;
+	const bool bPaced = bCompose && TeleportGate && TeleportGate->IsHoldingPortalSpaceVisual();
+	if (bPaced && HoldComposeSpentSeconds >=
+		AcHoldPacing::ScaleSeconds(AcHoldComposeBudgetSeconds, TeleportGate->GetHoldBudgetScale()))
+	{
+		// Nothing is recorded, so the next frame finds the same work to do.
+		return false;
+	}
+	const double ComposeStartSeconds = bPaced ? FPlatformTime::Seconds() : 0.0;
+	ON_SCOPE_EXIT
+	{
+		if (bPaced)
+		{
+			HoldComposeSpentSeconds += FPlatformTime::Seconds() - ComposeStartSeconds;
+		}
+	};
+	if (bCompose)
 	{
 		++ProfileComposeApplies;
 		FRuntimeComposeAwait Await;
@@ -608,6 +698,7 @@ void UAcCharacterPresentationDomain::MaintainRuntimeRigComposition(
 		if (!bPaletteTruncatedForObject)
 		{
 			const FAcCharacterTextureRemaps Remaps(*Frame, OverrideIndices, PartTextureChanges);
+			AcDomainProfile::FStep Step(TEXT("colour measure"));
 			State.RuntimeSlotPalettes = CaptureRuntimeSlotPalettes(SetupId, RuntimeMotionKey, Remaps, ShiftIndices, *Frame);
 			State.RuntimePaletteTexels = State.RuntimeSlotPalettes.IsValid()
 				? ComputeRuntimePaletteTexels(*State.RuntimeSlotPalettes) : TOptional<TMap<uint16,FLinearColor>>();
@@ -615,6 +706,7 @@ void UAcCharacterPresentationDomain::MaintainRuntimeRigComposition(
 			State.RuntimeColorRevision = NextRuntimeColorRevision++;
 		}
 	}
+	return true;
 }
 
 bool UAcCharacterPresentationDomain::HoldRuntimeRig(
@@ -660,6 +752,11 @@ bool UAcCharacterPresentationDomain::HoldRuntimeRig(
 	{
 		Component->TickAnimation(0.0f, false);
 		Component->RefreshBoneTransforms();
+		AcNotePoseSend(*Component, State);
+	}
+	else
+	{
+		AcSendRestingPose(*Component, State);
 	}
 	State.bRuntimeSkeletalRig = true;
 	return true;

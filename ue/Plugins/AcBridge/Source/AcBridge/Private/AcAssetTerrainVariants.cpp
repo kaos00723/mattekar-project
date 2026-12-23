@@ -4,7 +4,7 @@
 #include "StaticParameterSet.h"
 
 static void LoadRegionVariants(UMaterialInterface* SplatMaterial, const TCHAR* Region,
-bool bTundraEnabled, TArray<TObjectPtr<UMaterialInterface>>& Variants)
+bool bRegionalLayers, TArray<TObjectPtr<UMaterialInterface>>& Variants)
 {
 Variants.Reset();
 if (!SplatMaterial) { return; }
@@ -27,13 +27,15 @@ for (int32 Tier = 0; Tier < UE_ARRAY_COUNT(Tiers); ++Tier)
 					return Parameter.bOverride && Parameter.Value == Expected;
 				}
 			}
-			// Tundra is optional in base-content builds. NoVolcanic remains valid
-			// without that gate; Common must still explicitly disable it. Other
-			// missing switches (including quality) always invalidate the variant.
-			return Name == FName(TEXT("TundraCompositionEnabled")) && Expected;
+			// Tundra and obsidian are optional in base-content builds, so a variant may lack either
+			// gate. A Common variant that lacks one still draws right: the layer stays compiled in, as
+			// it is in the fallback. Other missing switches (including quality) invalidate the variant.
+			return Name == FName(TEXT("TundraCompositionEnabled")) ||
+				Name == FName(TEXT("ObsidianLayerEnabled"));
 		};
 		bValid = HasSwitch(TEXT("VolcanicLayerEnabled"), false) &&
-			HasSwitch(TEXT("TundraCompositionEnabled"), bTundraEnabled) &&
+			HasSwitch(TEXT("TundraCompositionEnabled"), bRegionalLayers) &&
+			HasSwitch(TEXT("ObsidianLayerEnabled"), bRegionalLayers) &&
 			HasSwitch(TEXT("SurfaceTierEnabled"), Tier > 0) &&
 			HasSwitch(TEXT("SurfaceTierHigh"), Tier >= 2);
 	}

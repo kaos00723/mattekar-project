@@ -1,6 +1,7 @@
 #include "AcUiPanelRegistry.h"
 #include "AcUiCommand.h"
 #include "AcInputActionCatalog.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -211,7 +212,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcUiProfileStatusTest,
 bool FAcUiProfileStatusTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("UiProfileStatus"),
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("UiProfileStatus"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root, false, true); };
 	FAcLocalAccountScope Scope;

@@ -15,6 +15,7 @@ class FAcTundraStream final
 {
 public:
 	bool Open();
+	bool IsPending(uint32 Word) const;
 	void Clear(UAcRegionalScenerySubsystem& Owner);
 	void Update(UAcRegionalScenerySubsystem& Owner, const TSet<uint32>& Resident);
 

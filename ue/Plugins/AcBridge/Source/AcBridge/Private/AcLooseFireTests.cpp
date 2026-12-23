@@ -169,7 +169,7 @@ bool FAcLooseFireTest::RunTest(const FString& Parameters)
 		UStaticMeshComponent* Stone = NewObject<UStaticMeshComponent>(Guardian->GetOwner());
 		Stone->SetupAttachment(Guardian->Fireplace.Get());
 		Stone->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,
-			TEXT("/Game/Mattekar/Rendition/WorldArt/CragstoneStructures/GuardianPillars/SM_guardian.SM_guardian")));
+			TEXT("/Game/Mattekar/Rendition/WorldArt/CragstoneStructures/Guardian/SM_pillar.SM_pillar")));
 		Stone->ComponentTags.Add(TEXT("CragstoneAuthored"));
 		Stone->RegisterComponent();
 		TestTrue(TEXT("saved stepped stone admits the beacon"), Guardian->IsHostDrawn(*Guardian->Fireplace));

@@ -13,10 +13,12 @@
 #include "ImageUtils.h"
 #include "Layout/WidgetPath.h"
 #include "Misc/Paths.h"
+#include "PipelineStateCache.h"
 #include "RHIResources.h"
 #include "Rendering/SlateRenderer.h"
 #include "Slate/SceneViewport.h"
 #include "UnrealClient.h"
+#include "Util/AcConsoleVariableOverride.h"
 #include "Widgets/SViewport.h"
 #include "Widgets/SWindow.h"
 
@@ -73,8 +75,28 @@ namespace AcScreenshot
 		return Sanitized;
 	}
 
+	int32 CountPendingPipelines()
+	{
+		return PipelineStateCache::IsPSOPrecachingEnabled() ? static_cast<int32>(PipelineStateCache::NumActivePrecacheRequests()) : 0;
+	}
+
+	FString DescribePendingPipelines(const int32 Count)
+	{
+		return Count > 0 ? FString::Printf(TEXT("pipelines_pending: %d still compiling, so objects may be missing or wear "
+			"the default material; not the finished scene"), Count) : FString();
+	}
+
+	static void WarnIfPipelinesPending()
+	{
+		if (const int32 Count = CountPendingPipelines())
+		{
+			UE_LOG(LogAcBridge, Warning, TEXT("capture taken with %s"), *DescribePendingPipelines(Count));
+		}
+	}
+
 	FString Request(const FMode& Mode, const FString& FileStem)
 	{
+		WarnIfPipelinesPending();
 		FScreenshotRequest::RequestScreenshot(FileStem, Mode.bShowUI, /*bAddFilenameSuffix*/ false,
 			/*bHdrScreenshot*/ false, FIntRect(), Mode.bRestrictToGameViewport);
 		return FScreenshotRequest::GetFilename();
@@ -215,7 +237,9 @@ namespace AcScreenshot
 	// frames, so it reads back at any time. A -game viewport renders straight into the window's back buffer, which
 	// it holds only inside its own Draw and which Slate then paints the HUD over: outside Draw it has no texture
 	// to read (#8617). There, draw the viewport once more without presenting and read it as the engine's own
-	// screenshot does, once the scene is drawn and before the frame ends.
+	// screenshot does, once the scene is drawn and before the frame ends. That extra draw is a second one of the same
+	// frame, for which FSR starts a new context without history, so its picture is jagged (#9307): a caller that can
+	// wait a frame uses CaptureGameViewportWhenDrawn.
 	static bool ReadSceneOnlyPixels(FSceneViewport& Scene, TArray<FColor>& OutPixels, const FIntRect& Rect)
 	{
 		if (static_cast<const ISlateViewport&>(Scene).UseSeparateRenderTarget())
@@ -236,6 +260,36 @@ namespace AcScreenshot
 		return bRead;
 	}
 
+	// The engine's own screenshot reads an HDR viewport back in linear colour and writes an EXR; this
+	// capture reads 8-bit sRGB only, so it refuses rather than write wrong colours.
+	static bool RefuseHdrViewport(const FSceneViewport& Scene, FString& OutError)
+	{
+		if (!Scene.GetSceneHDREnabled())
+		{
+			return false;
+		}
+		OutError = TEXT("game_viewport_hdr: the game viewport renders HDR, which this 8-bit capture does not read");
+		return true;
+	}
+
+	// Trim a read to Size and make it opaque; false when it holds too few pixels.
+	static bool FinishPixels(const bool bRead, const FIntPoint& Size, TArray<FColor>& Bitmap, FString& OutError)
+	{
+		const int64 Pixels = static_cast<int64>(Size.X) * Size.Y;
+		if (!bRead || Pixels <= 0 || Bitmap.Num() < Pixels)
+		{
+			OutError = TEXT("the renderer returned no pixels for the game viewport");
+			return false;
+		}
+		WarnIfPipelinesPending();
+		Bitmap.SetNum(static_cast<int32>(Pixels));
+		for (FColor& Pixel : Bitmap)
+		{
+			Pixel.A = 255;
+		}
+		return true;
+	}
+
 	bool CaptureGameViewportPixels(UGameViewportClient* Client, const FMode& Mode, TArray<FColor>& OutPixels,
 		FIntPoint& OutSize, FString& OutError)
 	{
@@ -248,11 +302,8 @@ namespace AcScreenshot
 			return false;
 		}
 		FSceneViewport* Scene = Client->GetGameViewport();
-		// The engine's own screenshot reads an HDR viewport back in linear colour and writes an EXR; this
-		// capture reads 8-bit sRGB only, so it refuses rather than write wrong colours.
-		if (Scene->GetSceneHDREnabled())
+		if (RefuseHdrViewport(*Scene, OutError))
 		{
-			OutError = TEXT("game_viewport_hdr: the game viewport renders HDR, which this 8-bit capture does not read");
 			return false;
 		}
 		const TSharedRef<SViewport> Widget = Client->GetGameViewportWidget().ToSharedRef();
@@ -287,32 +338,19 @@ namespace AcScreenshot
 			Size = Scene->GetSizeXY();
 			bRead = ReadSceneOnlyPixels(*Scene, Bitmap, FIntRect(FIntPoint::ZeroValue, Size));
 		}
-		const int64 Pixels = static_cast<int64>(Size.X) * Size.Y;
-		if (!bRead || Pixels <= 0 || Bitmap.Num() < Pixels)
+		if (!FinishPixels(bRead, Size, Bitmap, OutError))
 		{
-			OutError = TEXT("the renderer returned no pixels for the game viewport");
 			return false;
-		}
-		Bitmap.SetNum(static_cast<int32>(Pixels));
-		for (FColor& Pixel : Bitmap)
-		{
-			Pixel.A = 255;
 		}
 		OutPixels = MoveTemp(Bitmap);
 		OutSize = Size;
 		return true;
 	}
 
-	bool CaptureGameViewport(UGameViewportClient* Client, const FMode& Mode, const FString& FileStem, FString& OutPath,
-		FString& OutError)
+	// Write a finished capture as FileStem's PNG, unless it is a scene-only frame with nothing in it.
+	static bool WriteCapture(const TArray<FColor>& Bitmap, const FIntPoint& Size, const FMode& Mode,
+		const FString& FileStem, FString& OutPath, FString& OutError)
 	{
-		OutPath.Reset();
-		TArray<FColor> Bitmap;
-		FIntPoint Size = FIntPoint::ZeroValue;
-		if (!CaptureGameViewportPixels(Client, Mode, Bitmap, Size, OutError))
-		{
-			return false;
-		}
 		// Scene-only captures alone: ui and editor composite Slate, which may show the portal tunnel's black fade on
 		// purpose, while a viewport capture waits out the portal and should always see the world.
 		if (!Mode.bShowUI && IsBlankFrame(Bitmap))
@@ -335,6 +373,133 @@ namespace AcScreenshot
 		OutPath = Path;
 		return true;
 	}
+
+	bool CaptureGameViewport(UGameViewportClient* Client, const FMode& Mode, const FString& FileStem, FString& OutPath,
+		FString& OutError)
+	{
+		OutPath.Reset();
+		TArray<FColor> Bitmap;
+		FIntPoint Size = FIntPoint::ZeroValue;
+		return CaptureGameViewportPixels(Client, Mode, Bitmap, Size, OutError)
+			&& WriteCapture(Bitmap, Size, Mode, FileStem, OutPath, OutError);
+	}
+
+	namespace
+	{
+		// Scene-only captures of a -game viewport, waiting for its next ordinary draw (#9307).
+		struct FSceneCapture
+		{
+			TWeakObjectPtr<UGameViewportClient> Client;
+			const FMode* Mode = nullptr;
+			FString FileStem;
+			FCaptureDone OnDone;
+			double Deadline = 0.0;
+		};
+		TArray<FSceneCapture> GSceneCaptures;
+		FDelegateHandle GSceneCaptureRendered;
+		FTSTicker::FDelegateHandle GSceneCaptureTicker;
+		constexpr double SceneCaptureTimeoutSeconds = 10.0;
+	}
+
+	static void OnSceneCaptureRendered(FViewport* Drawn)
+	{
+		// Off the list first: OnDone may ask for another capture, which waits for a later draw.
+		TArray<FSceneCapture> Due;
+		for (int32 Index = 0; Index < GSceneCaptures.Num();)
+		{
+			const UGameViewportClient* Client = GSceneCaptures[Index].Client.Get();
+			if (!Client || Drawn != Client->GetGameViewport())
+			{
+				++Index;
+				continue;
+			}
+			Due.Add(MoveTemp(GSceneCaptures[Index]));
+			GSceneCaptures.RemoveAt(Index);
+		}
+		for (const FSceneCapture& Capture : Due)
+		{
+			FSceneViewport* Scene = static_cast<FSceneViewport*>(Drawn);
+			FString Path;
+			FString Error;
+			if (!RefuseHdrViewport(*Scene, Error))
+			{
+				TArray<FColor> Bitmap;
+				const FIntPoint Size = Scene->GetSizeXY();
+				const bool bRead = GetViewportScreenShot(Scene, Bitmap, FIntRect(FIntPoint::ZeroValue, Size));
+				if (FinishPixels(bRead, Size, Bitmap, Error))
+				{
+					WriteCapture(Bitmap, Size, *Capture.Mode, Capture.FileStem, Path, Error);
+				}
+			}
+			Capture.OnDone(Path, Error);
+		}
+	}
+
+	// Refuse what can no longer be drawn, and stop listening once nothing waits.
+	static bool TickSceneCaptures(float)
+	{
+		for (int32 Index = 0; Index < GSceneCaptures.Num();)
+		{
+			const TCHAR* Refusal = FindGameCaptureRefusal(GSceneCaptures[Index].Client.Get());
+			if (!Refusal && FPlatformTime::Seconds() < GSceneCaptures[Index].Deadline)
+			{
+				++Index;
+				continue;
+			}
+			const FSceneCapture Capture = MoveTemp(GSceneCaptures[Index]);
+			GSceneCaptures.RemoveAt(Index);
+			Capture.OnDone(FString(), Refusal ? DescribeGameCaptureRefusal(Refusal) : FString::Printf(
+				TEXT("game_viewport_not_drawn: the game viewport drew no frame within %.0fs"), SceneCaptureTimeoutSeconds));
+		}
+		if (!GSceneCaptures.IsEmpty())
+		{
+			return true;
+		}
+		UGameViewportClient::OnViewportRendered().Remove(GSceneCaptureRendered);
+		GSceneCaptureRendered.Reset();
+		GSceneCaptureTicker.Reset();   // returning false unregisters; never RemoveTicker from inside
+		return false;
+	}
+
+	static void CancelSceneCaptures()
+	{
+		GSceneCaptures.Reset();
+		if (GSceneCaptureRendered.IsValid())
+		{
+			UGameViewportClient::OnViewportRendered().Remove(GSceneCaptureRendered);
+			GSceneCaptureRendered.Reset();
+		}
+		if (GSceneCaptureTicker.IsValid())
+		{
+			FTSTicker::GetCoreTicker().RemoveTicker(GSceneCaptureTicker);
+			GSceneCaptureTicker.Reset();
+		}
+	}
+
+	void CaptureGameViewportWhenDrawn(UGameViewportClient* Client, const FMode& Mode, const FString& FileStem,
+		FCaptureDone OnDone)
+	{
+		if (Mode.bShowUI || FindGameCaptureRefusal(Client)
+			|| static_cast<const ISlateViewport*>(Client->GetGameViewport())->UseSeparateRenderTarget())
+		{
+			FString Path;
+			FString Error;
+			CaptureGameViewport(Client, Mode, FileStem, Path, Error);
+			OnDone(Path, Error);
+			return;
+		}
+		GSceneCaptures.Add(FSceneCapture{Client, &Mode, FileStem, MoveTemp(OnDone),
+			FPlatformTime::Seconds() + SceneCaptureTimeoutSeconds});
+		if (!GSceneCaptureRendered.IsValid())
+		{
+			GSceneCaptureRendered = UGameViewportClient::OnViewportRendered().AddStatic(&OnSceneCaptureRendered);
+		}
+		if (!GSceneCaptureTicker.IsValid())
+		{
+			GSceneCaptureTicker = FTSTicker::GetCoreTicker().AddTicker(
+				FTickerDelegate::CreateStatic(&TickSceneCaptures), 0.0f);
+		}
+	}
 }
 
 namespace
@@ -347,6 +512,7 @@ namespace AcScreenshot
 {
 	void Shutdown()
 	{
+		CancelSceneCaptures();
 		AbortBurst();
 		CancelPerfCaptures();
 	}
@@ -384,8 +550,14 @@ namespace
 	// ticker removes its own handle); a delegate into an unloaded module must not survive a reload.
 	TArray<FTSTicker::FDelegateHandle> GAcPerfCaptureTickers;
 
+	// A capped GPU clocks down and its profile reads slow, so a pending ac.PerfCapture runs uncapped (#9358).
+	FAcConsoleVariableOverride GPerfCaptureUncapped;
+	int32 GPerfCapturesPending = 0;
+
 	void CancelPerfCaptures()
 	{
+		GPerfCaptureUncapped.Restore();
+		GPerfCapturesPending = 0;
 		for (const FTSTicker::FDelegateHandle& Handle : GAcPerfCaptureTickers)
 		{
 			FTSTicker::GetCoreTicker().RemoveTicker(Handle);
@@ -466,16 +638,17 @@ namespace
 					*ModeName, *AcScreenshot::ModeNames());
 				return;
 			}
-			// #2252: the game viewport itself, written before the command returns.
-			FString Path;
-			FString Error;
-			if (!AcScreenshot::CaptureGameViewport(GEngine != nullptr ? GEngine->GameViewport.Get() : nullptr, *Mode,
-				FileStem, Path, Error))
-			{
-				UE_LOG(LogAcBridge, Warning, TEXT("ac.Screenshot refused: mode=%s: %s"), *ModeName, *Error);
-				return;
-			}
-			UE_LOG(LogAcBridge, Display, TEXT("ac.Screenshot written: mode=%s -> %s"), *ModeName, *Path);
+			// #2252: the game viewport itself, written before the command returns (viewport in -game: a frame later).
+			AcScreenshot::CaptureGameViewportWhenDrawn(GEngine != nullptr ? GEngine->GameViewport.Get() : nullptr, *Mode,
+				FileStem, [ModeName](const FString& Path, const FString& Error)
+				{
+					if (Path.IsEmpty())
+					{
+						UE_LOG(LogAcBridge, Warning, TEXT("ac.Screenshot refused: mode=%s: %s"), *ModeName, *Error);
+						return;
+					}
+					UE_LOG(LogAcBridge, Display, TEXT("ac.Screenshot written: mode=%s -> %s"), *ModeName, *Path);
+				});
 		}));
 
 	// Temporal-stability aid (issue #1183): capture N viewport frames from a stationary camera,
@@ -650,7 +823,7 @@ namespace
 		TEXT("ac.PerfCapture"),
 		TEXT("ac.PerfCapture [delay_seconds] [label] [ui|viewport|editor|none] -- after warmup, "
 			"log exact renderer and upscaler state, capture a screenshot (default ui; none skips "
-			"it), and run profilegpu. Several may be pending at once (a cold and a warm sample "
+			"it), and run profilegpu. Frame rate caps are lifted from the command until it is done. Several may be pending at once (a cold and a warm sample "
 			"from one launch). Intended for packaged validation."),
 		FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 		{
@@ -678,6 +851,17 @@ namespace
 				FTickerDelegate::CreateLambda([Label, Handle, ShotMode, bScreenshot](float)
 				{
 					GAcPerfCaptureTickers.Remove(*Handle);
+					// The profiled frame is a later one: put the caps back once it has had time to run.
+					GAcPerfCaptureTickers.Add(FTSTicker::GetCoreTicker().AddTicker(
+						FTickerDelegate::CreateLambda([](float)
+						{
+							if (--GPerfCapturesPending <= 0)
+							{
+								GPerfCaptureUncapped.Restore();
+								GPerfCapturesPending = 0;
+							}
+							return false;
+						}), 2.0f));
 					UGameViewportClient* GameViewport = GEngine != nullptr ? GEngine->GameViewport : nullptr;
 					UWorld* World = GameViewport != nullptr ? GameViewport->GetWorld() : nullptr;
 					FViewport* Viewport = GameViewport != nullptr ? GameViewport->Viewport : nullptr;
@@ -709,6 +893,8 @@ namespace
 					return false;
 				}), DelaySeconds);
 			GAcPerfCaptureTickers.Add(*Handle);
+			++GPerfCapturesPending;
+			GPerfCaptureUncapped.Apply(TEXT("ac.FrameRateUncapped"), TEXT("1"));
 			UE_LOG(LogAcBridge, Display, TEXT("ac.PerfCapture scheduled: label=%s delay=%.1fs"),
 				*Label, DelaySeconds);
 		}));

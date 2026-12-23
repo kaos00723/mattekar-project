@@ -15,6 +15,7 @@ import preview_cooperage_finish as cooperage_finish
 import preview_wall_lantern as lantern
 import authored_roof_weather as weather
 import material_weather_intent as intent
+import prop_snow
 
 ROOT = '/Game/Mattekar/Rendition/Holtburg/Fixtures/Props/'
 # Weather intent (#2770). The authored-prop owner binds a gated part to its source object's
@@ -56,12 +57,19 @@ DRY = {('forge', 'coal'): 'emissive', ('hearth', 'char'): 'emissive', ('hearth',
 # A baked family's maps, by part: base colour (sRGB), normal (OpenGL green, as glTF stores it) and
 # glTF metallic-roughness (G roughness, B metallic), saved as <part>-<map>.png beside its payload.
 BAKED_MAPS = ('base', 'normal', 'mr')
+# BC7 is lossy but high quality, a quarter the size of raw BGRA8, and keeps the linear colour sampler (#9254, #9322). A
+# baked normal map is switched to normal-map compression after its import. The forge clay's normal map stays raw: BC7
+# turns its slopes by 3 degrees RMS.
+LINEAR_COMPRESSION = unreal.TextureCompressionSettings.TC_BC7
 # Baked parts drawn two-sided: Meshy builds loose straw from overlapping shards, some wound inward, which a one-sided
 # material culls into see-through holes (the batch-13 haystack).
 TWO_SIDED_BAKED = frozenset({'haystack'})
 # Baked parts with a lower specular than the engine's 0.5: weathered timber caught the sky at grazing angles as a
 # white sheen over its grain, which retail's unlit-specular wood never shows (the batch-18 wreckage).
 SPECULAR_BAKED = {'wreckage': 0.15, 'tumerok_torch': 0.15, 'tiki_torch': 0.15, 'orb_staff': 0.15}
+# Opaque baked parts painted as glass, whose wall seen edge-on is dark: toward the silhouette the paint loses this much
+# and the pale reflection of the room goes. Its metal keeps both.
+GLASS_RIM_BAKED = {'bottle': 0.9}
 # Baked parts tinted at run time from the object's live AC palette shift (CustomPrimitiveData 19 = cos*sat - 1,
 # 20 = sin*sat): Rodrigues RGB rotation about (1,1,1)/sqrt(3) leaves neutral metal dark while recolouring the
 # chromatic arcane energy to match each retail palette tier (Virindi caches).
@@ -73,6 +81,10 @@ GLOW_STRENGTH = 8.0
 # Glowing parts whose coals breathe (#4561): the glow swells and ebbs by depth around its strength over period seconds,
 # each placement at its own phase (its position, and an instance's own random), so a hall of them never pulses together.
 BREATHING_BAKED = {'coal_pedestal_embers': (5.0, .3)}
+# Baked parts painted with another part's own maps: they draw that part's saved textures instead of shipping a second
+# copy (#9254). A map that stops matching its owner's is imported on its own again (map_owner).
+SHARED_MAPS_BAKED = {'coal_brazier_embers': 'coal_brazier', 'fried_rabbit': 'fried_chicken',
+                     'weapon_rack_scimitars': 'display_scimitar'}
 
 
 def weather_intent(candidate, family, part):
@@ -85,7 +97,8 @@ def weather_intent(candidate, family, part):
         return candidate
     response = BAKED_RESPONSE if family == 'baked' else EXTERIOR.get(family, {}).get(part)
     if response:
-        weather.compose_exterior(candidate, {'response': response})
+        weather.compose_exterior(candidate, {'response': response,
+                                             'allow_snow': prop_snow.shows('M_' + family + '_' + part)})
         unreal.MaterialEditingLibrary.recompile_material(candidate)
     elif (family, part) in DRY:
         intent.exempt(candidate, DRY[(family, part)])
@@ -104,7 +117,17 @@ def saved_textures(family):
     return textures
 
 
-def import_texture(file, name, linear=False):
+def map_owner(directory, part, channel):
+    """The baked part whose saved texture this part's map uses: SHARED_MAPS_BAKED's while the two files are identical."""
+    owner = SHARED_MAPS_BAKED.get(part)
+    name = '-' + channel + '.png'
+    if owner and (directory / (owner + name)).read_bytes() == (directory / (part + name)).read_bytes():
+        return owner
+    return part
+
+
+def import_texture(file, name, linear=False, compression=unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP):
+    """Import one map; a linear map takes the given compression, by default none (raw BGRA8)."""
     task = unreal.AssetImportTask()
     task.filename = str(file)
     task.destination_path = ROOT.rstrip('/')
@@ -118,7 +141,7 @@ def import_texture(file, name, linear=False):
         raise RuntimeError('Texture import failed: ' + str(file))
     texture.set_editor_property('srgb', not linear)
     if linear:
-        texture.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP)
+        texture.set_editor_property('compression_settings', compression)
     texture.set_editor_property('max_texture_size', 2048)
     texture.set_editor_property('power_of_two_mode', unreal.TexturePowerOfTwoSetting.STRETCH_TO_POWER_OF_TWO)
     texture.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_FROM_TEXTURE_GROUP)
@@ -144,21 +167,23 @@ def material(family, part, directory, textures):
         if not textures:
             for channel in ('base', 'normal', 'roughness'):
                 textures[channel] = import_texture(directory / ('bark-' + channel + '.png'),
-                                                   'T_Bark_' + channel, channel != 'base')
+                                                   'T_Bark_' + channel, channel != 'base', LINEAR_COMPRESSION)
         candidate = firewood.material(part, textures)
     elif family == 'baked':
+        keys = {}
         for channel in BAKED_MAPS:
-            key = part + '-' + channel
+            owner = map_owner(directory, part, channel)
+            key = keys[channel] = owner + '-' + channel
             if key not in textures:
-                textures[key] = import_texture(directory / (key + '.png'), 'T_Baked_' + part + '_' + channel,
-                                               channel != 'base')
+                textures[key] = import_texture(directory / (key + '.png'), 'T_Baked_' + owner + '_' + channel,
+                                               channel != 'base', LINEAR_COMPRESSION)
                 if channel == 'normal':
                     textures[key].set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_NORMALMAP)
                     textures[key].set_editor_property('flip_green_channel', True)
                     unreal.EditorAssetLibrary.save_loaded_asset(textures[key])
-        candidate = baked_material({c: textures[part + '-' + c] for c in BAKED_MAPS}, part in TWO_SIDED_BAKED,
+        candidate = baked_material({c: textures[key] for c, key in keys.items()}, part in TWO_SIDED_BAKED,
                                    part.endswith(GLOW_SUFFIX), SPECULAR_BAKED.get(part), BREATHING_BAKED.get(part),
-                                   part in HUE_SHIFT_BAKED)
+                                   part in HUE_SHIFT_BAKED, GLASS_RIM_BAKED.get(part))
     elif family == 'cooperage' and part == 'oak':
         candidate = cooperage_finish.dark_oak()
     elif family == 'store' and part in store.SAVED:
@@ -264,10 +289,36 @@ def palette_hue_shift(mat, base_node):
     return clamped
 
 
-def baked_material(textures, two_sided=False, glow=False, specular=None, breathe=None, hue_shift=False):
+def glass_rim_nodes(mat, nodes, strength):
+    """The base colour and specular of painted glass (GLASS_RIM_BAKED)."""
+    mel = unreal.MaterialEditingLibrary
+    sources = {'Base': (nodes['base'], 'RGB'), 'Metal': (nodes['mr'], 'B'),
+               'N': (mel.create_material_expression(mat, unreal.MaterialExpressionVertexNormalWS), ''),
+               'Camera': (mel.create_material_expression(mat, unreal.MaterialExpressionCameraVectorWS), '')}
+
+    def custom(kind, result, names):
+        made = mel.create_material_expression(mat, unreal.MaterialExpressionCustom)
+        made.set_editor_property('output_type', kind)
+        made.set_editor_property('code', 'float Edge = 1 - saturate(dot(normalize(N), Camera)); Edge *= Edge * (1 - Metal); return ' + result + ';')
+        inputs = []
+        for name in names:
+            entry = unreal.CustomInput()
+            entry.set_editor_property('input_name', name)
+            inputs.append(entry)
+        made.set_editor_property('inputs', inputs)
+        for name in names:
+            if not mel.connect_material_expressions(*sources[name], made, name):
+                raise RuntimeError('Could not connect baked glass rim ' + name)
+        return made
+    return (custom(unreal.CustomMaterialOutputType.CMOT_FLOAT3, f'Base * (1 - {strength} * Edge)', ('Base', 'Metal', 'N', 'Camera')),
+            custom(unreal.CustomMaterialOutputType.CMOT_FLOAT1, 'lerp(.32, .5, Metal) * saturate(1 - 1.6 * Edge)', ('Metal', 'N', 'Camera')))
+
+
+def baked_material(textures, two_sided=False, glow=False, specular=None, breathe=None, hue_shift=False, glass_rim=None):
     """A generated model's own maps, drawn as they are: base colour, normal, metallic-roughness; a glowing part's
     base colour also drives its emission (GLOW_SUFFIX), breathing when breathe (period, depth) is given
-    (BREATHING_BAKED); specular, when given, replaces the engine's 0.5 (SPECULAR_BAKED)."""
+    (BREATHING_BAKED); specular, when given, replaces the engine's 0.5 (SPECULAR_BAKED);
+    glass_rim is painted glass, dark at its silhouette (GLASS_RIM_BAKED)."""
     mel = unreal.MaterialEditingLibrary
     mat = unreal.new_object(unreal.Material)
     mat.set_editor_property('used_with_instanced_static_meshes', True)
@@ -282,6 +333,11 @@ def baked_material(textures, two_sided=False, glow=False, specular=None, breathe
         node.set_editor_property('sampler_type', sampler)
         nodes[channel] = node
     base_out, base_pin = (palette_hue_shift(mat, nodes['base']), '') if hue_shift else (nodes['base'], 'RGB')
+    if glass_rim:
+        base_out, rim_specular = glass_rim_nodes(mat, nodes, glass_rim)
+        base_pin = ''
+        if not mel.connect_material_property(rim_specular, '', unreal.MaterialProperty.MP_SPECULAR):
+            raise RuntimeError('Could not connect baked glass specular')
     for node, pin, prop in ((base_out, base_pin, unreal.MaterialProperty.MP_BASE_COLOR),
                             (nodes['normal'], 'RGB', unreal.MaterialProperty.MP_NORMAL),
                             (nodes['mr'], 'G', unreal.MaterialProperty.MP_ROUGHNESS),

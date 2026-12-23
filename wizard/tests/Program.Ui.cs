@@ -351,6 +351,8 @@ internal static partial class Program
             "2026.10.02.1", "2026.09.27.1", "it did not finish (code 1)."));
         yield return ("14b-update-root-too-long", MainWindow.UpdateNotFinishedDialog(
             "2026.10.02.1", "2026.09.27.1", RootTooLongProblem));
+        yield return ("14h-update-disk-full", MainWindow.UpdateNotFinishedDialog(
+            "2026.10.02.1", "2026.09.27.1", DiskSpace.Problem("drive C", 12L << 30, (15L << 30) + 1)!));
         yield return ("14g-update-blocked-by-security", MainWindow.UpdateBlockedBySecurityDialog(
             "2026.10.02.1", "2026.09.27.1"));
         yield return ("14c-newer-setup-needed", MainWindow.NewerSetupNeededDialog("2026.09.27.1",

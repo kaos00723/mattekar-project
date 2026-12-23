@@ -92,7 +92,8 @@ class UAcRuntimeSoundWave final : public USoundWaveProcedural
 	GENERATED_BODY()
 
 public:
-	void InitializeFromRuntimeData(const FAcRuntimeSoundData& Data,
+	/** Takes the PCM. Move the data in: copying a whole bank of waves stalls the game thread. */
+	void InitializeFromRuntimeData(FAcRuntimeSoundData Data,
 		EAcRuntimeSoundPlayback InPlayback = EAcRuntimeSoundPlayback::OneShot);
 	virtual ISoundGeneratorPtr CreateSoundGenerator(
 		const FSoundGeneratorInitParams& InParams) override;

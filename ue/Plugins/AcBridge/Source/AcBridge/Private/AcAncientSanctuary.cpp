@@ -83,6 +83,9 @@ void AcAncientSanctuary::AttachRoom(UStaticMeshComponent& Source, uint32 Shape)
 		for (int32 Slot = 0; Slot < Source.GetNumMaterials(); ++Slot) { Room->SetMaterial(Slot, Material); }
 		Room->SetCastShadow(true);
 		Room->bCastShadowAsTwoSided = true;
+		// The room faces inwards, so its distance field reads solid outside and blackens the masonry
+		// standing 10 cm behind it. The exterior shell lights both sides.
+		Room->SetAffectDistanceFieldLighting(false);
 		for (int32 Index = 0; Index < Decorations.Num(); ++Index)
 		{
 			const bool bRelief = Index == 3;
@@ -99,6 +102,6 @@ void AcAncientSanctuary::AttachRoom(UStaticMeshComponent& Source, uint32 Shape)
 		}
 	}
 	// The doorway's saved jambs/soffit/threshold replace only its native skin.
-	UAcHoltburgPresentationComponent::ReplaceSource(Source, nullptr, EAcPresentationLighting::RetainSource);
+	UAcHoltburgPresentationComponent::ReplaceSource(Source, nullptr, EAcPresentationLighting::ReleaseSource);
 	Source.ComponentTags.Add(TEXT("AncientSanctuaryRoom"));
 }

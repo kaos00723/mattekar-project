@@ -49,7 +49,7 @@ bool UAcEffectsDomain::WadingOwnsFootfall(EAcEnvironmentalContactParticleClassV1
 
 bool UAcEffectsDomain::IsWadingWakeDrawn() const
 {
-	return Water && Water->GetPlayerWadingWake().IsWading();
+	return Water && Water->IsPlayerWadingWakeDrawn() && Water->GetPlayerWadingWake().IsWading();
 }
 
 bool UAcEffectsDomain::EnsureWadingSprayComponent()
@@ -94,7 +94,8 @@ void UAcEffectsDomain::StopWadingSpray()
 void UAcEffectsDomain::UpdateWadingSpray(bool bReducedMotion)
 {
 	UWorld* World = Subsystem ? Subsystem->GetWorld() : nullptr;
-	const FAcWaterWadingWakeV1* Wake = Water ? &Water->GetPlayerWadingWake() : nullptr;
+	const FAcWaterWadingWakeV1* Wake = Water && Water->IsPlayerWadingWakeDrawn()
+		? &Water->GetPlayerWadingWake() : nullptr;
 	const float Rate = Wake ? WakeSprayRateMax * Wake->GetIntensity() * Wake->GetDepth01() : 0.0f;
 	if (!World || !Wake || bReducedMotion || !EnvironmentalContactParticleStats.bDemandActive ||
 		Rate <= 0.0f)

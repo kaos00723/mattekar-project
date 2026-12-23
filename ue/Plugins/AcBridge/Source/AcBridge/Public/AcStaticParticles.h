@@ -120,6 +120,9 @@ private:
 	friend class FAcStaticParticleDistanceTest;
 	void AdvanceProgram(float DeltaTime);
 	void ScheduleNextUpdate();
+	/** The one way a program asks for its component tick. A session program never gets one: the effects domain
+	 *  advances it each frame, and an engine tick switched on and off every frame is slow in a dense town (#9386). */
+	void SetOwnTickEnabled(bool bEnable);
 	bool IsCellEligible() const;
 	void ExecuteOperation(const FAcParticleOperation& Operation);
 	void DestroyEmitter(uint32 Id);

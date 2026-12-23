@@ -10,17 +10,17 @@
 #include "AcContainedWaterComponent.h"
 #include "AcDefaultAnimatedSceneryComponent.h"
 #include "AcDungeonAmbientChannels.h"
+#include "AcEffectsDomain.h"
 #include "AcFireComponent.h"
 #include "AcFireProfiles.h"
 #include "AcPropFireProfiles.h"
 #include "AcParticles.h"
 #include "AcPartFollowerComponent.h"
 #include "AcSetupLightService.h"
+#include "AcWallArtAmbient.h"
 #include "AcSettlementMarkerMotionComponent.h"
 #include "AcOlthoiAcidBasinMotion.h"
 #include "AcOlthoiAcidGeyserMotion.h"
-#include "AcOlthoiWholeRoom.h"
-#include "AcOlthoiTunnel.h"
 #include "AcTownDecorationAssets.h"
 #include "AcBridgeLog.h"
 #include "AcBridgeSubsystem.h"
@@ -467,11 +467,18 @@ void UAcAuthoredPropComponent::Release(UMeshComponent& Source)
 
 // Hide native part-swap followers individually. They share the rig with the replacement's own
 // parts (including the settlement marker's 17 server swaps, #3380).
-// The teal jar is round and shops shelve it in rows at one heading: each stands turned its own way, so the herbs
-// against the glass never repeat along a row.
-static FTransform TealJarTurn(const FVector& Location, const UWorld& World)
+// These jars are round and stand in rows at one heading: each is drawn turned its own way, so the herbs against the
+// teal glass and the honey glaze's runs never repeat along a row.
+static bool IsTurnedByPlace(AcAuthoredProp::ERole Role)
 {
-	const FVector Absolute = Location + FVector(World.OriginLocation);
+	return Role == AcAuthoredProp::ERole::TealJar || Role == AcAuthoredProp::ERole::HoneyJar;
+}
+
+static FTransform PlaceTurn(const FVector& Location, const UWorld& World)
+{
+	FVector Absolute = Location + FVector(World.OriginLocation);
+	// Settling onto the drawn table can move the source in height before or after its parts load.
+	Absolute.Z = 0.;
 	const uint32 Turn = GetTypeHash(FIntVector(Absolute.GridSnap(1.))) % 360;
 	return FTransform(FRotator(0., Turn, 0.));
 }
@@ -539,10 +546,25 @@ void UAcAuthoredPropComponent::Restore()
 	// A chandelier's or fort fixture's server flames come back too (UpdateFlames, UpdateFortFixture).
 	ReplaceRetailFlames(false);
 	UpdateHangingLantern(false);
+	UpdateLampHaze(false);
 	UpdateFlamePillar(false);
 	UpdateChandelierSway(false, false);
 	bSupportSettled = false;
 	bApplied = false;
+}
+
+void UAcAuthoredPropComponent::RefreshPlacementAmbient(const AActor& Owner)
+{
+	const bool bOutdoors = UAcSetupLightService::IsOutdoorPlacement(Owner);
+	TInlineComponentArray<UAcAuthoredPropComponent*> Props(&Owner);
+	for (UAcAuthoredPropComponent* Prop : Props)
+	{
+		if (!AcAuthoredProp::IsGreatStandard(AcAuthoredProp::Role(Prop->Identity))) { continue; }
+		for (UStaticMeshComponent* Part : Prop->Parts)
+		{
+			if (IsValid(Part)) { AcWallArtAmbient::Select(*Part, Prop->Identity, bOutdoors); }
+		}
+	}
 }
 
 void UAcAuthoredPropComponent::ClearParts()
@@ -578,6 +600,7 @@ void UAcAuthoredPropComponent::ClearParts()
 		DropChain->DestroyComponent();
 		DropChain = nullptr;
 	}
+	if (LampHaze) { LampHaze->DestroyComponent(); LampHaze = nullptr; }
 	bChandelierSwaying = false;
 	for (UPointLightComponent* Light : Lights) { if (IsValid(Light)) { Light->DestroyComponent(); } }
 	const bool bSupportSurface = AcAuthoredProp::IsSupportSurface(AcAuthoredProp::Role(Identity));
@@ -780,10 +803,10 @@ FTransform UAcAuthoredPropComponent::PartMount() const
 		Mount = FTransform(FQuat::Identity, FVector::ZeroVector, FVector(1., 1., 100. / 99.)) * Mount;
 	}
 	// A server-moved jar keeps retail's heading, and LoadParts turns each instance of an instanced one.
-	if (AcAuthoredProp::Role(Identity) == AcAuthoredProp::ERole::TealJar && !Source->IsA<USkeletalMeshComponent>() &&
-		!Source->IsA<UInstancedStaticMeshComponent>())
+	if (const AcAuthoredProp::ERole Role = AcAuthoredProp::Role(Identity); IsTurnedByPlace(Role) &&
+		!Source->IsA<USkeletalMeshComponent>() && !Source->IsA<UInstancedStaticMeshComponent>())
 	{
-		Mount = TealJarTurn(Source->GetComponentLocation(), *GetWorld()) * Mount;
+		Mount = PlaceTurn(Source->GetComponentLocation(), *GetWorld()) * Mount;
 	}
 	return Mount;
 }
@@ -930,6 +953,7 @@ bool UAcAuthoredPropComponent::LoadParts()
 			Part->SetCustomPrimitiveDataFloat(19, PaletteCosDelta);
 			Part->SetCustomPrimitiveDataFloat(20, PaletteSinFactor);
 		}
+		if (FrameFinish) { Part->SetMaterial(0, FrameFinish); }
 		if (RoleMaterial) { Part->SetMaterial(0, RoleMaterial); }
 		if (SignMaterial) { Part->SetMaterial(0, SignMaterial); }
 		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -1023,7 +1047,7 @@ bool UAcAuthoredPropComponent::LoadParts()
 			Part->SetAffectDynamicIndirectLighting(false);
 		}
 		Part->ComponentTags.Add(TEXT("MattekarAuthoredProp"));
-		if (Role == AcAuthoredProp::ERole::FloorGrating)
+		if (FrameFinish || Role == AcAuthoredProp::ERole::FloorGrating)
 		{
 			AcDungeonAmbientChannels::SelectArchitecture(*Part);
 		}
@@ -1032,6 +1056,10 @@ bool UAcAuthoredPropComponent::LoadParts()
 			// These steps carry the walking surface through rooms lit by the native shell ambient.
 			const FLightingChannels Channels = Source->LightingChannels;
 			Part->SetLightingChannels(Channels.bChannel0, Channels.bChannel1, Channels.bChannel2);
+		}
+		else if (AcAuthoredProp::IsGreatStandard(Role))
+		{
+			AcWallArtAmbient::Select(*Part, Identity, UAcSetupLightService::IsOutdoorPlacement(*GetOwner()));
 		}
 		else
 		{
@@ -1045,8 +1073,8 @@ bool UAcAuthoredPropComponent::LoadParts()
 			{
 				FTransform Transform;
 				Instances->GetInstanceTransform(I, Transform, false);
-				const FTransform InstanceMount = Role == AcAuthoredProp::ERole::TealJar
-					? TealJarTurn(Source->GetComponentTransform().TransformPosition(Transform.GetLocation()), *GetWorld()) * Mount
+				const FTransform InstanceMount = IsTurnedByPlace(Role)
+					? PlaceTurn(Source->GetComponentTransform().TransformPosition(Transform.GetLocation()), *GetWorld()) * Mount
 					: Mount;
 				Replacement->AddInstance(InstanceMount * Transform);
 			}
@@ -1276,26 +1304,6 @@ void UAcAuthoredPropComponent::TickComponent(float Dt, ELevelTick Type, FActorCo
 	Present(Dt, bArt, bEffects);
 }
 
-bool UAcAuthoredPropComponent::IsRoomAllowed() const
-{
-	const AcAuthoredProp::ERole Role = AcAuthoredProp::Role(Identity);
-	if (!AcAuthoredProp::IsOlthoiRoomFixture(Role)) { return true; }
-	// Recomputed every update: the kit binds its room asynchronously, and World Art Classic or a
-	// cell streaming out hands the room, and so this fixture, back to retail.
-	const UMeshComponent* Shell = RoomShell.Get();
-	if (!Shell || !AcOlthoiWholeRoom::OwnsLighting(*Shell)) { return false; }
-	if (AcAuthoredProp::RequiresOlthoiCellPlacement(Role))
-	{
-		return Source->IsA<UStaticMeshComponent>() && !Source->IsA<UInstancedStaticMeshComponent>();
-	}
-	if (Role == AcAuthoredProp::ERole::OlthoiFlowstonePair) { return Shell->ComponentHasTag(AcOlthoiTunnel::BendTag); }
-	if (Role == AcAuthoredProp::ERole::OlthoiCeilingFan)
-	{
-		return Shell->ComponentHasTag(AcOlthoiTunnel::JunctionTag) || Shell->ComponentHasTag(AcOlthoiTunnel::SingleArmYTag);
-	}
-	return true;
-}
-
 void UAcAuthoredPropComponent::Present(float DeltaSeconds, bool bArt, bool bEffects)
 {
 	const UStaticMeshComponent* Static = Cast<UStaticMeshComponent>(Source);
@@ -1303,10 +1311,15 @@ void UAcAuthoredPropComponent::Present(float DeltaSeconds, bool bArt, bool bEffe
 	const bool bHasMesh = (Static && Static->GetStaticMesh()) || (Skeletal && Skeletal->GetSkeletalMeshAsset());
 	bArt &= bRestingPose && !bSourceNoDraw && bHasMesh && AcAuthoredProp::Role(Identity) != AcAuthoredProp::ERole::None &&
 		IsRoomAllowed();
+	if (bArt && (RoomShell.IsValid() || FrameFinish)) { RefreshFrameFinish(); }
 	if (bArt && !bLoadAttempted && PrepareAssets())
 	{
 		bLoadAttempted = true;
-		LoadParts();
+		// The housing rule ran when the light was attached, before this lamp's lantern existed.
+		if (LoadParts() && AcAuthoredProp::Role(Identity) == AcAuthoredProp::ERole::ViamontianStreetLamp)
+		{
+			if (UAcEffectsDomain* Effects = UAcEffectsDomain::Find(*this)) { Effects->RefreshFixtureHousing(*GetOwner()); }
+		}
 	}
 	bArt &= !Parts.IsEmpty();
 	if (!bArt) { Restore(); UpdateHeat(false); UpdateFlames(false); return; }
@@ -1398,7 +1411,9 @@ void UAcAuthoredPropComponent::Present(float DeltaSeconds, bool bArt, bool bEffe
 			for (int32 Index = 0; Index < FMath::Max(PrimitiveData.Num(), LastPrimitiveData.Num()); ++Index)
 			{
 				// The stained wood reserves 18 for strap contact; palette-tinted props reserve 19-20 for live hue shift.
-				if ((Index == 18 && AcChestFinish::HasStainedSlots(ChestFinish)) ||
+				// The housing rule writes 0 on the street lamp's lantern itself; its hidden source has no such glow.
+				if ((Index == 0 && CurrentRole == AcAuthoredProp::ERole::ViamontianStreetLamp) ||
+					(Index == 18 && AcChestFinish::HasStainedSlots(ChestFinish)) ||
 					((Index == 19 || Index == 20) && bHasPaletteTint))
 				{
 					continue;
@@ -1432,6 +1447,7 @@ void UAcAuthoredPropComponent::Present(float DeltaSeconds, bool bArt, bool bEffe
 	UpdateStoneBrazier(true, bEffects && bSourceVisible && !bSourceHidden && !GetOwner()->IsHidden());
 	UpdatePropFire(bEffects && bSourceVisible && !bSourceHidden && !GetOwner()->IsHidden());
 	UpdateLamp();
+	UpdateLampHaze(bEffects && bSourceVisible && !bSourceHidden && !GetOwner()->IsHidden());
 	UpdateShoLantern();
 	UpdateFortFixture(bEffects && bSourceVisible && !bSourceHidden && !GetOwner()->IsHidden());
 	UpdateFlames(bEffects && bSourceVisible && !bSourceHidden && !GetOwner()->IsHidden());

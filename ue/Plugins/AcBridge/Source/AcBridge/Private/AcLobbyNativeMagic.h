@@ -6,11 +6,16 @@
 class UAcLobbyDomain;
 struct FAcNativeComponentDefinition;
 struct FAcNativeSpellbook;
+namespace AcCore
+{
+	struct FSpellBase;
+}
 
 /** The native session's spellbook and spell components, read through the lobby while a native character is in world;
  * outside that gate each call is false. */
 namespace AcLobbyNativeMagic
 {
 	bool CopySpellbook(const UAcLobbyDomain& Lobby, uint32& InOutRevision, FAcNativeSpellbook& Out);
+	bool FindSpellDefinition(const UAcLobbyDomain& Lobby, uint32 SpellId, AcCore::FSpellBase& Out);
 	bool CopyComponents(const UAcLobbyDomain& Lobby, TArray<FAcNativeComponentDefinition>& Out);
 }

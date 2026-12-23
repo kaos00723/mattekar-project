@@ -1,4 +1,5 @@
 #include "AcSpellBarWindows.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -70,7 +71,7 @@ namespace AcSpellBarGapsTests
 	/** The split spell bar on a painted test viewport, its character file holding ActionBarJson as the ActionBar entry. */
 	struct FFixture
 	{
-		FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("SpellBarGaps"),
+		FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("SpellBarGaps"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		FHudLayoutTestViewport Viewport;
 		UAcUiWindowManager* Manager = NewObject<UAcUiWindowManager>();

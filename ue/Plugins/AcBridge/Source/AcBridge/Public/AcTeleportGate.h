@@ -19,6 +19,7 @@ class USceneCaptureComponent2D;
 class UTextureRenderTarget2D;
 class UGameViewportClient;
 class AAcPortalRig;
+class FAcHoldAssetPacer;
 class SWidget;
 struct FSlateBrush;
 struct FAcTeleportState;
@@ -140,6 +141,7 @@ private:
 	bool bPsoGraceLogged = false;
 	friend class FAcTeleportGateBiomeGraceTest;
 	friend class FAcTeleportGatePsoDrainTest;
+	friend class FAcPartTextureRemapCompositionTest;
 	friend class FAcPortalWorldRenderingTest;
 	friend class FAcPortalLogoutLifecycleTest;
 	friend class FAcNativeLogoutWorldSourceSyncTest;
@@ -254,6 +256,10 @@ private:
 	TObjectPtr<UTextureRenderTarget2D> PortalRT;
 	TWeakObjectPtr<UGameViewportClient> PortalViewport;
 	FAcCoveredWorldRendering CoveredWorldRendering;
+	/** Gives the engine its loading slice back where a hold can end without another tick. */
+	void StopPacingAssets();
+	/** Loads the destination's assets while a hold covers the world. */
+	TSharedPtr<FAcHoldAssetPacer> AssetPacer;
 	TSharedPtr<SWidget> PortalWidget;
 	TSharedPtr<FSlateBrush> PortalBrush;
 	UPROPERTY(Transient)

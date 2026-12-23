@@ -43,6 +43,11 @@ bool FAcNativeSession::CopySpellbook(uint32& InOutRevision, FAcNativeSpellbook& 
 	return Worker && Worker->CopySpellbook(InOutRevision, Out);
 }
 
+bool FAcNativeSession::FindSpellDefinition(uint32 SpellId, AcCore::FSpellBase& Out) const
+{
+	return Worker && Worker->FindSpellDefinition(SpellId, Out);
+}
+
 EAcNativeGameplayResult FAcNativeSession::RequestSpellCast(uint32 SpellId)
 {
 	return Worker ? Worker->RequestSpellCast(SpellId) : EAcNativeGameplayResult::Unavailable;

@@ -161,7 +161,7 @@ internal static partial class Program
             case "title-catalog-self-test": return TitleCatalog.SelfTest();
             case "surface-response-self-test": return SurfaceResponse.SelfTest();
             case "coverage-self-test": return Coverage.SelfTest();
-            case "geometry-self-test": return Exporter.GeometrySelfTest() | TerrainCellIntersectionTests.Run() | LandblockObjectCells.SelfTest() | EnvCellArchesTests.Run() | EnvCellTunnelsTests.Run() | EnvCellPortalsTests.Run() | EnvCellPatchesTests.Run() | SceneryGen.FrameSelfTest() | LandSplit.SelfTest() | TerrainBaker.MergeSelfTest() | BuildingFootprintsTests.Run();
+            case "geometry-self-test": return Exporter.GeometrySelfTest() | TerrainCellIntersectionTests.Run() | LandblockObjectCells.SelfTest() | EnvCellArchesTests.Run() | EnvCellTunnelsTests.Run() | EnvCellPortalsTests.Run() | EnvCellPatchesTests.Run() | RoomsBuildingsShowTests.Run() | SceneryGen.FrameSelfTest() | LandSplit.SelfTest() | TerrainBaker.MergeSelfTest() | BuildingFootprintsTests.Run();
             case "degrade-visibility-self-test": return DegradeVisibility.SelfTest();
             case "shared-face-dedupe-self-test": return SharedFaceDedupe.SelfTest();
             case "particle-facing-self-test": return Particles.FacingSelfTest();

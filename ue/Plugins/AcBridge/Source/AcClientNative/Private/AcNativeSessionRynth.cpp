@@ -77,6 +77,8 @@ void FAcNativeSessionWorker::ObserveRynthPhase(EAcNativeSessionPhase InPhase, EA
 		RynthSentPose.Reset();
 		RynthSentSelection.Reset();
 		RynthCombatResults.Reset();
+		// Leaving the world drops the item action itself.
+		bRynthAwaitsUseDone = false;
 	}
 	if (PreviousPhase == EAcNativeSessionPhase::InWorld && InPhase != EAcNativeSessionPhase::InWorld)
 	{
@@ -143,9 +145,11 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 		RynthSentSelection.Reset();
 		RynthClockTime = 0.0;
 		RynthCameraTime = 0.0;
-		bRynthInvalidActionLogged = false;
+		RynthInvalidActionsLogged.Reset();
 		// The last Rynth's waiting actions are not this one's to hear about.
 		RynthCombatResults.Reset();
+		RynthHeldSalvage.Reset();
+		bRynthAwaitsUseDone = false;
 		// A lost connection lets go of every key Rynth held; a new one starts with none.
 		RynthDrive.Release();
 	}
@@ -153,6 +157,7 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 	TArray<FString> RynthLines;
 	TArray<FRynthCoordinateClick> RynthCoordinateClicks;
 	TOptional<FAcNativeRynthUiView> UiView;
+	bool bRequestFrame = false;
 	TOptional<FAcNativeRynthCamera> Camera;
 	std::vector<uint8_t> UiInput;
 	TOptional<double> ClockOffset;
@@ -182,7 +187,8 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 				RynthUi.Frame = MoveTemp(Requests.UiFrame);
 				++RynthUi.Revision;
 			}
-			if (RynthUi.bViewChanged)
+			bRequestFrame = RynthUi.bFrameRequested && RynthUi.View.bVisible;
+			if (RynthUi.bViewChanged || bRequestFrame)
 			{
 				UiView = RynthUi.View;
 				RynthUi.bViewChanged = false;
@@ -200,6 +206,7 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 			}
 			UiInput = MoveTemp(RynthUi.Input);
 		}
+		RynthUi.bFrameRequested = false;
 		RynthUi.Input.clear();
 		RynthLines = MoveTemp(QueuedRynthCommands);
 		QueuedRynthCommands.Reset();
@@ -229,7 +236,7 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 					FAcNativeGameplayText Entry;
 					Entry.Text = MoveTemp(Line);
 					Entry.ChatType = Print.ChatType;
-					AppendUiEvent({MoveTemp(Entry)});
+					AppendUiEvent({MoveTemp(Entry), true});
 				}
 			}
 		}
@@ -242,6 +249,12 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 	}
 	if (UiView)
 	{
+		if (bRequestFrame)
+		{
+			FAcNativeRynthUiView Hidden = *UiView;
+			Hidden.bVisible = false;
+			RynthLink->SendUiView(Hidden);
+		}
 		RynthLink->SendUiView(*UiView);
 	}
 	RynthLink->SendUiInput(UiInput);
@@ -269,7 +282,7 @@ void FAcNativeSessionWorker::PumpRynthLink(double Now)
 	}
 	if (Requests.Select && Phase == EAcNativeSessionPhase::InWorld)
 	{
-		SetSelection(*Requests.Select);
+		SetSelection(*Requests.Select, /*bFromPlugin=*/true);
 	}
 	RunRynthActions(Requests.Actions, Now);
 	ExpireRynthCombatResults(Now);
@@ -417,6 +430,12 @@ void FAcNativeSessionWorker::SetRynthCamera(const FAcNativeRynthCamera& Camera)
 		RynthUi.bHasCamera = true;
 		RynthUi.bCameraChanged = true;
 	}
+}
+
+void FAcNativeSessionWorker::RequestRynthUiFrame()
+{
+	FScopeLock Lock(&UpdateMutex);
+	RynthUi.bFrameRequested = RynthUi.bReady;
 }
 
 void FAcNativeSessionWorker::SendRynthUiInput(const std::vector<uint8_t>& Events)

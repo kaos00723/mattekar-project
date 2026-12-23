@@ -47,7 +47,8 @@ def canyon_terrain():
     # The canyon overlays its paint on a saved copy of the native terrain graph.
     folder = "/Game/Mattekar/Rendition/WorldArt/NorthernDirelands/Shared"
     if u.EditorAssetLibrary.does_asset_exist(folder + "/M_Terrain"):
-        variants = [folder + "/MI_Terrain_" + tier for tier in ("Off", "Low", "High", "Ultra")]
+        variants = [folder + "/MI_Terrain_" + family + tier for family in ("", "NoVolcanic_")
+                    for tier in ("Off", "Low", "High", "Ultra")]
         bake_terrain_master(folder + "/M_Terrain", variants)
 
 

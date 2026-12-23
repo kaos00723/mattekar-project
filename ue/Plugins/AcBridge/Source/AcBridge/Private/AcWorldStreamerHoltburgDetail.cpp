@@ -593,6 +593,8 @@ void UAcWorldStreamer::FinishCragstoneStructure(UMeshComponent& Source, uint32 I
 		for (UStaticMeshComponent* Visual : Visuals)
 		{
 			SurfaceWeather->BindAuthoredSurfaceWeather(*Visual, 0, NativeWeather, TEXT("CragstoneStructure"));
+			// That is the landblock's shared wrapper: a placed post or stair keeps its own placement's snow (#9199).
+			JoinPlacementSnow(Source, *Visual, true);
 		}
 	}
 }

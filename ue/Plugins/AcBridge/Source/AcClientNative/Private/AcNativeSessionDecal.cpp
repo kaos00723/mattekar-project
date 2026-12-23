@@ -272,7 +272,7 @@ AcDecal::EResult FAcNativeSessionWorker::ShowDecalText(uint32 Color, uint32 Wind
 		Entry.bScreen = bStatus;
 		Entry.DecalChatTarget = Window;
 		Entry.bDecalPlugin = true;
-		AppendUiEvent({MoveTemp(Entry)});
+		AppendUiEvent({MoveTemp(Entry), true});
 	}
 	return AcDecal::EResult::Succeeded;
 }
@@ -383,6 +383,11 @@ void FAcNativeSessionWorker::LogDecalCast(uint32 SpellId, uint32 Target, AcDecal
 				Run.SpellId, Unlogged);
 		}
 	}
+	if (Result == AcDecal::EResult::Refused || Result == AcDecal::EResult::Unavailable)
+	{
+		Run = {}; // SendSpellCast logged it, with the reason. The next cast that goes out starts a run of its own.
+		return;
+	}
 	Run = {SpellId, Target, ResultCode, 0, true};
 	if (Target)
 	{
@@ -477,7 +482,7 @@ void FAcNativeSessionWorker::HandleDecalRequest(double Now)
 		// waits on this reply, and holding it for ACE's UseDone froze the player's chat and plugin windows
 		// for every cast of a buff sequence (MATTEKAR-15). The server's answer reaches plugins as game events.
 		uint32 CastTarget = 0;
-		Result = Request.First ? SendSpellCast(Request.First, Target, &CastTarget) : EResult::InvalidArgument;
+		Result = Request.First ? SendSpellCast(Request.First, Target, &CastTarget, EAcNativePlugin::Decal) : EResult::InvalidArgument;
 		LogDecalCast(Request.First, CastTarget, Result);
 		break;
 	}

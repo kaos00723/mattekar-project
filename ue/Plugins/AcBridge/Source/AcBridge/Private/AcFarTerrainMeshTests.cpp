@@ -246,6 +246,104 @@ bool FAcFarTerrainMeshTest::RunTest(const FString&)
 		FForestCardsMesh SeaCards;
 		BuildForestCards(12, 12, Drawn, SampleSea, NoCover, NoneZero, NoneZero, SeaCards);
 		TestTrue(TEXT("open sea tile emits zero forest cards"), SeaCards.Triangles.IsEmpty() && SeaCards.Positions.IsEmpty());
+
+		// Steep wooded hilltop peaks: every emitted bottom vertex must stay rooted below the local peak
+		// surface rather than jutting horizontally out over sheer cliff drop-offs.
+		const auto PeakHeightAt = [](int32 LocalFx, int32 LocalFy) -> float
+		{
+			const float Dx = static_cast<float>(LocalFx - 11);
+			const float Dy = static_cast<float>(LocalFy - 11);
+			const float Dist = FMath::Max(FMath::Abs(Dx), FMath::Abs(Dy));
+			if (Dist <= 1.0f)
+			{
+				return 12000.0f; // 48 m wide wooded summit cap
+			}
+			return FMath::Max(0.0f, 12000.0f - (Dist - 1.0f) * 4500.0f); // ~62 deg cliff flanks
+		};
+		const auto SampleSharpPeak = [&](uint32 Word, int32 VertexX, int32 VertexY, float& OutHeightCm, uint16& OutWord)
+		{
+			const int32 Bx = static_cast<int32>((Word >> 8) & 0xFF);
+			const int32 By = static_cast<int32>(Word & 0xFF);
+			const int32 LocalFx = Bx * 8 + VertexX - 12 * 64;
+			const int32 LocalFy = By * 8 + VertexY - 12 * 64;
+			OutHeightCm = PeakHeightAt(LocalFx, LocalFy);
+			OutWord = static_cast<uint16>((1u << 2) | (11u << 11)); // dense conifer woodland everywhere
+			return true;
+		};
+		FForestCardsMesh PeakCards;
+		const uint64 OnePeakBlock = 1ull << (1 * TileBlocks + 1);
+		BuildForestCards(12, 12, OnePeakBlock, SampleSharpPeak, NoCover, NoneZero, NoneZero, PeakCards);
+		bool bAnyFloatingVertex = false;
+		constexpr float CellCm = 2400.0f;
+		for (int32 VIdx = 0; VIdx < PeakCards.Positions.Num(); ++VIdx)
+		{
+			if (PeakCards.CardUV[VIdx].Y > 0.5)
+			{
+				continue;
+			}
+			const float GridI = static_cast<float>(PeakCards.Positions[VIdx].X) / CellCm;
+			const float GridJ = static_cast<float>(-PeakCards.Positions[VIdx].Y) / CellCm;
+			const int32 I0 = FMath::FloorToInt(GridI);
+			const int32 J0 = FMath::FloorToInt(GridJ);
+			const float CellMaxH = FMath::Max(
+				FMath::Max(PeakHeightAt(I0, J0), PeakHeightAt(I0 + 1, J0)),
+				FMath::Max(PeakHeightAt(I0, J0 + 1), PeakHeightAt(I0 + 1, J0 + 1)));
+			const float CellMinH = FMath::Min(
+				FMath::Min(PeakHeightAt(I0, J0), PeakHeightAt(I0 + 1, J0)),
+				FMath::Min(PeakHeightAt(I0, J0 + 1), PeakHeightAt(I0 + 1, J0 + 1)));
+			if (PeakCards.Positions[VIdx].Z > CellMaxH || (CellMaxH - CellMinH) > 3500.0f)
+			{
+				bAnyFloatingVertex = true;
+				break;
+			}
+		}
+		TestFalse(TEXT("sharp wooded peak emits no forest card vertices overhanging sheer cliff flanks"), bAnyFloatingVertex);
+	}
+
+	// #9385: a tile kept while the window's blocks stream in one by one draws what a tile built afresh does.
+	{
+		const auto SampleHills = [](uint32 Word, int32 VertexX, int32 VertexY, float& OutHeightCm, uint16& OutWord)
+		{
+			const float GridX = static_cast<float>(((Word >> 8) & 0xFF) * 8 + VertexX);
+			const float GridY = static_cast<float>((Word & 0xFF) * 8 + VertexY);
+			OutHeightCm = 4500.0f + FMath::Sin(GridX * 0.18f) * 1200.0f + FMath::Cos(GridY * 0.18f) * 900.0f;
+			OutWord = static_cast<uint16>((1u << 2) | (11u << 11));
+			return true;
+		};
+		const auto SampleHillTypes = [&SampleHills](uint32 Word, int32 VertexX, int32 VertexY, float& OutHeightCm, uint8& OutType)
+		{
+			uint16 TerrainWord = 0;
+			const bool bFound = SampleHills(Word, VertexX, VertexY, OutHeightCm, TerrainWord);
+			OutType = static_cast<uint8>((TerrainWord >> 2) & 0x1f);
+			return bFound;
+		};
+		const auto Zero = [](double, double) { return 0.0f; };
+		FTileGround KeptGround;
+		BuildTileGround(12, 12, SampleHillTypes, NoCover, Zero, Zero, KeptGround);
+		FForestCardBlocks KeptCards;
+		bool bSameTile = true;
+		bool bSameCards = true;
+		uint64 Streaming = ~0ull;
+		// One block goes, one beside it, one comes back, one on the tile's edge, one away from the others.
+		for (const int32 Toggled : {-1, 4 * TileBlocks + 4, 4 * TileBlocks + 5, 4 * TileBlocks + 4, 0, 6 * TileBlocks + 1})
+		{
+			if (Toggled >= 0) { Streaming ^= 1ull << Toggled; }
+			FTileMesh Kept;
+			FTileMesh Fresh;
+			BuildTileFaces(12, 12, Streaming, Window, KeptGround, Kept);
+			BuildTile(12, 12, Streaming, Window, SampleHillTypes, NoCover, Fresh);
+			bSameTile &= !Fresh.Triangles.IsEmpty() && Kept.Triangles == Fresh.Triangles && Kept.Positions == Fresh.Positions &&
+				Kept.Normals == Fresh.Normals && Kept.Colors == Fresh.Colors;
+			FForestCardsMesh CardsKept;
+			FForestCardsMesh CardsFresh;
+			BuildForestCards(12, 12, Streaming, SampleHills, NoCover, Zero, Zero, KeptCards, CardsKept);
+			BuildForestCards(12, 12, Streaming, SampleHills, NoCover, Zero, Zero, CardsFresh);
+			bSameCards &= !CardsFresh.Triangles.IsEmpty() && CardsKept.Triangles == CardsFresh.Triangles &&
+				CardsKept.Positions == CardsFresh.Positions && CardsKept.Colors == CardsFresh.Colors &&
+				CardsKept.CardUV == CardsFresh.CardUV && CardsKept.CardHeight == CardsFresh.CardHeight;
+		}
+		TestTrue(TEXT("a kept tile redraws as a fresh one"), bSameTile);
+		TestTrue(TEXT("a kept tile's forest cards redraw as fresh ones"), bSameCards);
 	}
 
 	// A landblock without terrain draws nothing; a tile with none draws nothing at all.

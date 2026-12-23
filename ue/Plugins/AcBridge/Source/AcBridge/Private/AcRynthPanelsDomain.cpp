@@ -14,6 +14,7 @@
 #include "Framework/Application/IInputProcessor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformTime.h"
 #include "Input/Events.h"
 #include "InputCoreTypes.h"
 #include "Rendering/DrawElements.h"
@@ -28,6 +29,14 @@ namespace RynthFrames = AcCore::RynthLink;
 
 // A finite off-area pixel coordinate that moves Dear ImGui's pointer outside every window without dropping keyboard focus.
 static constexpr float RynthHoverLeaveCoordinate = -10000.0f;
+
+// Rynth sends no frame for input that changes nothing in its picture, so silence alone does not mean it is stuck. Input
+// unanswered this long makes the domain ask for a frame, which a live Rynth sends at once; no frame this long after
+// that means it is stuck.
+static constexpr double RynthUnansweredSeconds = 0.5;
+static constexpr double RynthFrameRequestSeconds = 0.5;
+// ImGui takes a window's resize border this far outside what it draws, in pixels.
+static constexpr float RynthWindowEdgePixels = 8.0f;
 
 static TAutoConsoleVariable<bool> CVarRynthPanels(
 	TEXT("ac.Rynth.Panels"),
@@ -318,7 +327,7 @@ void UAcRynthPanelsDomain::Deinitialize()
 {
 	OnBridgeLost();
 	ClearTextures();
-	Frame.Reset();
+	TakeFrame(nullptr);
 	SessionEpoch = 0;
 	bRaisedOverMattekar = false;
 	bShellModalActive = false;
@@ -378,6 +387,10 @@ void UAcRynthPanelsDomain::TickDomain(const FAcFrameContextV2& Context, float)
 		Hide();
 	}
 	Session->SetRynthUiView(View);
+	if (bShowing && UpdateStall(FPlatformTime::Seconds()))
+	{
+		Session->RequestRynthUiFrame();
+	}
 	if (!PendingInput.empty())
 	{
 		Session->SendRynthUiInput(PendingInput);
@@ -407,7 +420,56 @@ void UAcRynthPanelsDomain::TakeUpdates(FAcNativeSession& Session)
 	{
 		ApplyTexture(Texture);
 	}
-	Frame = Ui.Frame;
+	if (Frame != Ui.Frame)
+	{
+		TakeFrame(Ui.Frame);
+	}
+}
+
+void UAcRynthPanelsDomain::TakeFrame(const FAcRynthUiFrameRef& NewFrame)
+{
+	Frame = NewFrame;
+	UnansweredSince.Reset();
+	FrameRequestTime.Reset();
+	bOutsidePressSent = false;
+	if (bStalled && Frame)
+	{
+		UE_LOG(LogAcRynthPanels, Log, TEXT("Rynth panels: Rynth draws again and takes input."));
+	}
+	bStalled = false;
+	if (!Frame || !(Frame->Flags & (RynthFrames::Ui::KeyboardCaptured | RynthFrames::Ui::TextWanted)))
+	{
+		bKeyboardReleased = false;
+	}
+}
+
+bool UAcRynthPanelsDomain::UpdateStall(double Now)
+{
+	if (bInputTaken && !UnansweredSince)
+	{
+		UnansweredSince = Now;
+	}
+	bInputTaken = false;
+	if (bStalled || !UnansweredSince)
+	{
+		return false;
+	}
+	if (!FrameRequestTime)
+	{
+		if (Now - *UnansweredSince < RynthUnansweredSeconds)
+		{
+			return false;
+		}
+		FrameRequestTime = Now;
+		return true;
+	}
+	if (Now - *FrameRequestTime >= RynthFrameRequestSeconds)
+	{
+		bStalled = true;
+		UE_LOG(LogAcRynthPanels, Warning,
+			TEXT("Rynth panels: Rynth stopped answering input; mouse and keys go to the game until it draws again."));
+	}
+	return false;
 }
 
 void UAcRynthPanelsDomain::ApplyTexture(const RynthFrames::FUiTexture& Texture)
@@ -593,6 +655,9 @@ void UAcRynthPanelsDomain::Hide()
 	}
 	UpdateTextFocus(false);
 	bShowing = false;
+	bInputTaken = false;
+	UnansweredSince.Reset();
+	FrameRequestTime.Reset();
 	RemoveOverlay();
 }
 
@@ -634,7 +699,107 @@ bool UAcRynthPanelsDomain::AreaToScreen(FVector2D& InOutPosition) const
 
 uint8 UAcRynthPanelsDomain::GetCaptureFlags() const
 {
-	return bShowing && Frame ? Frame->Flags : 0;
+	if (!bShowing || !Frame || bStalled)
+	{
+		return 0;
+	}
+	constexpr uint8 Typing = RynthFrames::Ui::KeyboardCaptured | RynthFrames::Ui::TextWanted;
+	return bKeyboardReleased ? Frame->Flags & ~Typing : Frame->Flags;
+}
+
+static bool IsNearTriangle(const FVector2D& Point, const FVector2D& A, const FVector2D& B, const FVector2D& C)
+{
+	const double SideA = FVector2D::CrossProduct(B - A, Point - A);
+	const double SideB = FVector2D::CrossProduct(C - B, Point - B);
+	const double SideC = FVector2D::CrossProduct(A - C, Point - C);
+	const double Doubled = FVector2D::CrossProduct(B - A, C - A);
+	if (Doubled != 0.0 && ((SideA >= 0.0 && SideB >= 0.0 && SideC >= 0.0) || (SideA <= 0.0 && SideB <= 0.0 && SideC <= 0.0)))
+	{
+		return true;
+	}
+	const auto IsNearEdge = [&Point](const FVector2D& Start, const FVector2D& End)
+	{
+		return FVector2D::DistSquared(Point, FMath::ClosestPointOnSegment2D(Point, Start, End))
+			<= FMath::Square(static_cast<double>(RynthWindowEdgePixels));
+	};
+	return IsNearEdge(A, B) || IsNearEdge(B, C) || IsNearEdge(C, A);
+}
+
+bool UAcRynthPanelsDomain::DrawsAt(const FVector2f& Pixel) const
+{
+	if (!Frame)
+	{
+		return false;
+	}
+	FVector2D AreaSize = Canvas ? FVector2D(Canvas->GetTickSpaceGeometry().GetAbsoluteSize()) : FVector2D::ZeroVector;
+#if WITH_DEV_AUTOMATION_TESTS
+	AreaSize = TestAreaSize.Get(AreaSize);
+#endif
+	const FVector2D Point(Pixel);
+	for (const RynthFrames::FUiDrawList& List : Frame->Lists)
+	{
+		for (const RynthFrames::FUiCommand& Command : List.Commands)
+		{
+			if (!Command.ElementCount || Command.ClipX1 <= Command.ClipX0 || Command.ClipY1 <= Command.ClipY0
+				|| Pixel.X < Command.ClipX0 - RynthWindowEdgePixels || Pixel.X > Command.ClipX1 + RynthWindowEdgePixels
+				|| Pixel.Y < Command.ClipY0 - RynthWindowEdgePixels || Pixel.Y > Command.ClipY1 + RynthWindowEdgePixels)
+			{
+				continue;
+			}
+			// A window's contents are clipped to the window, so that clip is the window, gaps and all. Its frame and
+			// background, and what plugins draw outside windows, are clipped to the whole area: only their triangles say where.
+			const bool bWholeArea = Command.ClipX0 <= 1.0f && Command.ClipY0 <= 1.0f && Command.ClipX1 >= AreaSize.X - 1.0
+				&& Command.ClipY1 >= AreaSize.Y - 1.0;
+			if (!bWholeArea)
+			{
+				return true;
+			}
+			const auto Corner = [&List, &Command](uint32 Index)
+			{
+				const RynthFrames::FUiVertex& Vertex = List.Vertices[Command.VertexOffset + List.Indices[Index]];
+				return FVector2D(Vertex.X, Vertex.Y);
+			};
+			for (uint32 Index = Command.IndexOffset; Index + 2 < Command.IndexOffset + Command.ElementCount; Index += 3)
+			{
+				if (IsNearTriangle(Point, Corner(Index), Corner(Index + 1), Corner(Index + 2)))
+				{
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+bool UAcRynthPanelsDomain::WantsPointerAt(const FVector2D& ScreenPosition, int32 UserIndex) const
+{
+	FVector2f Pixel;
+	return (GetCaptureFlags() & RynthFrames::Ui::PointerCaptured) && ToAreaPixel(ScreenPosition, Pixel)
+		&& !IsCoveredAt(ScreenPosition, UserIndex) && DrawsAt(Pixel);
+}
+
+void UAcRynthPanelsDomain::EndCaptureOutside()
+{
+	const uint8 FrameFlags = bShowing && Frame ? Frame->Flags : 0;
+	if (FrameFlags & (RynthFrames::Ui::KeyboardCaptured | RynthFrames::Ui::TextWanted))
+	{
+		bKeyboardReleased = true;
+	}
+	if (!bOutsidePressSent)
+	{
+		// FocusLost lets go of keys and buttons but leaves ImGui's text box active and its popups open: a click on
+		// nothing ends both. Once per frame, so a stuck Rynth does not collect them.
+		bOutsidePressSent = true;
+		RynthFrames::AppendUiMousePosition(PendingInput, RynthHoverLeaveCoordinate, RynthHoverLeaveCoordinate);
+		RynthFrames::AppendUiMouseButton(PendingInput, 0, true);
+		RynthFrames::AppendUiMouseButton(PendingInput, 0, false);
+		ReleaseInput();
+	}
+	else if (!OwnedKeys.IsEmpty())
+	{
+		ReleaseInput();
+	}
+	UpdateTextFocus(false);
 }
 
 bool UAcRynthPanelsDomain::HandlePointerMove(const FPointerEvent& Event)
@@ -692,9 +857,7 @@ static int32 ToImGuiButton(const FKey& Key)
 
 bool UAcRynthPanelsDomain::TakesPointerPressAt(const FVector2D& ScreenPosition, const FKey& Button, int32 UserIndex) const
 {
-	FVector2f Pixel;
-	return !bShellModalActive && ToImGuiButton(Button) != INDEX_NONE && ToAreaPixel(ScreenPosition, Pixel)
-		&& !IsCoveredAt(ScreenPosition, UserIndex) && (GetCaptureFlags() & RynthFrames::Ui::PointerCaptured) != 0;
+	return !bShellModalActive && ToImGuiButton(Button) != INDEX_NONE && WantsPointerAt(ScreenPosition, UserIndex);
 }
 
 bool UAcRynthPanelsDomain::HandleMouseButton(const FPointerEvent& Event, bool bDown)
@@ -729,8 +892,7 @@ bool UAcRynthPanelsDomain::HandleMouseButton(const FPointerEvent& Event, bool bD
 	FVector2f Pixel;
 	const bool bInside = ToAreaPixel(ScreenPosition, Pixel);
 	const bool bCovered = !bInside || IsCoveredAt(ScreenPosition, Event.GetUserIndex());
-	const bool bRynthTarget = !bCovered && (GetCaptureFlags() & RynthFrames::Ui::PointerCaptured) != 0;
-	if (!bRynthTarget)
+	if (!WantsPointerAt(ScreenPosition, Event.GetUserIndex()))
 	{
 		if (bCovered)
 		{
@@ -743,17 +905,22 @@ bool UAcRynthPanelsDomain::HandleMouseButton(const FPointerEvent& Event, bool bD
 		{
 			NotePointerPress(false);
 		}
-		// A press outside Rynth ends Rynth's keyboard/text capture so the clicked Mattekar
-		// window or chat gets the keyboard.
+		// A press outside Rynth ends Rynth's keyboard/text capture so the game, or the clicked Mattekar window or
+		// chat, gets the keyboard. A pointer still wanted where nothing is drawn is an open popup's (or a window's the
+		// pointer has just left): the press closes it.
+		// The frame's own flags: a press outside a stuck Rynth counts too, once it draws again.
+		const uint8 Flags = bShowing && Frame ? Frame->Flags : 0;
 		if (OwnedButtons == 0
 			&& (!OwnedKeys.IsEmpty() || bTextWanted
-				|| (GetCaptureFlags() & (RynthFrames::Ui::KeyboardCaptured | RynthFrames::Ui::TextWanted)) != 0))
+				|| (Flags & (RynthFrames::Ui::KeyboardCaptured | RynthFrames::Ui::TextWanted)) != 0
+				|| (!bCovered && (Flags & RynthFrames::Ui::PointerCaptured) != 0)))
 		{
-			ReleaseInput();
-			UpdateTextFocus(false);
+			EndCaptureOutside();
 		}
 		return false;
 	}
+	bKeyboardReleased = false;
+	bInputTaken = true;
 	NotePointerPress(true);
 	HandlePointerMove(Event);
 	RynthFrames::AppendUiMouseButton(PendingInput, static_cast<uint8>(Button), true);
@@ -769,12 +936,13 @@ bool UAcRynthPanelsDomain::HandleWheel(const FPointerEvent& Event)
 	}
 	const FVector2D ScreenPosition = Event.GetScreenSpacePosition();
 	FVector2f Pixel;
-	if (!ToAreaPixel(ScreenPosition, Pixel)
-		|| (OwnedButtons == 0 && IsCoveredAt(ScreenPosition, Event.GetUserIndex()))
-		|| !(GetCaptureFlags() & RynthFrames::Ui::PointerCaptured))
+	const bool bDragging = OwnedButtons != 0 && ToAreaPixel(ScreenPosition, Pixel)
+		&& (GetCaptureFlags() & RynthFrames::Ui::PointerCaptured) != 0;
+	if (!bDragging && !WantsPointerAt(ScreenPosition, Event.GetUserIndex()))
 	{
 		return false;
 	}
+	bInputTaken = true;
 	RynthFrames::AppendUiWheel(PendingInput, 0.0f, Event.GetWheelDelta());
 	return true;
 }
@@ -804,6 +972,7 @@ bool UAcRynthPanelsDomain::HandleKey(const FKeyEvent& Event, bool bDown)
 		return false;
 	}
 	OwnedKeys.Add(VirtualKey);
+	bInputTaken = true;
 	RynthFrames::AppendUiKey(PendingInput, static_cast<uint16>(VirtualKey), true);
 	return true;
 }
@@ -830,6 +999,7 @@ void UAcRynthPanelsDomain::HandleCharacter(const FCharacterEvent& Event)
 		Codepoint = 0x10000u + ((static_cast<uint32>(PendingHighSurrogate) - 0xD800u) << 10) + (Codepoint - 0xDC00u);
 	}
 	PendingHighSurrogate = 0;
+	bInputTaken = true;
 	RynthFrames::AppendUiCharacter(PendingInput, Codepoint);
 }
 

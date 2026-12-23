@@ -8,8 +8,7 @@ construction:
     this resumable; hardy flags ride out transient TLS errors.
   * Only the machine-local ENGINE-scope BuildConfiguration.xml is written. The
     PROJECT-scope file (ue/Saved/UnrealBuildTool/BuildConfiguration.xml) is CHECKED IN
-     (bDisableWaitOnMem=true, SourceFileWorkingSet Provider=None, and
-     WindowsPlatform CompilerVersion=Latest) and must never be touched by tooling.
+     (SourceFileWorkingSet Provider=None and WindowsPlatform CompilerVersion=Latest) and must never be touched by tooling.
   * The editor's runtime Program tools are built explicitly -- RunUBT MattekarEditor does NOT
     build them, and building the whole UE5.sln fails on test targets (AutoRTFM etc.).
 
@@ -47,8 +46,7 @@ PROGRAM_TOOLS = [
 
 # Machine-local config for engine-only builds (no -project): disable adaptive unity,
 # UBA detouring and git working-set probes, and select the latest supported compiler.
-# UE 5.8 still uses the UBA executor when bAllowUBAExecutor=false. This template does
-# not set the project config's bDisableWaitOnMem override.
+# UE 5.8 still uses the UBA executor when bAllowUBAExecutor=false.
 ENGINE_BUILDCONFIG = """<?xml version="1.0" encoding="utf-8"?>
 <Configuration xmlns="https://www.unrealengine.com/BuildConfiguration">
   <BuildConfiguration>

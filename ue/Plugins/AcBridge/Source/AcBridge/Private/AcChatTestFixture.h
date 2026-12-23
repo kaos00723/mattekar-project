@@ -7,6 +7,7 @@
 #include "AcHudLayoutTestViewport.h"
 #include "AcLayoutProfileStore.h"
 #include "AcLocalSettingsScope.h"
+#include "AcTestScratch.h"
 #include "AcUiModel.h"
 #include "AcUiWindowManager.h"
 #include "Kit/AcUiContextMenu.h"
@@ -31,7 +32,7 @@ namespace AcChatDragTests
 	/** A Chat domain on a painted 1920x1080 test viewport, its profile under a transient root. */
 	struct FDragFixture
 	{
-		FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("ChatDrag"),
+		FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("ChatDrag"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		FHudLayoutTestViewport Viewport;
 		UAcUiWindowManager* Manager = NewObject<UAcUiWindowManager>();

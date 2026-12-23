@@ -47,11 +47,10 @@ public:
 	bool HasResources(const FAcWaterTerrainOwnershipBindingV1& Binding) const;
 	void RemoveResources(uint32 BoundLandblock);
 	/** Replace the bound landblock's resources with freshly built textures and write them into the
-	 *  terrain MID as TerrainClassic. SurfProximity is the coastal tessellation field (empty for
-	 *  open water). On failure the landblock is left without resources. */
+	 *  terrain MID as TerrainClassic. On failure the landblock is left without resources. */
 	bool InstallResources(const FAcWaterTerrainOwnershipBindingV1& Binding,
 		UTexture2D& CoverageTexture, UTexture2D& BoundaryTexture, UTexture2D& ShoreTexture,
-		TArray<uint8>&& SurfProximity, FString& OutError);
+		FString& OutError);
 	/** Mark staged resources dedicated. The caller has checked the binding is current and staged. */
 	bool CommitDedicated(const FAcWaterTerrainOwnershipBindingV1& Binding, FString& OutError);
 	bool Restore(const FAcWaterTerrainOwnershipBindingV1& Binding, FString& OutError);
@@ -59,7 +58,7 @@ public:
 	bool IsDedicated(const FAcWaterTerrainOwnershipBindingV1& Binding) const;
 	bool GetTextures(const FAcWaterTerrainOwnershipBindingV1& Binding,
 		UTexture2D*& OutCoverageValidity, UTexture2D*& OutRouteBoundary,
-		UTexture2D*& OutShoreDistance, TConstArrayView<uint8>& OutSurfProximity) const;
+		UTexture2D*& OutShoreDistance) const;
 	FLinearColor GetNeighborOwners(uint32 BoundLandblock) const;
 	bool Release(const FAcWaterTerrainOwnershipBindingV1& Binding);
 

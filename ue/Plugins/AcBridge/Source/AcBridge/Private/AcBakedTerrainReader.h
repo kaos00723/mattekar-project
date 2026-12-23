@@ -1,10 +1,12 @@
 #pragma once
 
+#include "AcTerrainControlPrefetch.h"
 #include "Containers/Array.h"
 #include "Containers/Map.h"
 #include "Containers/UnrealString.h"
 #include "CoreTypes.h"
 #include "GenericPlatform/GenericPlatformFile.h"
+#include "HAL/CriticalSection.h"
 #include "Templates/UniquePtr.h"
 
 class UAcWorldStreamer;
@@ -15,9 +17,13 @@ class FAcBakedTerrainReader final
 {
 public:
 	FAcBakedTerrainReader() = default;
+	FAcBakedTerrainReader(const FAcBakedTerrainReader&) = delete;
+	FAcBakedTerrainReader& operator=(const FAcBakedTerrainReader&) = delete;
 
 private:
 	friend class UAcWorldStreamer;
+	friend class FAcTerrainControlPrefetch; // reads control planes on workers
+	friend class FAcTerrainControlPrefetchTest;
 	friend class UAcSurfaceWeatherService; // the streamer's surface-weather wrappers read coverage
 	friend class FAcAuthoredSurfaceTierTest;
 	friend class FAcSharedStaticWeatherTest;
@@ -28,6 +34,7 @@ private:
 	void LoadTerrainWorld(UAcWorldStreamer& Streamer);
 	void LoadTerrainCutMask();
 	void LoadCoverageWorld();
+	/** Safe on any thread between loading the control blob and closing it (ControlFileLock). */
 	bool ReadControlPlanes(uint32 Word, TArray<uint8>& IdxPlane, TArray<uint8>& WtPlane);
 	bool ReadTerrainCutPlan(uint32 LandblockWord, TArray<float>& OutMetres);
 	bool ReadCoveragePlane(uint32 Word, TArray<uint8>& Plane);
@@ -54,8 +61,10 @@ private:
 	FString WorldControlPath;       // abs path to terrain_control.bin (read per landblock; not held in RAM)
 	/** Open read handle to terrain_control.bin, held for the domain's lifetime and seeked per
 	 *  landblock spawn (re-opening per spawn was ~225 open/close pairs per region crossing).
-	 *  Game-thread only. Opened in Initialize (LoadTerrainWorld); closed in Deinitialize. */
+	 *  Opened in Initialize (LoadTerrainWorld); closed in Deinitialize. Workers read through it too, so
+	 *  each seek and read holds the lock, and ControlPrefetch is reset before it closes. */
 	TUniquePtr<IFileHandle> WorldControlFile;
+	FCriticalSection ControlFileLock;
 	int32 WorldControlRes = 0;      // control texels/side (from the control blob header)
 	int32 WorldControlBytesPerTexel = 4; // 4 = v1 RGBA blob, 2 = v2/v3 RG blob (PF_R8G8 textures)
 	int64 WorldControlRecordSize = 0;    // v1/v2 fixed record stride; 0 for v3 (indexed records)
@@ -103,4 +112,7 @@ private:
 	bool HasCoverageRecord(uint32 Word) const { return WorldCoverageV3.Contains(Word); }
 	const FAcControlV3Entry* FindControlRecord(uint32 Word) const { return WorldControlV3.Find(Word); }
 	const FAcCoverageEntry* FindCoverage(uint32 Word) const { return WorldCoverageV3.Find(Word); }
+
+	/** Last member: destroyed first, so its workers end before the file and the indices go. */
+	FAcTerrainControlPrefetch ControlPrefetch{ *this };
 };

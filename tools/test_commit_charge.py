@@ -21,6 +21,8 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import commit_charge  # noqa: E402
 
+GIB = 1024 ** 3
+
 
 class FractionTests(unittest.TestCase):
     def test_fraction_ratio(self) -> None:
@@ -41,26 +43,39 @@ class FractionTests(unittest.TestCase):
 
 
 class WarningTests(unittest.TestCase):
-    def test_below_threshold_is_silent(self) -> None:
-        status = commit_charge.CommitStatus(80, 100)
-        self.assertIsNone(commit_charge.format_warning(status, 0.85))
+    # A 100 GiB limit stops overlapping compiles at 85 GiB committed.
+    LIMIT = 100 * GIB
 
-    def test_at_threshold_warns(self) -> None:
-        status = commit_charge.CommitStatus(85, 100)
-        message = commit_charge.format_warning(status, 0.85)
-        self.assertIsNotNone(message)
-        assert message is not None
-        self.assertIn("WARNING", message)
-        self.assertIn("85%", message)
+    def test_room_is_measured_from_the_overlap_line(self) -> None:
+        self.assertEqual(commit_charge.CommitStatus(80 * GIB, self.LIMIT).room_bytes, 5 * GIB)
+        self.assertEqual(commit_charge.CommitStatus(90 * GIB, self.LIMIT).room_bytes, -5 * GIB)
+
+    def test_warns_before_the_overlap_line_and_past_it(self) -> None:
+        edge = 85 * GIB - commit_charge.WARN_ROOM_BYTES
+        for committed, warns in ((edge - 1, False), (edge, False), (edge + 1, True),
+                                 (85 * GIB, True), (99 * GIB, True)):
+            with self.subTest(committed=committed):
+                message = commit_charge.format_warning(
+                    commit_charge.CommitStatus(committed, self.LIMIT))
+                self.assertEqual(message is not None, warns)
+
+    def test_larger_page_file_clears_the_warning_for_the_same_load(self) -> None:
+        # GH #9295: 112 GiB committed on 96 GiB of RAM, with a 27 GiB and a 96 GiB page file.
+        self.assertIsNotNone(commit_charge.format_warning(
+            commit_charge.CommitStatus(112 * GIB, (96 + 27) * GIB)))
+        self.assertIsNone(commit_charge.format_warning(
+            commit_charge.CommitStatus(112 * GIB, (96 + 96) * GIB)))
+
+    def test_warning_carries_the_figures_and_the_check(self) -> None:
+        message = commit_charge.format_warning(
+            commit_charge.CommitStatus(90 * GIB, self.LIMIT)) or ""
+        for figure in ("90.0", "100.0", "85.0", "5.0"):  # used, limit, line, distance past it
+            self.assertIn(figure, message)
         # #3911: the warning hands over the check to run, not a guess at a service.
         self.assertIn(commit_charge.REMEDY, message)
 
-    def test_above_threshold_reports_gib(self) -> None:
-        gib = 1024 ** 3
-        status = commit_charge.CommitStatus(100 * gib, 112 * gib)
-        message = commit_charge.format_warning(status, 0.85)
-        assert message is not None
-        self.assertIn("100 of 112 GiB", message)
+    def test_unknown_limit_is_silent(self) -> None:
+        self.assertIsNone(commit_charge.format_warning(commit_charge.CommitStatus(5, 0)))
 
 
 @unittest.skipUnless(sys.platform.startswith("win"), "the check is a Windows PowerShell pipeline")
@@ -81,14 +96,17 @@ class RemedyTests(unittest.TestCase):
 
 
 class WarnEntryPointTests(unittest.TestCase):
-    def test_warn_never_raises_when_unavailable(self) -> None:
-        # commit_status() returns None off Windows; warn() must tolerate it.
-        original = commit_charge.commit_status
-        try:
-            commit_charge.commit_status = lambda: None  # type: ignore[assignment]
+    def test_warn_never_raises(self) -> None:
+        full = commit_charge.CommitStatus(99 * GIB, 100 * GIB)
+        broken = mock.Mock(**{"write.side_effect": OSError("closed")})
+        with mock.patch.object(commit_charge, "commit_status", return_value=None):
+            self.assertIsNone(commit_charge.warn())  # as off Windows
+        with mock.patch.object(commit_charge, "commit_status", side_effect=OSError("denied")):
             self.assertIsNone(commit_charge.warn())
-        finally:
-            commit_charge.commit_status = original  # type: ignore[assignment]
+        with mock.patch.object(commit_charge, "commit_status", return_value=full), \
+                mock.patch.object(sys, "stderr", broken):
+            commit_charge.warn()
+            broken.write.assert_called()
 
 
 if __name__ == "__main__":

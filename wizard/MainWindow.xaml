@@ -112,8 +112,8 @@
                         your game files stay on this computer.
                     </TextBlock>
                     <TextBlock Style="{StaticResource Codex.Label}" Margin="0,14,0,4" Text="You will need"/>
-                    <!-- The download line is replaced at start-up with the size setup-package measured
-                         from the hosted release (MainWindow.DownloadNeedIndex). -->
+                    <!-- Replaced at start-up: the disk line with DiskSpace's figures, and the download line
+                         with the size setup-package measured from the hosted release. -->
                     <ItemsControl x:Name="NeedsList" Focusable="False">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -125,7 +125,7 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                         <sys:String>Your Asheron's Call folder, the one with the .dat files</sys:String>
-                        <sys:String>About 25 GB of free disk space</sys:String>
+                        <sys:String>Free disk space</sys:String>
                         <sys:String>An internet connection for a download of about 12 GB</sys:String>
                         <sys:String>About ten minutes</sys:String>
                     </ItemsControl>

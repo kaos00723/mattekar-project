@@ -256,6 +256,7 @@ void FAcNativeSessionWorker::ResetCharacterLocked()
 	bAwaitingSalvageResult = false;
 	PluginSalvageHoldDeadline = 0.0;
 	UnansweredPluginSalvages = 0;
+	LoggedRynthSalvageReasons.Reset();
 	SalvageResult = {};
 	SalvageCombination.Reset();
 	CraftingPrompt = {};

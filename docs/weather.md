@@ -466,6 +466,11 @@ reads its load through that one field. The field covers warm regions, palm
 groves, the desert's aridity and the Northern Direlands canyon around Fort
 Tethana, whose Remastered ground reads dry in Winter.
 
+A piece that should stay bare in Winter carries the `MattekarShedsSnow` component
+tag, as the smithy's painted front sign does (`bShedsSnow` in
+`AcBuildingPictureComponent.cpp`). The roof snow pass still reads it, so no snow
+is laid on the shell behind it. Its mesh therefore needs CPU access.
+
 Drift height uses the local snow load before it is clamped to a cover fraction.
 Latitude and elevation can fill a bank without raising its height limit. The
 material samples the terrain thaw field at ground elevation to lower vertices

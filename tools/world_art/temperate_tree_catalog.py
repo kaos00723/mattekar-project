@@ -159,6 +159,8 @@ FORMAL_GARDEN = {
     0x02001967: 'clipped-topiary',
     0x010043CA: 'clipped-hedge',
     0x010043DB: 'clipped-hedge-corner',
+    0x02001966: 'garden-planter',
+    0x02001961: 'garden-bandstand',
 }
 
 RAIL_FURNISHINGS = {
@@ -517,7 +519,7 @@ def _tree_specs(source, asset, mesh_path, setup_did, recipe, revision, bundle_sl
             raise ValueError(asset + ' stone tiles do not match provenance')
         if setup_did in FORMAL_GARDEN and any(
                 _content_sha256(source / surface[tile]) != surface[tile + '_sha256']
-                for tile in ('stone', 'scroll', 'leaf', 'relief') if tile in surface):
+                for tile in ('stone', 'scroll', 'leaf', 'relief', 'mulch') if tile in surface):
             raise ValueError(asset + ' tiles do not match provenance')
         if asset in PALE_CLIFFS.values() and (
                 surface.get('paint') != 'stone-detail.png' or surface.get('beds') != 'stone-beds.png'

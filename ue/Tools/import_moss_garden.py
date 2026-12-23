@@ -46,7 +46,7 @@ def import_maps():
             if not texture: raise RuntimeError('Missing '+name)
             texture.set_editor_property('srgb', channel=='base')
             texture.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_DEFAULT if channel=='base'
-                                        else unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP)
+                                        else unreal.TextureCompressionSettings.TC_BC7)
             texture.set_editor_property('never_stream', False)
             if not unreal.EditorAssetLibrary.save_loaded_asset(texture): raise RuntimeError('Cannot save '+name)
             textures[family][channel] = texture

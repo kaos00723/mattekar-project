@@ -33,7 +33,7 @@ def import_maps(folder, root):
             raise RuntimeError('Cannot import study map ' + name)
         texture.set_editor_property('srgb', colour)
         texture.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_DEFAULT if colour
-                                    else unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP)
+                                    else unreal.TextureCompressionSettings.TC_BC7)
         texture.set_editor_property('address_x', unreal.TextureAddress.TA_WRAP if name.startswith(('Strata', 'Ceiling'))
                                     else unreal.TextureAddress.TA_CLAMP)
         texture.set_editor_property('address_y', texture.get_editor_property('address_x'))

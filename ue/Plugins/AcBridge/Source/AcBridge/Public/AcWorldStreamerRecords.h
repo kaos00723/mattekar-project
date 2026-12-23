@@ -33,7 +33,6 @@ struct FAcWaterOwnershipResourceState
 	uint64 StreamGeneration = 0;
 	uint64 OwnerEpoch = 0;
 	bool bDedicated = false;
-	TArray<uint8> SurfProximity;
 	TWeakObjectPtr<UMeshComponent> TerrainSurface;
 };
 
@@ -73,6 +72,13 @@ struct FAcStaticSnowBinding
 	uint64 StreamGeneration = 0;
 	uint32 GroupPlacementCount = 0;
 	EAcStaticSnowSpatialKindV1 SpatialKind = EAcStaticSnowSpatialKindV1::StaticComponent;
+
+	/** Parts and finishes rebuilt after a World Art toggle leave their old entries behind. */
+	void DropDeadInstances()
+	{
+		Followers.RemoveAll([](const TWeakObjectPtr<UMeshComponent>& Follower) { return !Follower.IsValid(); });
+		MaterialInstances.RemoveAll([](const TWeakObjectPtr<UMaterialInstanceDynamic>& MID) { return !MID.IsValid(); });
+	}
 };
 
 struct FAcDatOutdoorBlock
@@ -151,6 +157,8 @@ struct FAcStreamSteadyKey
 struct FAcPendingSceneBuild
 {
 	TArray<TWeakObjectPtr<AActor>> Actors;
+	/** The block's building shells realized so far, for ShelterCeilingArt. */
+	TArray<TWeakObjectPtr<UStaticMeshComponent>> BuildingShells;
 	int32 NextMeshCheckIndex = 0;
 	int32 NextPlacementIndex = 0;
 	bool bMeshPassSawPending = false;

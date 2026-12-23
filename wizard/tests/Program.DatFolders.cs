@@ -43,6 +43,11 @@ internal static partial class Program
             new(custom, assigned)];
         True(expected.SequenceEqual(DatFolderSlots.WorldInputs(temp.Path, tools, folders, "retail")),
             "stage both bases, and the endpoint's assigned overlay");
+        DatWorldInput[] extra = [expected[1], expected[2]];
+        True(extra.SequenceEqual(DatFolderSlots.ExtraInputs(temp.Path, tools, folders, retail)),
+            "an install refreshes the other folder and the server's patches besides its own");
+        Equal(0, DatFolderSlots.ExtraInputs(Path.Combine(temp.Path, "new"), Path.Combine(temp.Path, "new"), null, retail).Length,
+            "a first install has nothing else to refresh");
         File.AppendAllText(Path.Combine(custom, "client_portal.dat"), "changed DAT");
         True(DatFolderSlots.WorldInputs(temp.Path, tools, folders, "retail").All(input => input.Overlay is null),
             "an overlay for the old base is omitted after the DAT changes");

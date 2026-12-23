@@ -67,6 +67,14 @@ bool FAcFixtureLightTest::RunTest(const FString&)
 	TestTrue(TEXT("a warm chandelier owns an amber light, with some blue in it"), Warm && Warm->Colour.IsSet() &&
 		Warm->Colour->R > Warm->Colour->G && Warm->Colour->G > Warm->Colour->B && Warm->Colour->B > 0.f);
 	TestNull(TEXT("a retail chandelier in a building keeps its native light"), AcFixtureLight::FindLamp(0x02000081, false));
+	const AcFixtureLight::FProfile* StreetLamp = AcFixtureLight::FindLamp(0x02001239, /*bInDungeon*/ false);
+	if (TestNotNull(TEXT("the Viamontian street lamp has its own light"), StreetLamp))
+	{
+		const AcFixtureLight::FShape Shape = AcFixtureLight::Resolve(StreetLamp, /*bOutdoor*/ true, Policy);
+		TestTrue(TEXT("of another colour alone: place, reach and strength stay native"), StreetLamp->Colour.IsSet() &&
+			!StreetLamp->EmitterLocation && Shape.RangeM == Policy.RangeM && Shape.IntensityScale == Policy.IntensityScale &&
+			Shape.SourceRadiusCm == Policy.SourceRadiusCm);
+	}
 	const AcFixtureLight::FProfile* RetailDungeon = AcFixtureLight::FindLamp(0x02000081, /*bInDungeon*/ true);
 	TestTrue(TEXT("and in a dungeon its native colour"), RetailDungeon && !RetailDungeon->Colour.IsSet());
 	return true;

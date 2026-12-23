@@ -750,3 +750,84 @@ bool UAcObjectMirror::ApplyPresentationTransformOverride(AActor& Actor, uint32 O
 	}
 	return true;
 }
+
+bool UAcObjectMirror::IsCorpseHeldForDeath(const FAcCoherentPresentationFrameV1& Presentation, uint32 CorpseId) const
+{
+	const uint32* DyingId = Presentation.HiddenCorpses.Find(CorpseId);
+	if (!DyingId)
+	{
+		return false;
+	}
+	const AActor* Dying = FindDyingCreatureActor(*DyingId);
+	if (!Dying)
+	{
+		Dying = FindMirroredActor(*DyingId);
+	}
+	return Dying && !Dying->IsHidden();
+}
+
+void UAcObjectMirror::ShowMirroredActor(uint32 ObjectId)
+{
+	AActor* Actor = FindMirroredActor(ObjectId);
+	if (!Actor)
+	{
+		return;
+	}
+	const bool bUnseen = IsInUnseenRoom(ObjectId);
+	Actor->SetActorHiddenInGame(bUnseen);
+	if (bUnseen)
+	{
+		Actor->SetActorEnableCollision(false);
+		ActorsHiddenInUnseenRooms.Add(Actor);
+	}
+}
+
+void UAcObjectMirror::HideObjectsInUnseenRooms(const FAcCoherentPresentationFrameV1& Presentation,
+	const UAcWorldStreamer* Streamer)
+{
+	TSet<TWeakObjectPtr<AActor>> Released = MoveTemp(ActorsHiddenInUnseenRooms);
+	ActorsHiddenInUnseenRooms.Reset();
+	ObjectsInUnseenRooms.Reset();
+	const auto IsUnseen = [Streamer](const AcObject& Object)
+	{
+		return (Object.cell_id & 0xFFFFu) >= 0x100u && Streamer && Streamer->IsRoomUnseenFromOutside(Object.cell_id);
+	};
+	const auto Hide = [this, &Released](AActor* Actor)
+	{
+		if (!Actor || (!Released.Remove(Actor) && Actor->IsHidden()))
+		{
+			return; // not mirrored yet, or another owner hides it
+		}
+		Actor->SetActorHiddenInGame(true);
+		Actor->SetActorEnableCollision(false);
+		ActorsHiddenInUnseenRooms.Add(Actor);
+	};
+	for (const FAcAnimatedObjectPresentationFrameV1& Published : Presentation.Objects)
+	{
+		if (Published.Object.object_id != Presentation.PlayerGuid && IsUnseen(Published.Object))
+		{
+			ObjectsInUnseenRooms.Add(Published.Object.object_id);
+			Hide(FindMirroredActor(Published.Object.object_id));
+		}
+	}
+	TSet<const AActor*> Dying;
+	for (const TPair<uint32, TWeakObjectPtr<AActor>>& Body : DyingCreatureActors)
+	{
+		Dying.Add(Body.Value.Get());
+	}
+	for (const TPair<uint32, FAcAnimatedObjectPresentationFrameV1>& Body : Presentation.DyingCreatures)
+	{
+		if (IsUnseen(Body.Value.Object))
+		{
+			Hide(FindDyingCreatureActor(Body.Key));
+		}
+	}
+	for (const TWeakObjectPtr<AActor>& Entry : Released)
+	{
+		if (AActor* Actor = Entry.Get())
+		{
+			Actor->SetActorHiddenInGame(false);
+			Actor->SetActorEnableCollision(!Dying.Contains(Actor)); // a death pose never collides
+		}
+	}
+}

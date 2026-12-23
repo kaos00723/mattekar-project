@@ -6,6 +6,7 @@
 #include "AcHoltburgPresentationComponent.h"
 
 #include "Components/StaticMeshComponent.h"
+#include "Containers/StaticArray.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -67,22 +68,56 @@ bool FAcPresentationSurfaceTierTest::RunTest(const FString&)
 	Source->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
 	Source->RegisterComponent();
 	UMaterialInterface* NativeMaterial = Source->GetMaterial(0);
+	// This copy is assigned the bridge's finish below, and comes before the bridge that owns it.
+	UStaticMesh* Plain = Source->GetStaticMesh();
+	UStaticMeshComponent* EarlyCopy =
+		UAcHoltburgPresentationComponent::AddMesh(*Source, *Source, Plain, EAcPresentationLighting::RetainSource);
 	UStaticMeshComponent* Addition = UAcHoltburgPresentationComponent::AddMesh(*Source, *Source, BridgeMesh, EAcPresentationLighting::RetainSource);
+	UStaticMeshComponent* Refinished = UAcHoltburgPresentationComponent::AddMesh(*Source, *Source, BridgeMesh,
+		EAcPresentationLighting::RetainSource, NAME_None, FTransform::Identity, Thatch);
 	UAcHoltburgPresentationComponent::AddSurface(*Source, 0, Thatch);
 	UAcHoltburgPresentationComponent* Owner = Actor->FindComponentByClass<UAcHoltburgPresentationComponent>();
-	if (!TestNotNull(TEXT("bridge addition"), Addition) || !TestNotNull(TEXT("presentation owner"), Owner) ||
+	if (!TestNotNull(TEXT("bridge addition"), Addition) || !TestNotNull(TEXT("refinished addition"), Refinished) ||
+		!TestNotNull(TEXT("presentation owner"), Owner) ||
 		!TestTrue(TEXT("bridge has several slots"), Addition->GetNumMaterials() > 1))
 	{
 		World->DestroyWorld(false);
 		return false;
 	}
+	// During async loading another part on this owner can return the same
+	// master as the override before its tier instance becomes available.
+	Owner->SurfaceTier.Remember(Thatch, Thatch);
+	TestFalse(TEXT("A sibling's master does not belong to the mesh default"),
+		Owner->SurfaceTier.IsOwn(Thatch, BridgeMesh->GetMaterial(0)));
 	// Another owner's MID (a weather wrapper) on the last slot is never rebound.
 	const int32 ForeignSlot = Addition->GetNumMaterials() - 1;
 	UMaterialInstanceDynamic* Foreign = UMaterialInstanceDynamic::Create(BridgeMesh->GetMaterial(ForeignSlot), Actor);
 	Addition->SetMaterial(ForeignSlot, Foreign);
+	// Copies whose owner assigned them a finish that a sibling wears as its own, one with tiers and one
+	// without: a refresh keeps that finish at its tier and never puts back the copy mesh's asset material
+	// (the ancient sanctuary's room, #9273).
+	const TStaticArray<UMaterialInterface*, 2> AssignedFinishes{BridgeMesh->GetMaterial(0), NativeMaterial};
+	const TStaticArray<UStaticMeshComponent*, 2> Assigned{
+		EarlyCopy,
+		UAcHoltburgPresentationComponent::AddMesh(*Source, *Source, BridgeMesh, EAcPresentationLighting::RetainSource)};
+	UStaticMeshComponent* PlainSibling =
+		UAcHoltburgPresentationComponent::AddMesh(*Source, *Source, Plain, EAcPresentationLighting::RetainSource);
+	if (!TestTrue(TEXT("assigned copies"), Assigned[0] && Assigned[1] && PlainSibling))
+	{
+		World->DestroyWorld(false);
+		return false;
+	}
+	for (int32 Index = 0; Index < Assigned.Num(); ++Index) { Assigned[Index]->SetMaterial(0, AssignedFinishes[Index]); }
 
 	auto CheckAddition = [&](const TCHAR* When)
 	{
+		UMaterialInterface* TierFinish = Assets->ResolveSurfaceShaderMaterial(Thatch);
+		TestEqual(FString::Printf(TEXT("%s: the placement keeps its own finish"), When),
+			Refinished->GetMaterial(0), TierFinish);
+		TestFalse(TEXT("A sibling's tier does not belong to the mesh default"),
+			Owner->SurfaceTier.IsOwn(TierFinish, BridgeMesh->GetMaterial(0)));
+		TestEqual(TEXT("Other slots still use the mesh's finish"), Refinished->GetMaterial(1),
+			Assets->ResolveSurfaceShaderMaterial(BridgeMesh->GetMaterial(1)));
 		bool bAnyTiered = false;
 		for (int32 Slot = 0; Slot < ForeignSlot; ++Slot)
 		{
@@ -95,6 +130,11 @@ bool FAcPresentationSurfaceTierTest::RunTest(const FString&)
 		TestTrue(FString::Printf(TEXT("%s: the bridge has tiered slots"), When), bAnyTiered);
 		TestEqual(FString::Printf(TEXT("%s: a foreign MID is left to its owner"), When),
 			Addition->GetMaterial(ForeignSlot), static_cast<UMaterialInterface*>(Foreign));
+		for (int32 Index = 0; Index < Assigned.Num(); ++Index)
+		{
+			TestEqual(FString::Printf(TEXT("%s: assigned finish %d stays, at its tier"), When, Index),
+				Assigned[Index]->GetMaterial(0), Assets->ResolveSurfaceShaderMaterial(AssignedFinishes[Index]));
+		}
 	};
 	Owner->RefreshSurfaceTier(*Assets);
 	CheckAddition(TEXT("High"));
@@ -113,6 +153,11 @@ bool FAcPresentationSurfaceTierTest::RunTest(const FString&)
 		Owner->IsOwnSurface(0, LoadMaterial(Remaster + TEXT("SurfaceTiers/"), TEXT("MI_Thatch_SurfaceHigh"))));
 	Owner->Restore();
 	TestEqual(TEXT("Classic restores the native material"), Source->GetMaterial(0), NativeMaterial);
+	Refinished->SetMaterial(0, Foreign);
+	Assets->SetSurfaceShaderTier(2);
+	Owner->RefreshSurfaceTier(*Assets);
+	TestEqual(TEXT("A wrapper over the placement finish stays with its owner"),
+		Refinished->GetMaterial(0), static_cast<UMaterialInterface*>(Foreign));
 	World->DestroyWorld(false);
 	return true;
 }

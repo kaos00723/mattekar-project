@@ -89,11 +89,11 @@ void UAcWadingAudio::BeginLoad()
 
 void UAcWadingAudio::ConsumeBank()
 {
-	const FBank Bank = Pending.Consume();
-	for (const AcPreparedSounds::FSound& Sound : Bank.Sounds)
+	FBank Bank = Pending.Consume();
+	for (AcPreparedSounds::FSound& Sound : Bank.Sounds)
 	{
 		UAcRuntimeSoundWave* Wave = NewObject<UAcRuntimeSoundWave>(this);
-		Wave->InitializeFromRuntimeData(Sound.Data, Sound.Role == TEXT("push")
+		Wave->InitializeFromRuntimeData(MoveTemp(Sound.Data), Sound.Role == TEXT("push")
 			? EAcRuntimeSoundPlayback::Loop : EAcRuntimeSoundPlayback::OneShot);
 		if (Sound.Role == TEXT("step"))
 		{

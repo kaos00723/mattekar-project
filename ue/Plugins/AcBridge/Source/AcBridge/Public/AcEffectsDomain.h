@@ -231,6 +231,8 @@ public:
 		TArray<TWeakObjectPtr<ULightComponent>>* OutComponents = nullptr, bool bOutdoor = false,
 		bool bFixtureHousing = false, bool bCreatureLight = false, uint32 SourceCellId = 0,
 		uint32 PlacementModelId = 0);
+	/** Apply the housing treatment again to a fixture whose meshes arrived after its light. */
+	void RefreshFixtureHousing(AActor& Actor);
 	/** Diagnostics (ac.OlthoiLights): one line per setup light standing in each of Cells. */
 	void DescribeCellLights(const TSet<uint32>& Cells, TMap<uint32, TArray<FString>>& OutLines) const;
 	/** Whether a fixture's own light (a candle's, a torch's; not a bare light marker) stands within RadiusCm. */
@@ -337,6 +339,7 @@ private:
 	friend class FAcNativeFlameRowsTest;
 	/** DrawsNativeRows over one census owner, seen from Viewer: the native walk's own tests for a drawn row. */
 	static bool DrawsRows(const FAcNativeParticleOwner& Owner, const FVector& Viewer, const FIntVector& WorldOrigin);
+	friend class FAcEffectsContactPuffDriftTest;
 	friend class FAcBronzeDoorTest;
 	friend class FAcFrontSurfaceFadeTest;
 	friend class FAcTranslucentActorWeatherTest;
@@ -748,10 +751,9 @@ private:
 	// Per-slot deactivate timer, parallel to EnvironmentalContactPool. Reactivating a slot
 	// cancels its previous timer, so a stale deactivation callback cannot stop a new burst.
 	TArray<FTimerHandle> EnvironmentalContactPoolTimers;
-	// Per-slot wind state, parallel to EnvironmentalContactPool. Exposure is sampled at the
-	// contact location when the burst spawns; offset bounds total rigid translation over its life.
+	// Per-slot wind exposure, parallel to EnvironmentalContactPool, sampled at the contact
+	// location when the burst spawns.
 	TArray<float> EnvironmentalContactPoolWindExposure;
-	TArray<FVector> EnvironmentalContactPoolWindOffsetCm;
 	int32 EnvironmentalContactPoolCursor = 0;
 	TMap<uint64, FEnvironmentalContactEmissionTrack> EnvironmentalContactEmissionTracks;
 	bool bEnvironmentalContactAssetsUnavailable = false;

@@ -13,7 +13,7 @@ class UTexture;
 
 // The remastered town banners (docs/remastered-signs.md): each town's banner Setup carries its own
 // art on one retail Surface no other banner uses, and under Remastered World Art that slot shows the
-// remastered painting. Holtburg's banner has its own presentation (UAcHoltburgCommonPropComponent).
+// remastered painting. The Aluvian ones, Holtburg's with them, hang a cloth in a frame (UAcTownBannerFrameLoadComponent).
 namespace AcTownBanners
 {
 inline constexpr uint32 FirstSetupId = 0x020006D7;
@@ -25,6 +25,11 @@ bool IsBannerSetup(uint32 SetupId);
 TArray<FSoftObjectPath> AssetPaths();
 /** The painting of Surface, or an empty path when Surface is no town banner's own art. */
 FSoftObjectPath PaintingPath(uint32 Surface);
+/** The slot of Source that carries a town banner's own art, or INDEX_NONE, and its painting. */
+int32 FindBannerSlot(const UMeshComponent& Source, FSoftObjectPath& OutPainting);
+/** The mirror wraps a banner's slots in their weather (#2770) a few frames after it spawns. True while
+ *  Current is not wrapped yet, for 5 s at most: a finish copied before then is dry and has no surface tier. */
+bool AwaitsWeather(const UMeshComponent& Source, const UMaterialInterface* Current, float WaitedSeconds);
 /** Under Remastered World Art, show the painting on Source's banner art slot. A painting that is not
  *  resident yet is loaded first; the slot keeps its retail art until it lands. */
 void Attach(UMeshComponent& Source, uint32 SetupId);

@@ -286,7 +286,7 @@ def reward_finishes():
 
 def master(mat, name, response):
     mel.delete_unused_expressions(mat)
-    weather.compose_exterior(mat, {'response': response})
+    weather.compose_exterior(mat, {'response': response, 'allow_snow': True})
     mel.recompile_material(mat)
     return promote(mat, ROOT+'M_chest_'+name)
 

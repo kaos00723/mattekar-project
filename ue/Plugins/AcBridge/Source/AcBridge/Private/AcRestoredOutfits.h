@@ -11,6 +11,7 @@
 #include "UObject/ObjectKey.h"
 #include "AcRestoredOutfits.generated.h"
 
+struct FAcGarmentSeams;
 class FAcRuntimeContentArchive;
 class FAcCharacterTextureRemaps;
 namespace AcCore { struct FTextureMapChange; }
@@ -67,9 +68,12 @@ void AcPollRestoredCharactersHotkey(class UWorld* World);
 enum class EAcRestoredOutfitResult : uint8
 {
 	Built,
-	/** An input is not ready yet (a piece still rounding, a follower mesh not resident, or this
-	 *  frame's build allowance spent); present Classic and ask again later. */
+	/** An input is not ready yet (a piece still rounding or a follower mesh not resident); keep the current look and
+	 *  ask again later. */
 	Pending,
+	/** Every input is in and the outfit is being put together off the game thread, or waits for a later frame's build
+	 *  allowance: a few frames at most. Keep the current look and ask again. */
+	Building,
 	/** This outfit cannot be Restored (no joint table, or the mesh build failed); present Classic. */
 	Unavailable,
 };
@@ -119,6 +123,7 @@ public:
 
 	/** Drop every cached outfit and the archive (a reconfigured corpus). */
 	void Reset();
+	virtual void BeginDestroy() override;
 	/** Read the worn catalog and its payloads again and rebuild every outfit on next use, keeping the rounded parts
 	 *  (ac.WornReload); returns the payload directories the old catalog named. */
 	TArray<FString> ReloadWorn();
@@ -158,10 +163,63 @@ private:
 		}
 	};
 
+	/** An outfit's geometry put together from its pieces, with its garments fitted on, its joints cut and its render
+	 *  buffers filled: pure mesh work, 5-15 ms for a townsman (#9372) and 30 ms or more for a robe (#9280), so it runs off
+	 *  the game thread. It reads the pieces (Pieces, and AcItemReplacement's payloads) and the garments' payloads and
+	 *  fits, which WornGarments owns: WaitForOutfitJobs runs before any of those are dropped. Everything else it holds
+	 *  itself. */
+	struct FOutfitJob
+	{
+		FReferenceSkeleton RigBones;
+		FAcRestoredPartJoints Joints;
+		TArray<FAcRestoredOutfitPiece> Pieces;
+		TArray<FAcWornGarmentDraw> Garments;
+		TArray<FTransform> PartBinds;
+		TArray<FVector3f> PartScales;
+		/** The retail mesh of each covered part; empty for the others. */
+		TArray<TOptional<FAcRuntimeStaticMeshData>> RetailParts;
+		FTransform RootBind = FTransform::Identity;
+		int32 FirstGarmentSlot = 0;
+		bool bWiden = true;
+		bool bPlace = true;
+		bool bCoarse = false;
+
+		/** The outfit to draw, and its coarser level when bCoarse. */
+		FAcRuntimeSkeletalMeshData Mesh;
+		FAcRuntimeSkeletalMeshData Coarse;
+		/** The outfit before its joints were cut, when they were: what a garment's recolour projects from. */
+		FAcRuntimeSkeletalMeshData Uncut;
+		TSharedPtr<const FAcGarmentSeams> Seams;
+		FAcRuntimeSkeletalBoundsBasis BoundsBasis;
+		/** Mesh and Coarse with their render buffers filled. */
+		TSharedPtr<FAcRuntimeSkeletalPrepared> Prepared;
+		/** Per garment. */
+		TArray<TArray<FAcWornPartWidths>> Widths;
+		TArray<TArray<FAcWornPartWidening>> Widening;
+		/** Why the outfit cannot be built; empty when it can. */
+		FString Error;
+		/** Why its joints could not be cut; it then draws whole. */
+		FString SplitError;
+
+		uint64 LastAskedFrame = 0;
+		UE::Tasks::FTask Task;
+	};
+	/** Everything a job needs for its garments but its first garment's slot. */
+	static void SetGarmentInputs(FOutfitJob& Job, TConstArrayView<FAcWornGarmentDraw> Garments,
+		TConstArrayView<FTransform> RigPose, TConstArrayView<FVector3f> PartScales, TConstArrayView<uint32> PartGfx,
+		const TBitArray<>& Covered);
+	/** A job's steps, in order; each does nothing once Error is set. */
+	static void AssemblePieces(FOutfitJob& Job);
+	static void FitGarments(FOutfitJob& Job);
+	static void CutJoints(FOutfitJob& Job);
+	static void FillBuffers(FOutfitJob& Job);
+	void WaitForOutfitJobs();
+
 	bool EnsureArchive();
-	/** Record a baked garment's live palette recolour (its region map) in Out; nothing when it has no palette regions. */
+	/** Record a baked garment's live palette recolour (its region map) in Out, read
+	 *  from the garment's Section of the outfit before its joints were cut (MeshData); nothing when it has no palette regions. */
 	void AddGarmentRecolor(const struct FAcWornGarmentDraw& Garment, const FAcRuntimeSkeletalMeshData& MeshData,
-		const FReferenceSkeleton& RigBones, const FAcRuntimeSkeletalCompose& Compose, TConstArrayView<uint32> PartGfx,
+		const FAcRuntimeSkeletalMeshSection& Section, const FReferenceSkeleton& RigBones, const FAcRuntimeSkeletalCompose& Compose, TConstArrayView<uint32> PartGfx,
 		const FAcCharacterTextureRemaps& Remaps, UAcRuntimeContentCacheDomain& Content, int32 Slot, FAcRestoredOutfitCompose& Out);
 	/** Record a garment tinted through its payload's palette.json: the covered parts' retail texels per palette index,
 	 *  each surface in its current (overridden) texture; false when no covered part has a palette-indexed surface. */
@@ -184,6 +242,8 @@ private:
 	};
 	/** Shared with the worker that rounds it, so thread-safe reference counting. */
 	TMap<uint32, TSharedPtr<FPieceJob, ESPMode::ThreadSafe>> PendingPieces;
+	/** Outfits being put together, or ready and not yet asked for again. */
+	TMap<FOutfitKey, TSharedPtr<FOutfitJob, ESPMode::ThreadSafe>> OutfitJobs;
 	uint64 BuildFrame = 0;
 	int32 BuildsThisFrame = 0;
 	double BuildBudgetScale = 1.0;

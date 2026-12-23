@@ -91,6 +91,20 @@ bool FAcFurnishedChamberTest::RunTest(const FString&)
 		FString(TEXT("SideArchCC@0 SideSolidCC@90 SideSolidCC@180 SideSolidCC@270")));
 	TestEqual(TEXT("four inside corners take posts"), Plan.CornerYawDegrees.Num(), 4);
 	TestTrue(TEXT("a cap closes the ceiling"), Plan.bClosedCeiling);
+
+	// The scarlet hanging of 0x7202's turned rooms is pinned a metre from the +X -Y corner.
+	FAcEnvCell Hung = Greeter;
+	Hung.AcPos = FVector(20, -40, 0);
+	Hung.AcRot = FQuat(FVector::UpVector, UE_HALF_PI);
+	FAcScenePlacement& Hanging = Hung.Statics.AddDefaulted_GetRef();
+	Hanging.ModelId = 0x01000EBA;
+	Hanging.AcPos = Hung.AcPos + Hung.AcRot.RotateVector(FVector(4.89, -3.79, 3.18));
+	TestTrue(TEXT("a room with the hanging plans"), AcFurnishedChamber::Plan(Hung, Find, Plan));
+	TestTrue(TEXT("only the post over the hanging goes"), Plan.CornerYawDegrees.Num() == 3 && !Plan.CornerYawDegrees.Contains(180.0f));
+	Hanging.AcPos = Hung.AcPos + Hung.AcRot.RotateVector(FVector(4.89, 0, 3.18));
+	TestTrue(TEXT("a hanging in the middle of a wall"), AcFurnishedChamber::Plan(Hung, Find, Plan));
+	TestEqual(TEXT("keeps every post"), Plan.CornerYawDegrees.Num(), 4);
+	AcFurnishedChamber::Plan(Greeter, Find, Plan);
 	TestTrue(TEXT("the stair room plans"), AcFurnishedChamber::Plan(ChamberCell(Academy, {GreeterArch,
 		ChamberPortal(0x02E6, FVector(-5, -5, 6), FVector(5, 5, 6))}), Find, Plan));
 	TestFalse(TEXT("an upper storey leaves the ceiling open"), Plan.bClosedCeiling);

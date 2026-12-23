@@ -375,9 +375,13 @@ void UAcSpellEffectDomain::HideBody(uint32 ObjectId, FProjectile& Projectile, bo
 	}
 	// A retiring actor has already left the mirror's map, so showing one again never brings a retired body back.
 	AActor* Actor = Mirror ? Mirror->FindMirroredActor(ObjectId) : nullptr;
-	if (Actor)
+	if (Actor && bHide)
 	{
-		Actor->SetActorHiddenInGame(bHide);
+		Actor->SetActorHiddenInGame(true);
+	}
+	else if (Actor)
+	{
+		Mirror->ShowMirroredActor(ObjectId);
 	}
 	Projectile.Rules.SetBodyHidden(bHide);
 	Projectile.HiddenBody = bHide ? Actor : nullptr;

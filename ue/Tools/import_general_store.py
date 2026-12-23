@@ -17,9 +17,12 @@ from holtburg_town_source import validate as validate_town
 import preview_holtburg_tavern_patch
 import authored_roof_weather as weather
 from material_weather_intent import exempt,exterior
+from precision_field import add_tile_anchored_position_cm
 
 ROOT = '/Game/Mattekar/Rendition/Holtburg/Town/GeneralStore'
 TAVERN = '/Game/Mattekar/Rendition/Holtburg/Tavern'
+# floor.hlsl repeats its stone every 240 x 200 cm; both divide this.
+FLOOR_PERIOD_CM = 1200.0
 SOURCE = Path(__file__).resolve().parents[1]/'SourceArt/Mattekar/Rendition/Holtburg/GeneralStore'
 
 
@@ -73,6 +76,12 @@ def refresh_opening():
     print('GENERAL_STORE_OPENING_SAVED')
 
 
+def anchor_floor(candidate,bindings):
+    # The flagstones are laid in world space, whose origin rebases with the player's route (#9265).
+    create=lambda kind,x,y:unreal.MaterialEditingLibrary.create_material_expression(candidate,kind,x,y)
+    bindings['P']=add_tile_anchored_position_cm(create,weather.RUNTIME+'/MPC_AcWorld',FLOOR_PERIOD_CM,-900,900)
+
+
 def surface_material(name, family, shader):
     material=importlib.reload(preview_holtburg_tavern_patch).material
     texture_kind='floor' if family=='Floor' else 'stone'
@@ -88,7 +97,8 @@ def surface_material(name, family, shader):
     # Keep the shared floor two-sided; only the cellar's floor/ceiling binding culls backs.
     extend=(lambda candidate: candidate.set_editor_property('two_sided',False)) if name=='BasementFloor' else None
     candidate=material(textures,SOURCE/(shader+'.hlsl'),1 if shader=='stone_wall' else 0,
-                       model_space=shader in ('rug','stairs','basement_wall'),extend=extend)
+                       model_space=shader in ('rug','stairs','basement_wall'),extend=extend,
+                       bind=anchor_floor if shader=='floor' else None)
     # Placed stairs can stand outdoors: they compose the gated stage, dry under a roof (#4596).
     if name=='Stairs':exterior(candidate,weather.OAK)
     else:exempt(candidate,'interior')
@@ -122,6 +132,16 @@ def refresh_basement_floor():
     if not unreal.EditorAssetLibrary.save_loaded_asset(cap):
         raise RuntimeError('Failed to save basement cap material binding')
     print('GENERAL_STORE_BASEMENT_FLOOR_SAVED')
+
+
+def refresh_stone_floors():
+    """Rebuild only the two flagstone finishes in place; retain every binding to them."""
+    if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world():
+        raise RuntimeError('Stop PIE before importing')
+    validate()
+    for name in ('StoneFloor','BasementFloor'):
+        surface_material(name,'Stone','floor')
+    print('GENERAL_STORE_STONE_FLOORS_SAVED')
 
 
 def refresh_materials():
@@ -195,6 +215,8 @@ if __name__=='__main__':
         build(only='surround')
     elif len(sys.argv)>1 and sys.argv[1]=='basement':
         refresh_basement_floor()
+    elif len(sys.argv)>1 and sys.argv[1]=='stone-floors':
+        refresh_stone_floors()
     elif len(sys.argv)>1 and sys.argv[1]=='basement-cap':
         build(only='basement_cap')
     else:

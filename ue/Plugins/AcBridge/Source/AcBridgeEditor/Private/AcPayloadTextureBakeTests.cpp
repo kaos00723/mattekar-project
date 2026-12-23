@@ -1,4 +1,5 @@
 #include "AcPayloadTextureBakeCommandlet.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -67,7 +68,7 @@ static bool AcNear(const FColor A, const FColor B)
 // what the PNG did. A data map is not converted from sRGB to linear: mid-grey stays 128, not 55.
 bool FAcPayloadTextureBakeValuesTest::RunTest(const FString& Parameters)
 {
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("PayloadTextureBake"), FGuid::NewGuid().ToString());
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("PayloadTextureBake"), FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root, false, true); };
 	const FColor BaseColor(145, 138, 122, 255);
 	const FColor Normal(128, 64, 200, 255);

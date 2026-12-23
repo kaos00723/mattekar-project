@@ -16,6 +16,7 @@
 #include "InputCoreTypes.h"
 #include "Misc/App.h"
 #include "Slate/UMGDragDropOp.h"
+#include "UObject/GarbageCollection.h"
 #include "Widgets/SWidget.h"
 #include "Misc/AutomationTest.h"
 
@@ -830,6 +831,30 @@ bool FAcInventoryDollPlacePointerDragTest::RunTest(const FString& Parameters)
 			Move.Action == AC_INVENTORY_ACTION_MOVE_EXACT && Move.SourceIid == static_cast<uint32>(ClubIid) &&
 			Move.DestinationIid == PlayerIid);
 	}
+	return true;
+}
+
+// #9366: a window taken down at a logout is collected; each one used to stay, with every item widget it held.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcInventoryRemovedWindowCollectedTest,
+	"Mattekar.UI.Inventory.RemovedWindowIsCollected",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcInventoryRemovedWindowCollectedTest::RunTest(const FString& Parameters)
+{
+	(void)Parameters;
+	using namespace AcInventoryDollTests;
+	TWeakObjectPtr<UAcInventoryWidget> Removed;
+	{
+		FSinkWindow Window;
+		if (!Window.Open(*this))
+		{
+			return false;
+		}
+		Publish(Window.Model(), Kit());
+		Removed = Window.Inventory;
+	}
+	CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+	TestFalse(TEXT("the removed inventory window is collected"), Removed.IsValid());
 	return true;
 }
 

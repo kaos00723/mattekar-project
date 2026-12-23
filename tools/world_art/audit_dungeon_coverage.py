@@ -38,6 +38,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from uuid import uuid4
 
+from tools.commit_charge import available_memory
 from tools.world_art import coverage_runs as runs
 from tools.world_art import coverage_status as marks
 from tools.world_art import envcell_profile as profile
@@ -48,6 +49,8 @@ TILESETS = profile.REPO / "tools/music/interior_tilesets.json"
 REPORTS = profile.REPO / "out/dungeon-coverage"
 # Cells asked of the editor at a time; a run stopped mid-chunk loses only that chunk.
 CHUNK = 48
+# A request's live meshes can add about 15 GB to the editor's commit.
+MIN_COMMIT_GB = 16
 # The whole run's progress, "<built> <total>", for the editor's Dungeon Atlas panel.
 RUN_PROGRESS = profile.REPO / "ue/Saved/DungeonCoverage/run.progress"
 # A dressed cell is partial when a role of its retail shell (floor, walls, ceiling) of at least ROLE_M2 is less than
@@ -325,11 +328,20 @@ def request_line(cell: int, neighbours, objects=()) -> str:
     return f"{line}|{server_objects.request_tokens(objects)}" if objects else line
 
 
+def check_commit() -> None:
+    """Stop between requests while Windows can still commit memory: running out kills the editor (#9125)."""
+    memory = available_memory()
+    if memory and memory.commit_bytes < MIN_COMMIT_GB * 2**30:
+        raise RuntimeError(f"Only {memory.commit_bytes / 2**30:.0f} GB of commit is free (the audit needs "
+                           f"{MIN_COMMIT_GB}). Close another editor or restart this one.")
+
+
 def request_native(probes, neighbours, stall_seconds: float = 660.0, objects=None):
     """Build the probes in the running game; waits while the native job reports progress (a batch may take 600 s).
     objects: cell -> the server objects placed there, whose owners each row then names."""
     from tools.harness.editor_bridge import EditorBridge
 
+    check_commit()
     bridge = EditorBridge(timeout=120)
     bridge.connect()
     if not bridge.is_pie_running():

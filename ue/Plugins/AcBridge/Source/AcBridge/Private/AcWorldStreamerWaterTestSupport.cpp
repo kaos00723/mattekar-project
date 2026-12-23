@@ -1,5 +1,7 @@
 #include "AcWorldStreamer.h"
 #include "AcWorldStreamerState.h"
+#include "AcWaterBuild.h"
+#include "AcWorldStreamerWaterFlow.h"
 
 #include "GameFramework/Actor.h"
 
@@ -14,8 +16,8 @@ bool UAcWorldStreamer::BuildPaddedWaterOwnershipPlanesForTesting(
 	TArray<uint8>& OutShoreBand, FString& OutError, TArray<uint8>* OutTypeWeight)
 {
 	TArray<uint8> ScratchTypeWeight;
-	return BuildPaddedWaterOwnershipPlanes(
-		Binding, Artifacts, OutCoverageValidity, OutRouteBoundary, OutShoreBand,
+	return AcWaterBuild::BuildPaddedPlanes(
+		CaptureWaterTerrain(Binding.BoundLandblock).View(), Binding, Artifacts, OutCoverageValidity, OutRouteBoundary, OutShoreBand,
 		OutTypeWeight ? *OutTypeWeight : ScratchTypeWeight, OutError);
 }
 
@@ -39,6 +41,12 @@ void UAcWorldStreamer::SetTerrainRecordForWaterTesting(uint32 LandblockWord,
 	}
 }
 
+void UAcWorldStreamer::BuildRiverFlowForWaterTesting()
+{
+	AcWorldStreamerWaterFlow::BuildRiverFlowField(
+		State().WorldTerrain, State().WorldHeightTable, State().WorldVertexDim, State().RiverFlowField);
+}
+
 bool UAcWorldStreamer::BuildWaterOwnershipBindingForTesting(
 	const FAcWaterArtifactGroup& Artifacts, uint32 BoundLandblock,
 	uint64 CandidateGeneration, uint64 StreamGeneration, uint64 OwnerEpoch,
@@ -54,7 +62,7 @@ bool UAcWorldStreamer::BuildWaterOwnershipResourcePlanesForTesting(
 	TArray<uint8>& OutCoverageValidity, TArray<uint8>& OutRouteBoundary,
 	TArray<uint8>& OutShoreBand, FString& OutError)
 {
-	return BuildWaterOwnershipResourcePlanes(
+	return AcWaterBuild::BuildResourcePlanes(
 		Binding, OutCoverageValidity, OutRouteBoundary, OutShoreBand, OutError);
 }
 

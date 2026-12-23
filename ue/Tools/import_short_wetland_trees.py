@@ -61,7 +61,7 @@ def build(asset):
     pad = record["geometry"]["maximum_wind_offset_cm"]
     for prop in ("positive_bounds_extension", "negative_bounds_extension"):
         mesh.set_editor_property(prop, unreal.Vector(pad, pad, pad))
-    for level in range(4):
+    for level in range(len(record["lod"]["screen_sizes"])):
         name = asset + (f"-lod{level}" if level else "")
         expected = json.loads((SOURCE / (name + ".provenance.json")).read_bytes())
         if (mesh.get_num_triangles(level) != expected["geometry"]["triangles"]
@@ -75,10 +75,12 @@ def build(asset):
     if unreal.EditorAssetLibrary.does_directory_exist(unused):
         if not unreal.EditorAssetLibrary.delete_directory(unused):
             raise RuntimeError("Could not remove GLB material stubs for " + asset)
-    print("WETLAND_TREE_SAVED", asset, [mesh.get_num_triangles(i) for i in range(4)])
+    print("WETLAND_TREE_SAVED", asset, [mesh.get_num_triangles(i) for i in range(mesh.get_num_lods())])
 
 
 if __name__ == "__main__":
+    # Not the forked water tree: a rebuild would undo its refitted level 1 (#9024). Its far levels
+    # come from install_forked_water_crowns.py.
     for tree in ("temperate-short-green-wetland", "temperate-compact-yellow-wetland",
-                 "temperate-low-green-wetland", "forked-water-tree"):
+                 "temperate-low-green-wetland"):
         build(tree)

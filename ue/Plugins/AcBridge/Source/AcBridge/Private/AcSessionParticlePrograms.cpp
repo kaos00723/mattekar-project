@@ -235,7 +235,6 @@ bool UAcEffectsDomain::TickSessionParticlePrograms(const FAcFrameContextV2& Cont
 		}
 		Program->SetPlacedState(Entry->Object.cell_id, bVisible, false, false);
 		Program->AdvanceProgram(static_cast<float>(FMath::Max(0.0, Now - It.Value().Updated)));
-		Program->SetComponentTickEnabled(false);
 		It.Value().Updated = Now;
 	}
 	const TSharedPtr<const FAcParticleProgramLibrary>& Programs = Assets->GetParticlePrograms();
@@ -307,7 +306,6 @@ bool UAcEffectsDomain::TickSessionParticlePrograms(const FAcFrameContextV2& Cont
 		}
 		const bool bApplied = Program->ApplySessionEvent(Event, Context.Reader->GetNativePresentationAudit(),
 			FPlatformTime::Seconds());
-		Program->SetComponentTickEnabled(false);
 		if (!bApplied)
 		{
 			++DroppedSessionParticleEvents;

@@ -170,6 +170,12 @@ bool FAcDynamicParticleProgramTest::RunTest(const FString&)
 		Wielded->InitializeProgram(Library, SetupId, nullptr, Effects.Get(), Cell, false, false, true, true, &Setup)))
 	{
 		TestEqual(TEXT("wield started one anonymous emitter"), Wielded->Emitters.Num(), 1);
+		TestFalse(TEXT("a registered session program has no engine tick"), Wielded->IsComponentTickEnabled());
+		const double ClockBefore = Wielded->Clock;
+		Wielded->AdvanceProgram(0.25f);
+		TestEqual(TEXT("the domain's advance moves its clock"), Wielded->Clock, ClockBefore + 0.25);
+		TestFalse(TEXT("a drawing session program does not tick itself between advances"), Wielded->IsDormant());
+		TestFalse(TEXT("advancing leaves the engine tick off"), Wielded->IsComponentTickEnabled());
 		Event.ScriptId = WieldedScriptId;
 		Event.Hook.Type = AcCore::EAnimationHookType::DefaultScriptPart;
 		Event.PresentationTicket = Audit->Expect(EAcNativePresentationKind::ParticleHook, 17,
@@ -182,7 +188,14 @@ bool FAcDynamicParticleProgramTest::RunTest(const FString&)
 		TestTrue(TEXT("an explicit request for that script still starts"), Wielded->ApplySessionEvent(Event, Audit, Now));
 		TestEqual(TEXT("the explicit request creates the other emitter"), Wielded->Emitters.Num(), 2);
 	}
+	TestFalse(TEXT("an event leaves the engine tick off"), Wielded->IsComponentTickEnabled());
 	Wielded->DestroyComponent();
+	// The session takes over a placed program that was ticking itself.
+	Program->PlayScript(ScriptId);
+	TestTrue(TEXT("a placed program that draws ticks itself"), Program->IsComponentTickEnabled());
+	Program->SetSessionDriven();
+	Program->AdvanceProgram(0.0f);
+	TestFalse(TEXT("a program taken over stops ticking itself"), Program->IsComponentTickEnabled());
 	UAcEffectsDomain::FSessionParticleOwner Owner{};
 	Owner.WielderId = 10;
 	Owner.HoldingLocation = 5;

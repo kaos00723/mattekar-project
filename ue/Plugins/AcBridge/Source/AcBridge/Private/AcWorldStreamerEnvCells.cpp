@@ -42,6 +42,7 @@
 #include "AcDungeonSpaces.h"
 #include "AcFurnishedChamber.h"
 #include "AcDungeonDressing.h"
+#include "AcDungeonFrame.h"
 #include "AcEarthTunnel.h"
 #include "AcEarthDoorReducer.h"
 #include "AcEarthPillars.h"
@@ -84,6 +85,7 @@
 #include "AcCastleFortifications.h"
 #include "AcDefaultAnimatedSceneryComponent.h"
 #include "AcRestingPropSettleComponent.h"
+#include "AcWallArtAmbient.h"
 #include "AcWallMountClearanceComponent.h"
 #include "AcWorldStreamerHelpers.h"
 #include "AcHangingFacing.h"
@@ -431,9 +433,11 @@ static void DressCellProp(UMeshComponent& Prop, uint32 Model, uint32 FullCellId,
 	}
 	const bool bTombChandelier = Model == 0x02000081 && (FullCellId == 0x01F30214 || FullCellId == 0x01F30229);
 	const bool bPillar = AcEarthPillars::Fit(Cell, Cell.Statics[StaticIndex]).IsSet();
-	const UMeshComponent* Shell = bHiveFixture || bTombChandelier || bPillar || Model == AcDrudgeCitadel::CeilingBeamModel
+	const bool bRoomProp = bHiveFixture || AcDungeonFrame::IsTimber(Model);
+	const bool bSupport = Model == AcDrudgeCitadel::CeilingBeamModel || Model == AcDrudgeCitadel::DoorFrameSetup;
+	const UMeshComponent* Shell = bRoomProp || bTombChandelier || bPillar || bSupport
 		? FindBuiltShell(Actors, ShellTransforms) : nullptr;
-	UAcAuthoredPropComponent::Attach(Prop, Model, true, false, 0, bHiveFixture ? Shell : nullptr);
+	UAcAuthoredPropComponent::Attach(Prop, Model, true, false, 0, bRoomProp ? Shell : nullptr);
 	if (bPillar && Shell) { UAcEarthPillarBinding::Bind(*Shell, Prop); }
 	// This flat inlay sits on the native paving. Keep its half-centimetre separation
 	// above the hall's flags when the open floor takes that kit.
@@ -456,7 +460,11 @@ static void DressCellProp(UMeshComponent& Prop, uint32 Model, uint32 FullCellId,
 		UAcTombChandelierComponent::Attach(Prop, *Shell);
 	}
 	AcDrudgeCitadel::AttachPier(Prop, Model, Cell);
-	AcDrudgeCitadel::AttachDoorFrame(Prop, Model, Cell, FindCell);
+	if (!AcDrudgeCitadel::AttachDoorFrame(Prop, Model, Cell, FindCell) && Shell && bSupport &&
+		!UAcHoltburgPresentationComponent::ReplacesSource(Prop))
+	{
+		UAcDungeonFrameFinish::BindSupport(*Shell, Prop, Model);
+	}
 }
 
 static void DressMeshlessHolder(AActor& Holder, uint32 FullCellId, const FAcScenePlacement& Placement, bool bSurfaceBuildingCell,
@@ -464,10 +472,7 @@ static void DressMeshlessHolder(AActor& Holder, uint32 FullCellId, const FAcScen
 {
 	auto FindCell = [&Cells, FullCellId](uint16 Index) { return Cells.Find((FullCellId & 0xFFFF0000u) | Index); };
 	if (bSurfaceBuildingCell) { Holder.Tags.Add(UAcFireComponent::ShelteredActorTag); }
-	if (AcRetiredMarkers::IsOwned(Cell, FullCellId, Placement, FindCell))
-	{
-		Holder.Tags.Add(AcRetiredMarkers::Tag);
-	}
+	if (AcRetiredMarkers::IsOwned(Cell, FullCellId, Placement, FindCell)) { Holder.Tags.Add(AcRetiredMarkers::Tag); }
 }
 
 void UAcWorldStreamer::CancelPendingEnvCell(uint32 FullCellId)
@@ -642,7 +647,8 @@ bool UAcWorldStreamer::AdvanceEnvCell(uint32 FullCellId, double DeadlineSeconds)
 			const int32 CheckIndex = Pending->NextStaticMeshCheckIndex++;
 			const uint32 StaticModel = CheckIndex < C->Statics.Num() ? C->Statics[CheckIndex].ModelId
 				: Pending->ContainedStatics[CheckIndex - C->Statics.Num()].ModelId;
-			Assets->ResolveStreamedMesh(StaticModel, &bStaticPending);
+			const UStaticMesh* StaticMesh = Assets->ResolveStreamedMesh(StaticModel, &bStaticPending);
+			bStaticPending |= CheckIndex < C->Statics.Num() && IsDungeonFinishPending(StaticMesh, *C, FullCellId);
 			const bool bAnimationPending = IsDefaultAnimationPending(StaticModel);
 			const bool bDecorationPending = !EnsureTownDecorationAssets(FullCellId >> 16, StaticModel);
 			if (bProfile)
@@ -1156,8 +1162,8 @@ bool UAcWorldStreamer::EnvCellMeshesReady(uint32 FullCellId, const FAcEnvCell& C
 	for (const FAcScenePlacement& Static : Statics)
 	{
 		bPending = false;
-		Assets->ResolveStreamedMesh(Static.ModelId, &bPending);
-		bAnyPending |= bPending || IsDefaultAnimationPending(Static.ModelId);
+		const UStaticMesh* Mesh = Assets->ResolveStreamedMesh(Static.ModelId, &bPending);
+		bAnyPending |= bPending || IsDungeonFinishPending(Mesh, Cell, FullCellId) || IsDefaultAnimationPending(Static.ModelId);
 	}
 	return !bAnyPending;
 }
@@ -1475,7 +1481,7 @@ void UAcWorldStreamer::ReapplyMirroredOccupantLighting(const FAcCoherentPresenta
 			{
 				Mesh->SetCustomPrimitiveDataFloat(AcInteriorCellAmbientCpdIndex, Target.Glow);
 			}
-			AcDungeonAmbientChannels::SelectOccupant(*Mesh, Target.bOccupantChannels);
+			AcWallArtAmbient::SelectOccupant(*Mesh, Target.bOccupantChannels);
 		}
 		if (bLit)
 		{

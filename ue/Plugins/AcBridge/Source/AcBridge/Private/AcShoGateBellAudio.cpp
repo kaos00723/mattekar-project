@@ -82,23 +82,23 @@ void UAcShoGateBellAudio::ConsumeLoadedSounds()
 	{
 		return;
 	}
-	const FLoadedTakes Loaded = PendingSounds.Consume();
+	FLoadedTakes Loaded = PendingSounds.Consume();
 	if (!Loaded.Error.IsEmpty())
 	{
 		UE_LOG(LogAcAudio, Warning, TEXT("[audio] Sho gate bell sounds unavailable, the bells stay silent: %s"),
 			*Loaded.Error);
 		return;
 	}
-	for (const FAcRuntimeSoundData& Take : Loaded.Lower)
+	for (FAcRuntimeSoundData& Take : Loaded.Lower)
 	{
 		UAcRuntimeSoundWave* Wave = NewObject<UAcRuntimeSoundWave>(this);
-		Wave->InitializeFromRuntimeData(Take, EAcRuntimeSoundPlayback::OneShot);
+		Wave->InitializeFromRuntimeData(MoveTemp(Take), EAcRuntimeSoundPlayback::OneShot);
 		LowerBellTakes.Add(Wave);
 	}
-	for (const FAcRuntimeSoundData& Take : Loaded.Upper)
+	for (FAcRuntimeSoundData& Take : Loaded.Upper)
 	{
 		UAcRuntimeSoundWave* Wave = NewObject<UAcRuntimeSoundWave>(this);
-		Wave->InitializeFromRuntimeData(Take, EAcRuntimeSoundPlayback::OneShot);
+		Wave->InitializeFromRuntimeData(MoveTemp(Take), EAcRuntimeSoundPlayback::OneShot);
 		UpperBellTakes.Add(Wave);
 	}
 	UE_LOG(LogAcAudio, Log, TEXT("[audio] Sho gate bell sounds loaded: bell_0=%d bell_1=%d takes"),

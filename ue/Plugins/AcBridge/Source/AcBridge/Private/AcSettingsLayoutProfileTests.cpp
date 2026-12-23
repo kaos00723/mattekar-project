@@ -1,4 +1,5 @@
 #include "AcSettingsWidget.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -38,7 +39,7 @@ namespace AcSettingsLayoutProfileTests
 
 	struct FRoot
 	{
-		FString Path = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("SettingsLayoutProfile"),
+		FString Path = FPaths::Combine(AcTestScratch::Dir(), TEXT("SettingsLayoutProfile"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		~FRoot() { IFileManager::Get().DeleteDirectory(*Path, false, true); }
 	};

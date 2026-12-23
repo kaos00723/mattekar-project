@@ -33,9 +33,4 @@ namespace AcHoldPacing
 	double ScaleSeconds(double Seconds, double Scale);
 	// Never below Count, so a scale of 1 keeps a cap exactly as it was.
 	int32 ScaleCount(int32 Count, double Scale);
-
-	// Gives the engine's game-thread async loader the part of a scaled slice its own per-frame slice
-	// (s.AsyncLoadingTimeLimit) does not cover. Call once a frame while a hold covers the world; does
-	// nothing at a scale of 1 or with nothing loading.
-	void AdvanceAsyncLoading(double Scale);
 }

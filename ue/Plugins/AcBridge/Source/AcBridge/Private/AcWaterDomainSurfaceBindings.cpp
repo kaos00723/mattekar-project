@@ -254,7 +254,7 @@ void UAcWaterDomain::UpdateDedicatedSurfaceResponseBindings()
 		// M_AcWaterSurface (deep) and M_AcTerrainSplat (shallow shoreline / classic water) shade
 		// the exact same ripples, foam, and duckweed parting with zero handoff gap.
 		const double WakeClock = Environment.WeatherClockSeconds;
-		const bool bWadingWake = PlayerWadingWake.IsActive(WakeClock);
+		const bool bWadingWake = bPlayerWadingWakeDrawn && PlayerWadingWake.IsActive(WakeClock);
 		TArray<FLinearColor> WakeValues =
 			MakeWadingWakeValues(PlayerWadingWake, bWadingWake, WakeClock, OriginCm);
 		AppendCreatureWakes(WakeValues, AllStamps, OriginCm);

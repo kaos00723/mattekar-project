@@ -83,10 +83,10 @@ bool FAcRuntimeSound::Decode(
 	return true;
 }
 
-void UAcRuntimeSoundWave::InitializeFromRuntimeData(const FAcRuntimeSoundData& Data,
+void UAcRuntimeSoundWave::InitializeFromRuntimeData(FAcRuntimeSoundData Data,
 	EAcRuntimeSoundPlayback InPlayback)
 {
-	Pcm = MakeShared<TArray<int16>, ESPMode::ThreadSafe>(Data.Pcm);
+	Pcm = MakeShared<TArray<int16>, ESPMode::ThreadSafe>(MoveTemp(Data.Pcm));
 	Playback = InPlayback;
 	SetSampleRate(Data.SampleRate);
 	NumChannels = Data.NumChannels;

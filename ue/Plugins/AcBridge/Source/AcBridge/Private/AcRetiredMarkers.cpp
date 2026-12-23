@@ -38,6 +38,13 @@ static constexpr FAcOwnedMarker OwnedMarkers[] = {
 	{0x6448016F, 0xC0000008, 0x02000363},
 };
 
+bool AcRetiredMarkers::IsMineGalleryPool(const USceneComponent& Shell, uint32 SetupId, const FVector& MarkerLocation)
+{
+	if (SetupId != WarmChamberMarker || !Shell.ComponentHasTag(MineGalleryTag)) { return false; }
+	// The setup stands at the deck origin but its light sits about 3 cm above it.
+	return FVector::DistSquared(Shell.GetComponentLocation(), MarkerLocation) <= FMath::Square(5.);
+}
+
 bool AcRetiredMarkers::IsDiffuseFill(const USceneComponent& Shell, uint32 SetupId, const FVector& MarkerLocation)
 {
 	const bool bRed = SetupId == RedChamberMarker;

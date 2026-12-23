@@ -1,6 +1,7 @@
 #include "AcLayoutProfileStore.h"
 #include "AcLobbyStore.h"
 #include "AcLocalSettingsScope.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -22,7 +23,7 @@ namespace AcLayoutProfileAccountsTests
 
 	struct FRoot
 	{
-		FString Path = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("LayoutProfileAccounts"),
+		FString Path = FPaths::Combine(AcTestScratch::Dir(), TEXT("LayoutProfileAccounts"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		~FRoot() { IFileManager::Get().DeleteDirectory(*Path, false, true); }
 	};

@@ -1,7 +1,9 @@
 #include "AcWorldPick.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Engine/StaticMesh.h"
 #include "Misc/AutomationTest.h"
+#include "UObject/Package.h"
 
 namespace AcWorldPickTestPrivate
 {
@@ -71,6 +73,26 @@ bool FAcWorldPickRayShapesTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("measured beside the box"), RayT >= 480.0 && RayT <= 520.0 && FMath::IsNearlyEqual(BoxPoint.Z, 20.0, 0.1));
 	TestTrue(TEXT("a ray into the box has no gap"),
 		RayBoxGap(Origin, Forward, Crate, RayT, BoxPoint) == 0.0 && FMath::IsNearlyEqual(RayT, 480.0, 0.01));
+	return true;
+}
+
+// #9114: the fern beside the Bone Door. Its bounds leave room for wind on every side, and a click in that room
+// is not a click on the fern.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWorldPickDrawnBoundsTest,
+	"AcBridge.WorldPick.DrawnBounds", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FAcWorldPickDrawnBoundsTest::RunTest(const FString& Parameters)
+{
+	const FVector Center(4.0, -6.0, 100.0);
+	const FVector Extent(50.0, 35.0, 100.0);
+	const FVector Below(140.0, 120.0, 10.0);
+	const FVector Above(140.0, 90.0, 60.0);
+	const FBox Drawn = FBox::BuildAABB(Center, Extent);
+	const FBox Padded(Drawn.Min - Below, Drawn.Max + Above);
+	UStaticMesh* Fern = NewObject<UStaticMesh>(GetTransientPackage());
+	Fern->SetNegativeBoundsExtension(Below);
+	Fern->SetPositiveBoundsExtension(Above);
+	Fern->SetExtendedBounds(FBoxSphereBounds(Padded));
+	TestTrue(TEXT("a swaying plant is picked by its drawn box"), AcWorldPick::DrawnBounds(*Fern).Equals(Drawn, 0.01));
 	return true;
 }
 
@@ -221,6 +243,27 @@ bool FAcWorldPickTargetedUseTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("a click on the corpse still targets the corpse"),
 			Choose(Candidates, Tolerance, RanksSelfFirst(EPurpose::TargetedUse, true)).Index, 0);
 	}
+	return true;
+}
+
+// #9344: under a crown wider than the camera's distance, the eye is inside the tree's own bounds.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWorldPickInsideBoundsTest,
+	"AcBridge.WorldPick.InsideBounds", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FAcWorldPickInsideBoundsTest::RunTest(const FString& Parameters)
+{
+	using namespace AcWorldPick;
+	const FVector Forward(1.0, 0.0, 0.0);
+	FPickBox Crown;
+	Crown.Extent = FVector(1000.0, 1000.0, 1000.0);
+	double T = 0.0;
+	TestTrue(TEXT("from inside, a box is as far as its far side"),
+		IntersectRayBounds(FVector::ZeroVector, Forward, Crown, T) && FMath::IsNearlyEqual(T, 1000.0, 0.01));
+	const FCandidate Candidates[] = {AcWorldPickTestPrivate::Exact(T), AcWorldPickTestPrivate::Exact(300.0)};
+	TestEqual(TEXT("so a small target nearer than that wins"), Choose(Candidates, 14.0).Index, 1);
+	TestTrue(TEXT("from outside, it is as far as its near side"),
+		IntersectRayBounds(FVector(-1500.0, 0.0, 0.0), Forward, Crown, T) && FMath::IsNearlyEqual(T, 500.0, 0.01));
+	TestTrue(TEXT("on its face, it is touched already"),
+		IntersectRayBounds(FVector(-1000.0, 0.0, 0.0), Forward, Crown, T) && T == 0.0);
 	return true;
 }
 

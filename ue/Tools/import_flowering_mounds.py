@@ -12,7 +12,7 @@ import material_weather_intent
 import seasonal_vegetation_material as seasons
 import temperate_conifer_authored_lods
 import tree_mesh_import
-from material_graph_edit import batch, clear_expressions, quiet, require_no_play_session, surface_node
+from material_graph_edit import batch, clear_expressions, mesh_position, model_normal, quiet, require_no_play_session, surface_node
 from tools.world_art import temperate_tree_catalog as trees
 
 SOURCE = trees.SOURCE.with_name('TemperateCorner')
@@ -45,6 +45,12 @@ def material(name='M_FloweringMounds'):
             channel.set_editor_property('parameter_name', name)
             return channel
 
+        def resting_position():
+            rest = node(unreal.MaterialExpressionWorldPosition)
+            quiet(rest, 'world_position_shader_offset',
+                  unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS)
+            return rest
+
         # Same slot as the spring tree palette, reserved for these shrubs in BindAutumnCrown.
         climate = node(unreal.MaterialExpressionScalarParameter)
         quiet(climate, 'parameter_name', 'MoundPalette')
@@ -76,16 +82,17 @@ def material(name='M_FloweringMounds'):
             quiet(result, 'blend_mode', unreal.BlendMode.BLEND_MASKED)
             if not editing.connect_material_property(burial, '', unreal.MaterialProperty.MP_OPACITY_MASK):
                 raise RuntimeError('Cannot connect static flower burial')
+            # Grain fixed to the plant, whatever the rebased origin or the breeze (#9416).
+            bindings['ModelP'] = mesh_position(result, resting_position())
             shader += '\n' + (SOURCE/'dungeon_plants.hlsl').read_text(encoding='ascii')
         elif name == 'M_Copperthorn':
             bindings['Season'], bindings['Cover'] = seasons.season_inputs(result, 2600, 1400)
-            rest = node(unreal.MaterialExpressionWorldPosition)
-            quiet(rest, 'world_position_shader_offset',
-                  unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS)
-            bindings['Rest'] = rest
+            bindings['Rest'] = resting_position()
             shader += '\n' + (SOURCE/'copperthorn.hlsl').read_text(encoding='ascii')
         surface = surface_node(result, shader, bindings,
                                (('Colour', 3), ('Normal', 3), ('Roughness', 1), ('Subsurface', 3)))
+        if name == 'M_DungeonPlants':
+            model_normal(result)
         for output, prop in (('Colour', unreal.MaterialProperty.MP_BASE_COLOR),
                            ('Normal', unreal.MaterialProperty.MP_NORMAL),
                            ('Roughness', unreal.MaterialProperty.MP_ROUGHNESS),

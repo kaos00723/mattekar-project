@@ -54,6 +54,25 @@ def compose_exterior(mat, weather):
     return mat
 
 
+def snow_direction(mat, authored_world, face):
+    """The authored world normal, turned into the visible face's hemisphere."""
+    mel = unreal.MaterialEditingLibrary
+    node = mel.create_material_expression(mat, unreal.MaterialExpressionCustom)
+    node.set_editor_property('description', 'Authored snow surface direction')
+    node.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    node.set_editor_property('code', 'float3 N=normalize(Authored); return dot(N,Face)<0?-N:N;')
+    inputs = []
+    for name in ('Authored', 'Face'):
+        entry = unreal.CustomInput()
+        entry.set_editor_property('input_name', name)
+        inputs.append(entry)
+    node.set_editor_property('inputs', inputs)
+    for source, name in ((authored_world, 'Authored'), (face, 'Face')):
+        if not mel.connect_material_expressions(source, '', node, name):
+            raise RuntimeError('Cannot resolve authored snow surface direction')
+    return node
+
+
 def compose(mat, response=ACCEPTED_RESPONSE, *, walls=False, owner_gate=None, allow_snow=False,
             snow_hides_overlay=False, snow_override_weight=None):
     """walls=False shades only the upward skin (roofs); walls=True keeps the vertical and
@@ -113,21 +132,8 @@ def compose(mat, response=ACCEPTED_RESPONSE, *, walls=False, owner_gate=None, al
     # its visible skin.
     snow_normal = None
     if allow_snow:
-        snow_normal = mel.create_material_expression(mat, unreal.MaterialExpressionCustom)
-        snow_normal.set_editor_property('description', 'Authored snow surface direction')
-        snow_normal.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
-        snow_normal.set_editor_property('code',
-            'float3 N=normalize(Authored); return dot(N,Face)<0?-N:N;')
-        inputs = []
-        for name in ('Authored', 'Face'):
-            entry = unreal.CustomInput()
-            entry.set_editor_property('input_name', name)
-            inputs.append(entry)
-        snow_normal.set_editor_property('inputs', inputs)
-        authored_world = dry_normal if world_normal else transform(dry_normal, True)
-        for source, name in ((authored_world, 'Authored'), (geometry_normal, 'Face')):
-            if not mel.connect_material_expressions(source, '', snow_normal, name):
-                raise RuntimeError('Cannot resolve authored snow surface direction')
+        snow_normal = snow_direction(mat, dry_normal if world_normal else transform(dry_normal, True),
+                                     geometry_normal)
 
     weather.compose_wet_only(mat, dry_color, '', RUNTIME+'/MF_AcSurfaceWeather',
         RUNTIME+'/MPC_AcWorld', RUNTIME+'/T_AcCoverageDefault', allow_snow=allow_snow,

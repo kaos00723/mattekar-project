@@ -1,4 +1,5 @@
 #include "AcFellowshipHudWidget.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -250,7 +251,7 @@ bool FAcFellowshipHudOptionsTest::RunTest(const FString& Parameters)
 	// Kept in the layout profile: the store writes the option on the element's entry, and Reset element drops it.
 	const TCHAR* const Token = TEXT("v1-00000000000000f3");
 	constexpr uint32 Gid = 0x50000025u;
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("FellowshipHud"),
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("FellowshipHud"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root, false, true); };
 	FAcLayoutProfileStore Store;

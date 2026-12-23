@@ -1,9 +1,14 @@
 #pragma once
 
 #include "Math/UnrealMathUtility.h"
+#include "Math/Transform.h"
 #include "Math/Vector2D.h"
+#include "UObject/ObjectPtr.h"
 #include <cmath>
 #include "AcWindField.ush"
+
+class UMaterialParameterCollection;
+class UWorld;
 
 /**
  * A rigid fixture hanging in a dungeon, swung by the dungeon breeze the foliage feels (#4281). The breeze decides
@@ -16,6 +21,12 @@
  */
 namespace AcHangingSway
 {
+	bool IsInReach(UWorld& World, const FVector& Location);
+
+	/** Swing around the fixed attachment. Pivot and body are kit-local, in centimetres. */
+	FTransform Pose(UWorld& World, TObjectPtr<UMaterialParameterCollection>& InOutCollection,
+		const FTransform& KitToWorld, const FVector& Pivot, const FVector& Body);
+
 	/** What MPC_AcWeather carries for it: BiomeWind's XY, WindPhaseOffset's XY and BiomeReducedMotion. */
 	struct FWind
 	{

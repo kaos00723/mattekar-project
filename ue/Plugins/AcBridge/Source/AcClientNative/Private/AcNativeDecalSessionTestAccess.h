@@ -163,14 +163,6 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeDecalSessionTestAccessTag>
 		Out.Worker = MakeWorker(true);
 		return ConnectSalvageTransport(*Out.Worker, *Out.Destination, static_cast<uint16>(Address->GetPort()));
 	}
-	static AcCore::RynthLink::EActionStatus RynthSalvage(FAcNativeSessionWorker& Worker, uint32 Tool, uint32 Item, double Now)
-	{
-		AcCore::RynthLink::FAction Action{};
-		Action.Type = AcCore::RynthLink::ActionType::Salvage;
-		Action.Object = Tool;
-		Action.Items = {Item};
-		return Worker.RunRynthAction(Action, Now);
-	}
 	static void SalvageInbound(FAcNativeSessionWorker& Worker, std::initializer_list<uint32> Words)
 	{
 		Worker.HandleMessage(reinterpret_cast<const uint8*>(Words.begin()), Words.size() * sizeof(uint32), 0, 5.0);

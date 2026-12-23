@@ -325,6 +325,7 @@ void UAcAuthoredCompositeComponent::BuildFrom(const FAcRuntimeRigidRigData& Part
 	{
 		const FAcRuntimeRigidPart& Retail = Parts.Parts[Index];
 		if (!Meshes[Index] || (bRig && !HasKit(Retail.GfxId))) { continue; }
+		const FTransform Fit = AcCompositePartArt::Fit(Retail.GfxId, *Meshes[Index]);
 		UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(Owner);
 		Owner->AddInstanceComponent(Part);
 		if (bRig)
@@ -332,13 +333,13 @@ void UAcAuthoredCompositeComponent::BuildFrom(const FAcRuntimeRigidRigData& Part
 			// The bone carries the part's frame and animation; the rig scales the part's vertices, not its bone.
 			Part->SetupAttachment(Source, PartBone(Index));
 			Part->SetMobility(EComponentMobility::Movable);
-			Part->SetRelativeTransform(FTransform(FQuat::Identity, FVector::ZeroVector, FVector(Retail.Scale)));
+			Part->SetRelativeTransform(Fit * FTransform(FQuat::Identity, FVector::ZeroVector, FVector(Retail.Scale)));
 		}
 		else
 		{
 			Part->SetupAttachment(Source);
 			Part->SetMobility(Source->Mobility);
-			Part->SetRelativeTransform(AcSetupPartTable::PartTransform(Retail));
+			Part->SetRelativeTransform(Fit * AcSetupPartTable::PartTransform(Retail));
 		}
 		Part->SetStaticMesh(Meshes[Index]);
 		// The source stays the collision and camera body; the parts only draw.

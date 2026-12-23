@@ -10,6 +10,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1]))
 import material_weather_intent
 import authored_roof_weather as weather
+from winter_cap_graph import compose_winter_cap
 import temperate_conifer_authored_lods
 import tree_mesh_import
 from material_graph_edit import (batch, clear_expressions, interpolated, mesh_position, quiet,
@@ -17,15 +18,15 @@ from material_graph_edit import (batch, clear_expressions, interpolated, mesh_po
 from tools.world_art import temperate_tree_catalog as trees
 
 
-def import_devices(root, source):
+def import_devices(root, source, name='T_Devices'):
     task = unreal.AssetImportTask()
-    task.set_editor_property('filename', str(source / 'T_Devices.png'))
+    task.set_editor_property('filename', str(source / (name+'.png')))
     task.set_editor_property('destination_path', root)
     task.set_editor_property('automated', True)
     task.set_editor_property('replace_existing', True)
     task.set_editor_property('save', False)
     unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
-    atlas = unreal.load_asset(root + '/T_Devices')
+    atlas = unreal.load_asset(root + '/' + name)
     if not atlas:
         raise RuntimeError('Failed to import the painted cloth devices')
     atlas.set_editor_property('srgb', True)
@@ -41,6 +42,10 @@ def import_skin_maps(root, source):
     for kind, binding, compression, sampler in [
             ('Bark', 'BarkMap', 'TC_BC7', 'SAMPLERTYPE_LINEAR_COLOR'),
             ('Paint', 'PaintMap', 'TC_BC7', 'SAMPLERTYPE_COLOR'),
+            ('Canopy', 'CanopyMap', 'TC_BC7', 'SAMPLERTYPE_COLOR'),
+            ('Strip', 'StripMap', 'TC_BC7', 'SAMPLERTYPE_COLOR'),
+            ('Posts', 'PostsMap', 'TC_BC7', 'SAMPLERTYPE_COLOR'),
+            ('PostNormal', 'PostNormalMap', 'TC_NORMALMAP', 'SAMPLERTYPE_NORMAL'),
             ('Normal', 'GrainMap', 'TC_NORMALMAP', 'SAMPLERTYPE_NORMAL'),
             ('Skin', 'SkinMap', 'TC_MASKS', 'SAMPLERTYPE_MASKS')]:
         name = 'T_Bark' if kind == 'Bark' else 'T_Rawhide'+kind
@@ -53,11 +58,12 @@ def import_skin_maps(root, source):
         unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
         texture = unreal.load_asset(root+'/'+name)
         texture.set_editor_property('compression_settings', getattr(unreal.TextureCompressionSettings, compression))
-        texture.set_editor_property('srgb', kind == 'Paint')
+        texture.set_editor_property('srgb', sampler == 'SAMPLERTYPE_COLOR')
         texture.set_editor_property('never_stream', False)
-        address = unreal.TextureAddress.TA_WRAP if kind == 'Bark' else unreal.TextureAddress.TA_CLAMP
-        texture.set_editor_property('address_x', address)
-        texture.set_editor_property('address_y', address)
+        wrap, clamp = unreal.TextureAddress.TA_WRAP, unreal.TextureAddress.TA_CLAMP
+        # The strip runs on along an awning.
+        texture.set_editor_property('address_x', wrap if kind in ('Bark', 'Strip') else clamp)
+        texture.set_editor_property('address_y', wrap if kind == 'Bark' else clamp)
         texture.set_editor_property('mip_gen_settings', unreal.TextureMipGenSettings.TMGS_SIMPLE_AVERAGE)
         if not unreal.EditorAssetLibrary.save_loaded_asset(texture, only_if_is_dirty=False):
             raise RuntimeError('Cannot save '+name)
@@ -66,15 +72,18 @@ def import_skin_maps(root, source):
 
 
 def material(root, shader, *, devices=None, master=None, motion=None, finish=None, specular=False, cutout=False,
-             metal=False, foliage=False, worn=False):
+             metal=False, foliage=False, worn=False, glow=False, winter_cap=None):
     master = master or 'M_' + root.rsplit('/', 1)[1]
+    pictures = None
     if master == 'M_TornHangings':
         devices = import_devices(root, shader.parent)
+        pictures = import_devices(root, shader.parent, 'T_Pictures')
         # Remove this pin when issue #9061 is fixed: after a cold start the streamer can
         # leave the paint at its smallest mips for as long as you stand there.
-        devices.set_editor_property('never_stream', True)
-        if not unreal.EditorAssetLibrary.save_loaded_asset(devices, only_if_is_dirty=False):
-            raise RuntimeError('Failed to pin the painted cloth devices')
+        for atlas in (devices, pictures):
+            atlas.set_editor_property('never_stream', True)
+            if not unreal.EditorAssetLibrary.save_loaded_asset(atlas, only_if_is_dirty=False):
+                raise RuntimeError('Failed to pin the painted cloth devices')
     skins = import_skin_maps(root, shader.parent) if master == 'M_StretchedHides' else {}
     path = root + '/' + master
     if unreal.EditorAssetLibrary.does_asset_exist(path):
@@ -109,8 +118,14 @@ def material(root, shader, *, devices=None, master=None, motion=None, finish=Non
             bindings['Devices'] = paint
         if devices or specular:
             outputs.append(('Specular', 1))
+        if pictures:
+            panels = node(unreal.MaterialExpressionTextureObject)
+            quiet(panels, 'texture', pictures)
+            bindings['Pictures'] = panels
         if metal:
             outputs.append(('Metallic', 1))
+        if glow:
+            outputs.append(('Emission', 3))
         if devices or skins:
             # Placement heading varies wear without swimming on world-origin shifts.
             across = node(unreal.MaterialExpressionConstant3Vector)
@@ -135,8 +150,10 @@ def material(root, shader, *, devices=None, master=None, motion=None, finish=Non
             outputs.append(('Worn', 1))
         code = shader.read_text(encoding='ascii')
         if devices:
-            # Rail flags share this cloth, but not the standards' four finished paintings.
-            code = 'const bool FinishedPaintings=%s;\n%s' % (str(master == 'M_TornHangings').lower(), code)
+            # Rail flags share this cloth, but not the standards' four finished paintings
+            # nor the painted hide and friezes.
+            code = '#define HANGING_PICTURES %d\nconst bool FinishedPaintings=%s;\n%s\n#undef HANGING_PICTURES' % (
+                bool(pictures), str(master == 'M_TornHangings').lower(), code)
         if finish:
             code += '\n' + finish(node, bindings)
         surface = surface_node(result, code, bindings, outputs)
@@ -151,6 +168,9 @@ def material(root, shader, *, devices=None, master=None, motion=None, finish=Non
         if metal and not editing.connect_material_property(
                 surface['Metallic'], '', unreal.MaterialProperty.MP_METALLIC):
             raise RuntimeError('Cannot connect rigid metal')
+        if glow and not editing.connect_material_property(
+                surface['Emission'], '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):
+            raise RuntimeError('Cannot connect rigid glow')
         if foliage and not editing.connect_material_property(
                 surface['Subsurface'], '', unreal.MaterialProperty.MP_SUBSURFACE_COLOR):
             raise RuntimeError('Cannot connect rigid transmission')
@@ -164,9 +184,12 @@ def material(root, shader, *, devices=None, master=None, motion=None, finish=Non
             motion(result)
         # Keep exterior-capable tiers for placed models.
         # A fitted hide inherits the frame's outdoor wrapper through AddMesh.
-        gate = weather.EXTERIOR_GATE if master == 'M_StretchedHides' else None
+        # A street lamp takes the rain and snow of the place it stands in, as other placed props do.
+        gate = weather.EXTERIOR_GATE if master in ('M_StretchedHides', 'M_StreetLamps') else None
         weather.compose(result, weather.OAK, walls=True, allow_snow=True, owner_gate=gate,
                         snow_override_weight=surface.get('Worn'))
+    if winter_cap:
+        compose_winter_cap(result, winter_cap)
     material_weather_intent.require(result, path)
     errors = unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(result)
     if errors or not unreal.EditorAssetLibrary.save_loaded_asset(result, only_if_is_dirty=False):
@@ -188,6 +211,9 @@ def install(asset, finish, root, source):
     if root.endswith('/StretchedHides'):
         # Roof snow must sample the scalloped pelts. Falling back to the frame's
         # original card fills the cutaways with an overhanging rectangle.
+        mesh.set_editor_property('allow_cpu_access', True)
+    if root.endswith('/SmithySigns'):
+        # Winter's roof snow reads the sign to leave it bare. Unread, it would snow on the original card behind it.
         mesh.set_editor_property('allow_cpu_access', True)
     if root.endswith('/FormalGarden'):
         # Winter lays its snow caps along the benches, stones and clipped tops.

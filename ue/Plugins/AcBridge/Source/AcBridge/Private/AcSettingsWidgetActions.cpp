@@ -27,6 +27,51 @@ static float SnapToSliderStep(const UAcUiSlider* Slider, float Value)
 	return FMath::Clamp(FMath::RoundToFloat(Value / Step) * Step, Slider->GetMinValue(), Slider->GetMaxValue());
 }
 
+// The Frame Rate Limit slider (#9358): Match display at its start, the numbers, then Unlimited one button step past
+// the highest number.
+float UAcSettingsWidget::FrameRateLimitToSlider(float Limit)
+{
+	return Limit == MattekarFrameRate::MatchDisplay ? 0.0f : Limit <= 0.0f ? FrameRateSliderUnlimited : Limit;
+}
+
+float UAcSettingsWidget::SliderToFrameRateLimit(float Position)
+{
+	if (Position <= 0.0f)
+	{
+		return MattekarFrameRate::MatchDisplay;
+	}
+	return Position > 0.5f * (MattekarFrameRate::Max + FrameRateSliderUnlimited)
+		? 0.0f : MattekarFrameRate::Normalize(Position);
+}
+
+FText UAcSettingsWidget::GetDraftFrameRateLimitText() const
+{
+	if (!SettingsSubsystem || !SettingsSubsystem->GetSettingsModel())
+	{
+		return FText::GetEmpty();
+	}
+	const float Limit = SettingsSubsystem->GetSettingsModel()->GetDraftEngine().FrameRateLimit;
+	FNumberFormattingOptions WholeNumber;
+	WholeNumber.MaximumFractionalDigits = 0;
+	if (Limit == MattekarFrameRate::MatchDisplay)
+	{
+		return FText::Format(NSLOCTEXT("MattekarSettings", "FrameRateMatchDisplay", "Match display ({0})"),
+			FText::AsNumber(SettingsSubsystem->GetMatchDisplayFrameRate(), &WholeNumber));
+	}
+	return Limit <= 0.0f
+		? NSLOCTEXT("MattekarSettings", "FrameRateUnlimited", "Unlimited")
+		: FText::Format(NSLOCTEXT("MattekarSettings", "FrameRateValue", "{0} FPS"), FText::AsNumber(Limit, &WholeNumber));
+}
+
+void UAcSettingsWidget::StepFrameRateLimit(float Delta)
+{
+	if (SettingsSubsystem)
+	{
+		SettingsSubsystem->SetDraftFrameRateLimit(SliderToFrameRateLimit(
+			FrameRateLimitToSlider(SettingsSubsystem->GetSettingsModel()->GetDraftEngine().FrameRateLimit) + Delta));
+	}
+}
+
 void UAcSettingsWidget::HandleResume() { if (SettingsSubsystem) { SettingsSubsystem->CloseSystemMenu(); } }
 void UAcSettingsWidget::HandleEditHud()
 {
@@ -117,7 +162,7 @@ void UAcSettingsWidget::HandleVSyncChanged(bool bChecked) { if (!Shell.bRefreshi
 void UAcSettingsWidget::HandleSurfaceDetailChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftSurfaceDetailEnabled(bChecked); } }
 void UAcSettingsWidget::HandleAutoExposureChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftAutoExposureEnabled(bChecked); } }
 void UAcSettingsWidget::HandleDepthOfFieldChanged(bool bChecked) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftDepthOfFieldEnabled(bChecked); } }
-void UAcSettingsWidget::HandleFrameRateChanged(float Value) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftFrameRateLimit(SnapToSliderStep(FrameRateSlider, Value)); } }
+void UAcSettingsWidget::HandleFrameRateChanged(float Value) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftFrameRateLimit(SliderToFrameRateLimit(SnapToSliderStep(FrameRateSlider, Value))); } }
 void UAcSettingsWidget::HandleBackgroundFrameRateChanged(float Value) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftBackgroundFrameRateLimit(SnapToSliderStep(BackgroundFrameRateSlider, Value)); } }
 void UAcSettingsWidget::HandleResolutionScaleChanged(float Value) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftResolutionScale(SnapToSliderStep(ResolutionScaleSlider, Value)); } }
 void UAcSettingsWidget::HandleBrightnessChanged(float Value) { if (!Shell.bRefreshing && SettingsSubsystem) { SettingsSubsystem->SetDraftBrightnessEV(SnapToSliderStep(BrightnessSlider, Value)); } }
@@ -204,8 +249,8 @@ void UAcSettingsWidget::HandleInterfaceVolumeDown() { if (SettingsSubsystem) { S
 void UAcSettingsWidget::HandleInterfaceVolumeUp() { if (SettingsSubsystem) { SettingsSubsystem->SetDraftInterfaceVolume(SettingsSubsystem->GetSettingsModel()->GetDraft().InterfaceVolume + 0.01f); } }
 void UAcSettingsWidget::HandleMusicVolumeDown() { if (SettingsSubsystem) { SettingsSubsystem->SetDraftMusicVolume(SettingsSubsystem->GetSettingsModel()->GetDraft().MusicVolume - 0.01f); } }
 void UAcSettingsWidget::HandleMusicVolumeUp() { if (SettingsSubsystem) { SettingsSubsystem->SetDraftMusicVolume(SettingsSubsystem->GetSettingsModel()->GetDraft().MusicVolume + 0.01f); } }
-void UAcSettingsWidget::HandleFrameRateDown() { if (SettingsSubsystem) { SettingsSubsystem->SetDraftFrameRateLimit(SettingsSubsystem->GetSettingsModel()->GetDraftEngine().FrameRateLimit - 10.0f); } }
-void UAcSettingsWidget::HandleFrameRateUp() { if (SettingsSubsystem) { SettingsSubsystem->SetDraftFrameRateLimit(SettingsSubsystem->GetSettingsModel()->GetDraftEngine().FrameRateLimit + 10.0f); } }
+void UAcSettingsWidget::HandleFrameRateDown() { StepFrameRateLimit(-10.0f); }
+void UAcSettingsWidget::HandleFrameRateUp() { StepFrameRateLimit(10.0f); }
 void UAcSettingsWidget::HandleBackgroundFrameRateDown() { if (SettingsSubsystem) { SettingsSubsystem->SetDraftBackgroundFrameRateLimit(SettingsSubsystem->GetSettingsModel()->GetDraftEngine().BackgroundFrameRateLimit - 10.0f); } }
 void UAcSettingsWidget::HandleBackgroundFrameRateUp() { if (SettingsSubsystem) { SettingsSubsystem->SetDraftBackgroundFrameRateLimit(SettingsSubsystem->GetSettingsModel()->GetDraftEngine().BackgroundFrameRateLimit + 10.0f); } }
 void UAcSettingsWidget::HandleResolutionScaleDown() { if (SettingsSubsystem) { SettingsSubsystem->SetDraftResolutionScale(SettingsSubsystem->GetSettingsModel()->GetDraftEngine().ResolutionScale - 1.0f); } }

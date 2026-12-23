@@ -93,9 +93,17 @@ def read_shader(name):
 def finish(maps, shader='finish.hlsl', response=None, overlay=None):
     """The lining's surface, promoted to ROOT/M_finish. response composes the gated exterior stage
     instead of the interior exemption (#4596)."""
+    material = unreal.new_object(unreal.Material)
+    compose_finish(material, maps, shader, overlay)
+    if response:
+        return exterior(material, response)
+    return exempt(material, 'interior')
+
+
+def compose_finish(material, maps, shader='finish.hlsl', overlay=None, overlay_inputs=None):
+    """Build the vertex-selected hall surface in an empty material."""
     require_no_play_session('Save the reinforced room finish')
     editing = unreal.MaterialEditingLibrary
-    material = unreal.new_object(unreal.Material)
     with batch(material) as compiled:
         quiet(material, 'two_sided', False)
         quiet(material, 'used_with_instanced_static_meshes', True)
@@ -121,6 +129,7 @@ def finish(maps, shader='finish.hlsl', response=None, overlay=None):
         code = read_shader(shader)
         if overlay:
             code += '\n' + read_shader(overlay)
+            bindings.update(overlay_inputs or {})
         nodes = surface_node(material, code, bindings, outputs)
         properties = ('MP_BASE_COLOR', 'MP_NORMAL', 'MP_ROUGHNESS', 'MP_METALLIC', 'MP_AMBIENT_OCCLUSION',
                       'MP_SPECULAR', 'MP_EMISSIVE_COLOR')
@@ -129,9 +138,6 @@ def finish(maps, shader='finish.hlsl', response=None, overlay=None):
                 raise RuntimeError('Cannot bind ' + name)
     if compiled.errors:
         raise RuntimeError(str(compiled.errors))
-    if response:
-        return exterior(material, response)
-    return exempt(material, 'interior')
 
 
 def shaft():

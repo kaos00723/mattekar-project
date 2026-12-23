@@ -42,20 +42,11 @@ public partial class MainWindow
         IReadOnlyList<WorldComponentEntry> catalog, string tools, string game, string? previousGame,
         PlayerLayout.UpdateSettings? settings, string dat, CancellationToken ct)
     {
-        var configured = settings?.DatFolders ?? [];
-        PlayerDatFolder? previousDefault = PlayerDatFolders.Default(configured);
-        string defaultId = previousDefault?.Id ?? PlayerDatFolders.LegacyId;
-        PlayerDatFolder[] folders = [new(defaultId, previousDefault?.Name ?? "Game data", dat),
-            .. configured.Where(folder => folder.Id != defaultId)];
-        DatWorldInput[] inputs = DatFolderSlots.WorldInputs(Root, tools, folders, defaultId).Distinct().ToArray();
+        DatWorldInput[] inputs = DatFolderSlots.ExtraInputs(Root, tools, settings?.DatFolders, dat);
         int overlayCount = inputs.Count(input => input.Overlay is not null);
         int overlayNumber = 0;
         foreach (DatWorldInput input in inputs)
         {
-            if (input.Overlay is null && DatFolderSlots.SamePath(input.DatDirectory, dat))
-            {
-                continue;
-            }
             if (input.Overlay is string overlay)
             {
                 string cache = PlayerLayout.CacheDirectory(Root);

@@ -371,7 +371,8 @@ void UMattekarSettingsSubsystem::Deinitialize()
 	Super::Deinitialize();
 }
 
-static float ReadViewportRefreshRate(const UGameViewportClient* Viewport)
+// Unset without a game window; 0 when the window's display does not say its rate.
+static TOptional<float> ReadViewportRefreshRate(const UGameViewportClient* Viewport)
 {
 #if PLATFORM_WINDOWS
 	const TSharedPtr<SWindow> Window = Viewport && FSlateApplication::IsInitialized() ? Viewport->GetWindow() : nullptr;
@@ -390,30 +391,50 @@ static float ReadViewportRefreshRate(const UGameViewportClient* Viewport)
 		{
 			return static_cast<float>(Mode.dmDisplayFrequency);
 		}
+		return 0.0f;
 	}
 #endif
-	return 0.0f;
+	return {};
 }
 
-TOptional<float> UMattekarSettingsSubsystem::GetPreWorldRefreshRate()
+bool UMattekarSettingsSubsystem::IsPreWorldScreenPresent() const
 {
 	const UWorld* World = GetWorld();
 	const UAcBridgeSubsystem* Bridge = World ? World->GetSubsystem<UAcBridgeSubsystem>() : nullptr;
 	const UAcLobbyDomain* Lobby = Bridge ? Bridge->GetDomain<UAcLobbyDomain>() : nullptr;
 	const UAcPreWorldDomain* PreWorld = Bridge ? Bridge->GetPreWorldDomain() : nullptr;
-	if (!(Lobby && Lobby->IsScreenPresent()) && !(PreWorld && PreWorld->IsScreenPresent()))
+	return (Lobby && Lobby->IsScreenPresent()) || (PreWorld && PreWorld->IsScreenPresent());
+}
+
+float UMattekarSettingsSubsystem::GetMatchDisplayFrameRate() const
+{
+	return MattekarFrameRate::MatchDisplayLimit(CachedDisplayRefreshRate.Get(0.0f));
+}
+
+TOptional<float> UMattekarSettingsSubsystem::PollDisplayRefreshRate()
+{
+	if (GUsingNullRHI || IsRunningCommandlet())
 	{
-		NextPreWorldRefreshRateCheck = 0.0;
 		return {};
 	}
 	// Pick up display mode changes and windows moving to another monitor without a query every frame.
 	const double Now = FPlatformTime::Seconds();
-	if (Now >= NextPreWorldRefreshRateCheck)
+	if (Now >= NextDisplayRefreshRateCheck)
 	{
-		CachedPreWorldRefreshRate = ReadViewportRefreshRate(World->GetGameViewport());
-		NextPreWorldRefreshRateCheck = Now + 1.0;
+		NextDisplayRefreshRateCheck = Now + 1.0;
+		const UWorld* World = GetWorld();
+		const TOptional<float> RefreshRate = ReadViewportRefreshRate(World ? World->GetGameViewport() : nullptr);
+		if (RefreshRate != CachedDisplayRefreshRate)
+		{
+			CachedDisplayRefreshRate = RefreshRate;
+			// An open Frame Rate Limit row names the rate.
+			if (SettingsModel && IsSystemMenuOpen())
+			{
+				SettingsModel->OnSettingsChanged.Broadcast();
+			}
+		}
 	}
-	return CachedPreWorldRefreshRate;
+	return CachedDisplayRefreshRate;
 }
 
 TOptional<float> UMattekarSettingsSubsystem::GetUnfocusedFrameRateLimit(bool bHasFocus) const
@@ -482,8 +503,10 @@ bool UMattekarSettingsSubsystem::TickCore(float)
 		if (UMattekarGameUserSettings* EngineSettings = GetEngineSettings())
 		{
 			const bool bHasFocus = AcAppFocus::HasInputFocus();
-			EngineSettings->UpdateRuntimeFrameRateLimit(bHasFocus, GetPreWorldRefreshRate(),
-				GetUnfocusedFrameRateLimit(bHasFocus));
+			const TOptional<float> DisplayRefreshRate = PollDisplayRefreshRate();
+			EngineSettings->UpdateRuntimeFrameRateLimit(bHasFocus,
+				IsPreWorldScreenPresent() ? DisplayRefreshRate : TOptional<float>(),
+				GetUnfocusedFrameRateLimit(bHasFocus), DisplayRefreshRate);
 			FString PersistenceError;
 			if (EngineSettings->ConsumeMattekarPersistenceError(PersistenceError))
 			{

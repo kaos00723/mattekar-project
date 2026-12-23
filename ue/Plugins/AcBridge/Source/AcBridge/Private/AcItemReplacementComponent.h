@@ -58,6 +58,7 @@ private:
 	friend class FAcItemReplacementPlacedGfxObjTest;
 	friend class FAcItemReplacementMaterialSwitchTest;
 	friend class FAcItemReplacementRetainedLookTest;
+	friend class FAcItemReplacementRestingVelocityTest;
 	void Present();
 	/** Whether the item should draw now: not no-draw, Remastered items on, a source mesh, no placed prop
 	 *  holding the object at rest, and no town remaster drawing the static itself. */

@@ -133,7 +133,8 @@ def finish(part):
 
 def prop_material(family, part):
     candidate = produce.material(part) if family == 'produce' else railing.material(part)
-    weather.compose_exterior(candidate, {'response': PROP_WEATHER.get(family+'_'+part, PROP_WEATHER[family])})
+    weather.compose_exterior(candidate, {'response': PROP_WEATHER.get(family+'_'+part, PROP_WEATHER[family]),
+                                         'allow_snow': True})
     unreal.MaterialEditingLibrary.recompile_material(candidate)
     return promote(candidate, PROPS+'M_'+family+'_'+part)
 

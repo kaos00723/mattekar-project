@@ -1,5 +1,9 @@
 #include "AcWinterRoofSnow.h"
 
+#include "AcAuthoredPropPolicy.h"
+#include "AcCragstoneStructures.h"
+#include "AcHoltburgFixtureComponent.h"
+#include "AcPalisadeComponent.h"
 #include "AcSeasonAssets.h"
 #include "AcTownWearArtifact.h"
 #include "AcBridgeLog.h"
@@ -9,6 +13,7 @@
 #include "AcWinterRoofSnowMesh.h"
 #include "AcWinterSpindrift.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerRecords.h"
 #include "AcWorldStreamerTurfDials.h"
 #include "Async/Async.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
@@ -29,6 +34,7 @@
 #include "Util/AcWinterCap.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #endif
@@ -73,6 +79,20 @@ static bool IsRoofSnowDrawnMesh(const UStaticMeshComponent& Component)
 			Class == UHierarchicalInstancedStaticMeshComponent::StaticClass()) &&
 		Component.IsRegistered() && Component.IsVisible() && !Component.bHiddenInGame &&
 		!Component.ComponentHasTag(UAcWinterRoofSnow::SlabTag);
+}
+
+bool UAcWinterRoofSnow::WearsNoSlab(uint32 ModelId, uint32 FullCellId)
+{
+	// A candle replaced by a lantern has no matching shell. Its wax tray crosses the new panes and its
+	// tip floats above the hood. Decide before registering, even if the fixture streams in after the
+	// slab would have settled. A fungus keeps its material snow cap (#8937), and so does a hooded
+	// guardian, whose slab hung like a tent from the hood to the shoulders (#9276), and a street lamp,
+	// whose slab floated beside the lantern and the arm (#9204). A palisade's points are too steep for one.
+	const AcAuthoredProp::ERole Role = AcAuthoredProp::Role(ModelId);
+	return UAcHoltburgFixtureComponent::ReplacesCandle(ModelId, FullCellId) ||
+		AcAuthoredProp::IsFungus(Role) || Role == AcAuthoredProp::ERole::ViamontianStreetLamp ||
+		AcCragstoneStructures::FamilyFor(ModelId) == AcCragstoneStructures::EFamily::Guardian ||
+		UAcPalisadeComponent::IsPalisade(ModelId);
 }
 
 void UAcWinterRoofSnow::Register(AActor& Placement, float Affinity, uint32 Seed, float DockDistanceM, bool bBridge)
@@ -140,7 +160,8 @@ static bool CaptureRoofPart(const UStaticMeshComponent& Component, const FTransf
 
 	FRoofPart Part;
 	// The hot bowl shields the centre of the forge. Only its stone and timber plinth collects snow.
-	Part.bTakesSnow = Mesh->GetFName() != TEXT("SM_alchemy_forge_crucible");
+	Part.bTakesSnow = Mesh->GetFName() != TEXT("SM_alchemy_forge_crucible") &&
+		!Component.ComponentHasTag(UAcWinterRoofSnow::ShedsSnowTag);
 	int32 Triangles = 0;
 	for (const FStaticMeshSection& Section : Lod.Sections)
 	{
@@ -634,6 +655,44 @@ static void CaptureStandingBorders(const AActor& Host, const FTransform& Transfo
 	}
 }
 
+// Whether a finish draws the settled snow it is given: an authored one does only when it says so (#9199).
+static bool ShowsSettledSnow(const UMaterialInterface& Finish)
+{
+	float Value = 0.0f;
+	return !Finish.GetScalarParameterValue(TEXT("AuthoredExterior"), Value) ||
+		(Finish.GetScalarParameterValue(TEXT("SurfaceSnowShown"), Value) && Value > 0.0f);
+}
+
+// Whether the component draws the placement's own snow. A finish outside the placement's binding follows the
+// player's snow, so it is bare on snowy ground and needs the slab. The binding is asked, not the finish's
+// history mode, which stays on the player's snow until the placement's first sample arrives.
+static bool WearsPlacementSnow(const UAcWorldStreamer& Streamer, const UMeshComponent& Placed,
+	const UStaticMeshComponent& Component)
+{
+	for (const UMaterialInterface* Finish : Component.GetMaterials())
+	{
+		if (Finish && ShowsSettledSnow(*Finish) && Streamer.FollowsPlacementSnow(Placed, *Finish)) { return true; }
+	}
+	return false;
+}
+
+// Whether every finish that could hold a slab is an authored one drawing the placement's own snow. Such a part
+// rests under the season's cover in its own shape, which a slab cut from the model it replaced would not fit (#9199).
+static bool CoversItself(const UAcWorldStreamer& Streamer, const UMeshComponent& Placed,
+	const UStaticMeshComponent& Component)
+{
+	bool bCovers = false;
+	for (const UMaterialInterface* Finish : Component.GetMaterials())
+	{
+		if (!Finish || !UAcWinterRoofSnow::HoldsSlab(*Finish)) { continue; }
+		float Shown = 0.0f;
+		if (!Finish->GetScalarParameterValue(TEXT("SurfaceSnowShown"), Shown) || Shown <= 0.0f ||
+			!Streamer.FollowsPlacementSnow(Placed, *Finish)) { return false; }
+		bCovers = true;
+	}
+	return bCovers;
+}
+
 void UAcWinterRoofSnow::Start(uint32 Key, FPlacement& Placement)
 {
 	const double BeginCapture = FPlatformTime::Seconds();
@@ -643,12 +702,17 @@ void UAcWinterRoofSnow::Start(uint32 Key, FPlacement& Placement)
 	TArray<FRoofPart> Parts;
 	int32 InputTriangles = 0;
 	bool bMissing = false;
+	bool bMissingCoversItself = true;
+	bool bFinishWearsSnow = false;
+	UAcWorldStreamer* Streamer = GetTypedOuter<UAcWorldStreamer>();
+	const UMeshComponent* Placed = Cast<UMeshComponent>(Actor.GetRootComponent());
 	Placement.CapturedComponents.Reset();
 	Placement.bUsedShellFallback = false;
 	for (const UStaticMeshComponent* Component : Components)
 	{
 		if (Component && IsRoofSnowDrawnMesh(*Component))
 		{
+			bFinishWearsSnow |= Streamer && Placed && WearsPlacementSnow(*Streamer, *Placed, *Component);
 			if (CaptureRoofPart(*Component, Transform, false, Parts, InputTriangles))
 			{
 				Placement.CapturedComponents.Add(Component);
@@ -656,25 +720,28 @@ void UAcWinterRoofSnow::Start(uint32 Key, FPlacement& Placement)
 			else
 			{
 				bMissing = true;
+				bMissingCoversItself &= Streamer && Placed && CoversItself(*Streamer, *Placed, *Component);
 			}
 		}
 	}
 	// Authored kits can lose their CPU buffers during cook. Use the underlying DAT shell
 	// (including slots hidden by the replacement) when its generated geometry is available.
-	if (bMissing)
+	if (bMissing && bMissingCoversItself)
+	{
+		Streamer->SetStaticSurfaceSnowRestingFloor(*Placed, Placement.Affinity);
+	}
+	else if (bMissing)
 	{
 		Placement.bUsedShellFallback = true;
 		AddRoofShellOrDiscard(Cast<UStaticMeshComponent>(Actor.GetRootComponent()), Transform, Parts, InputTriangles);
 	}
 	if (Parts.IsEmpty())
 	{
-		// No geometry to build a slab from: an authored replacement cooked without CPU buffers
-		// over a shell that draws nothing else. Its material snow carries the season instead (#8931).
-		const UMeshComponent* Root = Cast<UMeshComponent>(Actor.GetRootComponent());
-		UAcWorldStreamer* Streamer = GetTypedOuter<UAcWorldStreamer>();
-		if (Root && Streamer && bMissing)
+		// No geometry to build a slab from: an authored replacement cooked without CPU buffers that covers itself,
+		// or one over a shell that draws nothing else. Its material snow carries the season instead (#8931).
+		if (Placed && Streamer && bMissing)
 		{
-			Streamer->SetStaticSurfaceSnowRestingFloor(*Root, Placement.Affinity);
+			Streamer->SetStaticSurfaceSnowRestingFloor(*Placed, Placement.Affinity);
 		}
 		Placement.State = EState::Bare;
 		return;
@@ -687,15 +754,13 @@ void UAcWinterRoofSnow::Start(uint32 Key, FPlacement& Placement)
 	if (const USceneComponent* Root = Actor.GetRootComponent())
 	{
 		ConfigureRoofSnowProfile(*Root, Settings);
-		if (const UStaticMeshComponent* Shell = Cast<UStaticMeshComponent>(Root))
+		if (const UStaticMeshComponent* Shell = Cast<UStaticMeshComponent>(Root); Shell && Streamer)
 		{
-			if (const UAcWorldStreamer* Streamer = GetTypedOuter<UAcWorldStreamer>())
-			{
-				CaptureDeckApproaches(*Streamer, *Shell, Settings);
-			}
+			CaptureDeckApproaches(*Streamer, *Shell, Settings);
 		}
 	}
 	CaptureStandingBorders(Actor, Transform, Settings);
+	Settings.bFinishWearsSnow = bFinishWearsSnow;
 	Settings.Affinity = Placement.Affinity;
 	Settings.DockDistanceM = Placement.DockDistanceM;
 	Settings.bBridge = Placement.bBridge;
@@ -873,6 +938,122 @@ bool FAcWinterRoofMissingShellTest::RunTest(const FString&)
 	AddRoofShellOrDiscard(Shell, FTransform::Identity, Parts, Triangles);
 	TestTrue(TEXT("a failed shell capture leaves no partial slab to replace material snow"), Parts.IsEmpty());
 	TestEqual(TEXT("no triangles queued"), Triangles, 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterFinishSnowTest, "Mattekar.Seasons.WinterRoofSnow.FinishSnow",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterFinishSnowTest::RunTest(const FString&)
+{
+	UMaterialInterface* Authored = LoadObject<UMaterialInterface>(nullptr,
+		TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/Props/M_lantern_fuel.M_lantern_fuel"));
+	UMaterialInterface* Original = LoadObject<UMaterialInterface>(nullptr,
+		TEXT("/Game/Mattekar/RuntimeContent/M_AcSurfaceOpaque.M_AcSurfaceOpaque"));
+	if (!TestNotNull(TEXT("an original's finish"), Original) ||
+		!TestNotNull(TEXT("a finish composed without settled snow"), Authored)) { return false; }
+	TestTrue(TEXT("an original's finish shows its snow"), ShowsSettledSnow(*Original));
+	UMaterialInstanceDynamic* Worn = UMaterialInstanceDynamic::Create(Authored, GetTransientPackage());
+	TestFalse(TEXT("an authored finish that shows no snow"), ShowsSettledSnow(*Worn));
+	Worn->SetScalarParameterValue(TEXT("SurfaceSnowShown"), 1.0f);
+	TestTrue(TEXT("an authored finish that says it shows snow"), ShowsSettledSnow(*Worn));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterFinishCoverTest, "Mattekar.Seasons.WinterRoofSnow.FinishCover",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #9199: a prop whose own finish draws its snow takes no slab cut from the model it replaced, and keeps
+// snow between storms.
+bool FAcWinterFinishCoverTest::RunTest(const FString&)
+{
+	UMaterialInterface* Finish = LoadObject<UMaterialInterface>(nullptr,
+		TEXT("/Game/Mattekar/Rendition/Holtburg/Fixtures/Props/M_baked_closed_barrel.M_baked_closed_barrel"));
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	if (!TestNotNull(TEXT("a prop's finish"), Finish) || !TestNotNull(TEXT("cube mesh"), Cube) ||
+		!TestNotNull(TEXT("world"), World)) { return false; }
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	for (const bool bShows : {false, true})
+	{
+		UAcWorldStreamer* Streamer = NewObject<UAcWorldStreamer>();
+		UAcWinterRoofSnow* RoofSnow = NewObject<UAcWinterRoofSnow>(Streamer);
+		AActor* Actor = World->SpawnActor<AActor>();
+		UMaterialInstanceDynamic* Worn = UMaterialInstanceDynamic::Create(Finish, GetTransientPackage());
+		Worn->SetScalarParameterValue(TEXT("SurfaceSnowShown"), bShows ? 1.0f : 0.0f);
+		// A mesh without CPU access, like most authored props.
+		UStaticMesh* Mesh = DuplicateObject(Cube, GetTransientPackage());
+		Mesh->bAllowCPUAccess = false;
+		UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(Actor);
+		Actor->SetRootComponent(Part);
+		Part->SetStaticMesh(Mesh);
+		Part->SetMaterial(0, Worn);
+		Part->RegisterComponent();
+		FAcStaticSnowBinding Binding;
+		Binding.Component = Part;
+		Binding.MaterialInstances.Add(Worn);
+		Streamer->AddStaticSnowBinding(0x3333, 5, MoveTemp(Binding));
+
+		UAcWinterRoofSnow::FPlacement& Placement = RoofSnow->Placements.Add(1);
+		Placement.Actor = Actor;
+		Placement.Affinity = 0.7f;
+		RoofSnow->Start(1, Placement);
+		TestEqual(TEXT("only a finish that draws no snow needs the original's shape"), Placement.bUsedShellFallback, !bShows);
+		if (!bShows) { continue; }
+		TestEqual(TEXT("no slab is built"), Placement.State, UAcWinterRoofSnow::EState::Bare);
+		uint64 Revision = 0;
+		bool bFull = false;
+		TArray<FAcStaticSnowPlacementSample> Upserts;
+		TArray<uint64> Removed;
+		Streamer->GetStaticSurfaceSnowPlacementChanges(Revision, bFull, Upserts, Removed);
+		TestTrue(TEXT("the finish rests under the winter's cover"),
+			Upserts.Num() == 1 && Upserts[0].WinterRestingFloor == 0.7f);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterRoofShedsSnowTest,
+	"Mattekar.Seasons.WinterRoofSnow.ShedsSnow",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// The smithy's front sign, tagged as the building picture tags it, over a smaller untagged copy that stands in for
+// the original card behind it. A third copy beside them is the rest of the roof.
+bool FAcWinterRoofShedsSnowTest::RunTest(const FString&)
+{
+	UStaticMesh* Sign = LoadObject<UStaticMesh>(nullptr,
+		TEXT("/Game/Mattekar/Rendition/WorldArt/SmithySigns/smithy-front-sign/StaticMeshes/smithy-front-sign.smithy-front-sign"));
+	if (!TestNotNull(TEXT("the smithy sign loads"), Sign)) { return false; }
+	TArray<FRoofPart> Parts;
+	int32 InputTriangles = 0;
+	auto Hang = [&](const FVector& Location, double Scale, bool bShedsSnow)
+	{
+		UStaticMeshComponent* Piece = NewObject<UStaticMeshComponent>();
+		Piece->SetStaticMesh(Sign);
+		Piece->SetRelativeTransform(FTransform(FQuat::Identity, Location, FVector(Scale)));
+		Piece->UpdateComponentToWorld();
+		if (bShedsSnow) { Piece->ComponentTags.Add(UAcWinterRoofSnow::ShedsSnowTag); }
+		TestTrue(TEXT("the piece can be read"),
+			CaptureRoofPart(*Piece, FTransform::Identity, false, Parts, InputTriangles));
+	};
+	auto HasSnow = [&Parts](bool bNeighbour)
+	{
+		TArray<AcWinterRoofSnowMesh::FTriangle> Triangles;
+		ExpandRoofParts(Parts, Triangles);
+		AcWinterRoofSnowMesh::FSettings Settings;
+		Settings.Variation = 0.0f;
+		FProcMeshSection Section;
+		return AcWinterRoofSnowMesh::Build(Triangles, Settings, Section) &&
+			Section.ProcVertexBuffer.ContainsByPredicate([bNeighbour](const FProcMeshVertex& Vertex)
+			{
+				return (Vertex.Position.Y > 0.0) == bNeighbour;
+			});
+	};
+	Hang(FVector(0.0, 300.0, 0.0), 1.0, false);
+	Hang(FVector(8.5, -300.0, -5.2), 0.8, false);
+	TestTrue(TEXT("the bare card holds snow"), HasSnow(false));
+	Hang(FVector(0.0, -300.0, 0.0), 1.0, true);
+	TestFalse(TEXT("no snow lies on the sign or on the card behind it"), HasSnow(false));
+	TestTrue(TEXT("the roof beside it keeps its snow"), HasSnow(true));
 	return true;
 }
 

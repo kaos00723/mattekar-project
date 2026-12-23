@@ -25,6 +25,8 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "HAL/IConsoleManager.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
 #include "MattekarRenditionSubsystem.h"
 #include "UObject/UObjectIterator.h"
@@ -247,7 +249,7 @@ void UAcHoltburgPresentationComponent::AddSurface(UMeshComponent& SourceMesh, in
 }
 
 UStaticMeshComponent* UAcHoltburgPresentationComponent::AddMesh(UMeshComponent& SourceMesh, UMeshComponent& Visual,
-	UStaticMesh* Asset, EAcPresentationLighting Lighting, FName Socket, const FTransform& Transform)
+	UStaticMesh* Asset, EAcPresentationLighting Lighting, FName Socket, const FTransform& Transform, UMaterialInterface* FirstSlotFinish)
 {
 	AActor* Actor = SourceMesh.GetOwner();
 	const bool bArchitecture = Lighting == EAcPresentationLighting::AuthoredArchitecture;
@@ -293,6 +295,11 @@ UStaticMeshComponent* UAcHoltburgPresentationComponent::AddMesh(UMeshComponent& 
 	// Streamed room components are static: their pose must precede registration.
 	Mesh->SetRelativeTransform(Transform);
 	Mesh->SetStaticMesh(Asset);
+	if (FirstSlotFinish && FirstSlotFinish != Asset->GetMaterial(0))
+	{
+		Component->AdditionFinishes.Add(Mesh, FirstSlotFinish);
+		Mesh->SetMaterial(0, FirstSlotFinish);
+	}
 	if (bArchitecture)
 	{
 		Mesh->SetAffectDistanceFieldLighting(true);
@@ -329,12 +336,7 @@ UStaticMeshComponent* UAcHoltburgPresentationComponent::AddMesh(UMeshComponent& 
 	// A gate-carrying finish takes the source's weather wrapper, which carries its landblock coverage
 	// (#2770): an addition to an outdoor placement gets wet. An env-cell source is not wrapped yet (or
 	// carries no response) and a mirrored object's own weather pass wraps the part, so both are left.
-	UAcWorldStreamer* Weather = FindStreamer(SourceMesh);
-	UMaterialInterface* Native = SourceMesh.GetNumMaterials() > 0 ? SourceMesh.GetMaterial(0) : nullptr;
-	if (Weather && Weather->GetSurfaceWeatherSource(Native))
-	{
-		Weather->BindAuthoredExteriorWeather(MakeArrayView(&Mesh, 1), Native, TEXT("PresentationAddition"));
-	}
+	UAcWorldStreamer::BindPlacedPartsWeather(SourceMesh, MakeArrayView(&Mesh, 1), TEXT("PresentationAddition"));
 	return Mesh;
 }
 
@@ -494,6 +496,7 @@ void UAcHoltburgPresentationComponent::ReplaceSource(UMeshComponent& SourceMesh,
 		UE_LOG(LogAcBridge, Warning, TEXT("Authored architecture on %s has no admitted replacement mesh; keeping native presentation"),
 			*GetNameSafe(Actor));
 	}
+	if (Lighting == EAcPresentationLighting::ReleaseSource) { Component->bUseAddedMeshOcclusion = true; }
 	Component->bReplaceSource = true;
 	Component->bSourceWasVisible = SourceMesh.IsVisible();
 	Component->bSourceCastShadow = SourceMesh.CastShadow;
@@ -536,16 +539,55 @@ bool UAcHoltburgPresentationComponent::AreSourceSurfacesReplaced() const
 	if (bUnchanged) { return bReplacedCheckResult; }
 	ReplacedCheckMaterials.SetNum(Slots.Num());
 	bReplacedCheckResult = true;
+	bReplacedCheckMasked = true;
 	for (int32 Index = 0; Index < Slots.Num(); ++Index)
 	{
 		UMaterialInterface* Current = Source->GetMaterial(Slots[Index]);
 		ReplacedCheckMaterials[Index] = Current;
+		bReplacedCheckMasked &= IsMaskedAway(Current);
 		UMaterialInterface* Stable = UAcEffectsDomain::ResolveStableMaterial(this, Current);
 		if (!IsOwnSurface(Index, Current) && !IsOwnWeather(Index, Current) &&
 			!IsOwnSurface(Index, Stable) && !IsOwnWeather(Index, Stable)) { bReplacedCheckResult = false; }
 	}
 	bReplacedCheckValid = true;
 	return bReplacedCheckResult;
+}
+
+bool UAcHoltburgPresentationComponent::IsMaskedAway(const UMaterialInterface* Material)
+{
+	const UMaterial* Base = Material ? Material->GetMaterial() : nullptr;
+	return Base && Base->GetBlendMode() == BLEND_Masked && Base->GetName().Contains(TEXT("hidden"));
+}
+
+void UAcHoltburgPresentationComponent::UpdateSourceShadow(bool bEnabled)
+{
+	if (!IsValid(Source)) { return; }
+	// A source wearing only masked-away finishes writes no shadow depth, but each of its sections is still a
+	// draw per shadow map (#9386). Only its shadow goes: it stays in the main pass, which is what keeps it in
+	// Lumen for the lighting role RetainSource gives it. CastShadow is left to its other owners (the fixture
+	// shadow gate, a part that copies it). A distance field shadow (High shadows and up) ignores the opacity
+	// mask, so there the source does cast one and keeps its flag; the switch is followed as it is thrown, not
+	// on a settled owner's next tick. Only static sources qualify: nothing but this owner and the streamer's
+	// weather wrapping writes their slots, while a mirrored object's fade can swap a slot between ticks.
+	static const IConsoleVariable* FieldShadows = []
+	{
+		IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DistanceFieldShadowing"));
+		if (Variable) { Variable->OnChangedDelegate().AddStatic(&UAcHoltburgPresentationComponent::OnFieldShadowsChanged); }
+		return Variable;
+	}();
+	const bool bFieldShadows = !FieldShadows || FieldShadows->GetInt() != 0;
+	const bool bSuppress = bEnabled && !bReplaceSource && !bFieldShadows && Source->Mobility == EComponentMobility::Static &&
+		AreSourceSurfacesReplaced() && bReplacedCheckMasked;
+	if (bSuppress == bSourceShadowSuppressed) { return; }
+	if (bSuppress) { bSourceDynamicShadow = Source->bCastDynamicShadow; }
+	Source->bCastDynamicShadow = !bSuppress && bSourceDynamicShadow;
+	Source->MarkRenderStateDirty();
+	bSourceShadowSuppressed = bSuppress;
+}
+
+void UAcHoltburgPresentationComponent::OnFieldShadowsChanged(IConsoleVariable*)
+{
+	for (TObjectIterator<UAcHoltburgPresentationComponent> Owner; Owner; ++Owner) { Owner->UpdateSourceShadow(Owner->bApplied); }
 }
 
 void UAcHoltburgPresentationComponent::UpdateDungeonAmbient(bool bEnabled)
@@ -597,6 +639,7 @@ void UAcHoltburgPresentationComponent::Restore()
 {
 	UpdateDungeonAmbient(false);
 	UpdateSourceOcclusion(false);
+	UpdateSourceShadow(false);
 	if (IsValid(Source) && bApplied)
 	{
 		for (int32 Index = 0; Index < Slots.Num(); ++Index)
@@ -739,6 +782,7 @@ void UAcHoltburgPresentationComponent::Present(bool bEnabled)
 			InstallSurface(Index);
 		}
 		UpdateSourceOcclusion(true);
+		UpdateSourceShadow(true);
 		UpdateDungeonAmbient(true);
 		bApplied = true;
 	}
@@ -751,15 +795,19 @@ void UAcHoltburgPresentationComponent::Present(bool bEnabled)
 void UAcHoltburgPresentationComponent::RefreshSurfaceTier(UAcAssetLibrary& Assets)
 {
 	bReplacedCheckValid = false;
+	for (const UStaticMeshComponent* Mesh : Additions)
+	{
+		if (IsValid(Mesh)) { SurfaceTier.RememberAuthored(*Mesh); }
+	}
 	for (UStaticMeshComponent* Mesh : Additions)
 	{
-		if (IsValid(Mesh)) { SurfaceTier.RefreshMesh(*Mesh, Assets); }
+		if (IsValid(Mesh)) { SurfaceTier.RefreshMesh(*Mesh, Assets, AdditionFinishes.FindRef(Mesh)); }
 	}
 	for (int32 Index = 0; Index < Slots.Num(); ++Index)
 	{
 		UMaterialInterface* Previous = Materials[Index];
 		Materials[Index] = Assets.ResolveSurfaceShaderMaterial(AuthoredMaterials[Index]);
-		SurfaceTier.Remember(Materials[Index]);
+		SurfaceTier.Remember(Materials[Index], AuthoredMaterials[Index]);
 		// An applied surface follows at once; one under a fade follows when the fade lets go.
 		if (bApplied && IsValid(Source) && Previous != Materials[Index] && Source->GetMaterial(Slots[Index]) == Previous)
 		{

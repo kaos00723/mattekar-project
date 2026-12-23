@@ -3,6 +3,7 @@
 
 #include "AcBridgeToolset.h"
 #include "AcEditorConsole.h"
+#include "AcEditorWindowPlacement.h"
 #include "AcFrameRecorder.h"
 #include "AcImportPathScrub.h"
 #include "AcDungeonAtlasPanel.h"
@@ -96,6 +97,7 @@ void FAcBridgeEditorModule::StartupModule()
 	if (!IsRunningCommandlet())
 	{
 		PieCompileThrottleGuard = MakeUnique<FAcPieCompileThrottleGuard>();
+		WindowPlacement = MakeUnique<FAcEditorWindowPlacement>();
 	}
 	if (!IsRunningCommandlet() && UToolsetRegistry::IsAvailable())
 	{
@@ -118,6 +120,7 @@ void FAcBridgeEditorModule::StartupModule()
 void FAcBridgeEditorModule::ShutdownModule()
 {
 	PieCompileThrottleGuard.Reset();
+	WindowPlacement.Reset();
 	AcFrameRecorder::Shutdown();
 	AcEditorConsole::Shutdown();
 	UAcImportPathScrub::UnregisterAutoScrub();

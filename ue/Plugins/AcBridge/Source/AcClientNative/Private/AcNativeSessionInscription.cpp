@@ -6,10 +6,6 @@
 
 void FAcNativeSessionWorker::ClearInscriptionLocked()
 {
-	if (!RetainedAppraisals.IsEmpty())
-	{
-		++MagicRevision;
-	}
 	RetainedAppraisals.Reset();
 	++AppraisalRevision;
 	bInscriptionQueued = false;

@@ -30,12 +30,15 @@ enum class ECheckBoxState : uint8;
 // mirror actually spawned in the live editor/PIE world. The implementation is split
 // across cohesive TUs (this header, AcBridgeEditorModule.cpp lifecycle/menus, and the
 // Toolbar / Harness / AutoMirror units).
+class FAcEditorWindowPlacement;
 class FAcPieCompileThrottleGuard;
 
 class FAcBridgeEditorModule : public IModuleInterface
 {
 	// Keeps PIE ticking while the editor compiles assets (#4069; AcPieCompileThrottleGuard.h).
 	TUniquePtr<FAcPieCompileThrottleGuard> PieCompileThrottleGuard;
+	// Saves and restores this checkout's main window (#9310; AcEditorWindowPlacement.h).
+	TUniquePtr<FAcEditorWindowPlacement> WindowPlacement;
 	TWeakPtr<SMultiLineEditableTextBox> HarnessOutput;
 	bool bHarnessRunning = false;
 	TSharedPtr<AcBridgeEditorModulePrivate::FHarnessRunResult, ESPMode::ThreadSafe> HarnessRunResult;

@@ -48,6 +48,16 @@ PROFILES = {
     # Rails, sign tops, the well's cap and ledges: thin and broken, only on near-level tops.
     'ledge': dict(slope=(0.80, 0.95), amount=0.72, edge=0.55, coverage=True,
                   shade=(0.80, 5.0), relief=(0.65, 0.95)),
+    # A free-standing fitting (a street lamp's roof, arm and collar) that wears no snow slab. Its placement's sky
+    # exposure is enough: nothing on it stands under an eave, and its owner binds no landblock coverage.
+    'fixture': dict(slope=(0.40, 0.72), amount=0.94, edge=0.45, coverage=False,
+                    shade=(0.90, 5.0), relief=(0.85, 1.0)),
+    # Carved figures: level shoulders fill, a hood's slope holds a broken cover, faces stay bare.
+    'carving': dict(slope=(0.34, 0.72), amount=0.90, edge=0.45, coverage=True,
+                    shade=(0.80, 5.0), relief=(0.65, 0.95)),
+    # Hewn points about 70 degrees steep (N.z 0.33) hold broken snow; the beams under them, a full ledge.
+    'point': dict(slope=(0.16, 0.62), amount=0.92, edge=0.50, coverage=True,
+                  shade=(0.80, 5.0), relief=(0.55, 0.95)),
 }
 
 PATCH_HLSL = """\
@@ -223,8 +233,11 @@ def strip_winter_cap(mat):
     return mat
 
 
-def compose_winter_cap(mat, profile):
-    """Compose the resting cap over mat's finished base colour, roughness, specular and normal."""
+def compose_winter_cap(mat, profile, open_sky=None, grip=None):
+    """Compose the resting cap over mat's finished base colour, roughness, specular and normal.
+
+    open_sky: an expression, 0 where the finish knows a surface lies under its own overhang.
+    grip: an expression, the finish's own hold on the snow, a factor on the cover."""
     settings = PROFILES[profile]
     mel = unreal.MaterialEditingLibrary
     prop = unreal.MaterialProperty
@@ -266,15 +279,26 @@ def compose_winter_cap(mat, profile):
             exposure = bound
         else:
             exposure = _constant(mat, 1.0)
+        if open_sky is not None:
+            sheltered = mel.create_material_expression(mat, unreal.MaterialExpressionMultiply)
+            _connect(exposure, sheltered, 'A')
+            _connect(open_sky, sheltered, 'B')
+            exposure = sheltered
         position = precision_field.add_world_position_cm(create, WORLD_MPC, -4800, 2400)
 
         cover = _custom(mat, MARKER, unreal.CustomMaterialOutputType.CMOT_FLOAT2,
                         ('Season', 'Affinity', 'Exposure', 'Geo', 'WorldPos', 'SlopeMin', 'SlopeMax',
                          'Amount', 'Edge', 'MinDepth'),
                         COVER_HLSL)
+        if grip:
+            entry = unreal.CustomInput()
+            entry.set_editor_property('input_name', 'Grip')
+            cover.set_editor_property('inputs', [*cover.get_editor_property('inputs'), entry])
+            cover.set_editor_property('code', COVER_HLSL.replace('Uniform * Slope;', 'Uniform * Slope * Grip;'))
+            _connect(grip, cover, 'Grip')
         # Only dedicated roof pieces can switch the whole component to the snow's
         # sky fill. AcWinterRoofSnow recognizes those finishes by this parameter.
-        if profile == 'ledge':
+        if profile in ('ledge', 'fixture', 'carving', 'point'):
             minimum = _constant(mat, 0.76)
         else:
             minimum = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter)

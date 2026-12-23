@@ -1,4 +1,5 @@
 #include "AcRetailUiLayout.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -19,7 +20,7 @@ bool FAcRetailUiLayoutTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
 	// A preferences folder of the test's own, as the retail client's Documents\Asheron's Call.
-	const FString Directory = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("RetailUiLayout"),
+	const FString Directory = FPaths::Combine(AcTestScratch::Dir(), TEXT("RetailUiLayout"),
 		FGuid::NewGuid().ToString());
 	IFileManager::Get().MakeDirectory(*Directory, true);
 	ON_SCOPE_EXIT
@@ -148,7 +149,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailUiLayoutScreenBoundsTest,
 
 bool FAcRetailUiLayoutScreenBoundsTest::RunTest(const FString&)
 {
-	const FString Directory = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("RetailUiLayoutBounds"),
+	const FString Directory = FPaths::Combine(AcTestScratch::Dir(), TEXT("RetailUiLayoutBounds"),
 		FGuid::NewGuid().ToString());
 	IFileManager::Get().MakeDirectory(*Directory, true);
 	ON_SCOPE_EXIT
@@ -217,7 +218,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailUiLayoutViewportResizeTest,
 
 bool FAcRetailUiLayoutViewportResizeTest::RunTest(const FString&)
 {
-	const FString Directory = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("RetailUiViewportResize"),
+	const FString Directory = FPaths::Combine(AcTestScratch::Dir(), TEXT("RetailUiViewportResize"),
 		FGuid::NewGuid().ToString());
 	IFileManager::Get().MakeDirectory(*Directory, true);
 	ON_SCOPE_EXIT
@@ -348,7 +349,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailUiLayoutResolutionImportTest,
 
 bool FAcRetailUiLayoutResolutionImportTest::RunTest(const FString&)
 {
-	const FString Directory = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("RetailUiResolution"),
+	const FString Directory = FPaths::Combine(AcTestScratch::Dir(), TEXT("RetailUiResolution"),
 		FGuid::NewGuid().ToString());
 	IFileManager::Get().MakeDirectory(*Directory, true);
 	ON_SCOPE_EXIT
@@ -409,7 +410,7 @@ bool FAcRetailUiLayoutMoveTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
 	// No automatic layout file: an empty folder of the test's own.
-	const FString Directory = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("RetailUiLayoutMove"),
+	const FString Directory = FPaths::Combine(AcTestScratch::Dir(), TEXT("RetailUiLayoutMove"),
 		FGuid::NewGuid().ToString());
 	IFileManager::Get().MakeDirectory(*Directory, true);
 	ON_SCOPE_EXIT
@@ -483,7 +484,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailMainChatSizeBoxTest,
 bool FAcRetailMainChatSizeBoxTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	const FString Directory = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("RetailMainChatSizeBox"),
+	const FString Directory = FPaths::Combine(AcTestScratch::Dir(), TEXT("RetailMainChatSizeBox"),
 		FGuid::NewGuid().ToString());
 	IFileManager::Get().MakeDirectory(*Directory, true);
 	ON_SCOPE_EXIT
@@ -575,7 +576,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailUiLayoutVitalsOptionTest,
 bool FAcRetailUiLayoutVitalsOptionTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	const FString Directory = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("RetailUiLayoutVitals"),
+	const FString Directory = FPaths::Combine(AcTestScratch::Dir(), TEXT("RetailUiLayoutVitals"),
 		FGuid::NewGuid().ToString());
 	IFileManager::Get().MakeDirectory(*Directory, true);
 	ON_SCOPE_EXIT
@@ -634,7 +635,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailUiLayoutChatOpacityTest,
 bool FAcRetailUiLayoutChatOpacityTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	const FString Directory = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("RetailUiLayoutChatOpacity"),
+	const FString Directory = FPaths::Combine(AcTestScratch::Dir(), TEXT("RetailUiLayoutChatOpacity"),
 		FGuid::NewGuid().ToString());
 	IFileManager::Get().MakeDirectory(*Directory, true);
 	ON_SCOPE_EXIT
@@ -845,7 +846,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcRetailUiSmartBoxResizeTest,
 
 bool FAcRetailUiSmartBoxResizeTest::RunTest(const FString&)
 {
-	const FString Directory = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("RetailUiSmartBoxResize"),
+	const FString Directory = FPaths::Combine(AcTestScratch::Dir(), TEXT("RetailUiSmartBoxResize"),
 		FGuid::NewGuid().ToString());
 	IFileManager::Get().MakeDirectory(*Directory, true);
 	ON_SCOPE_EXIT

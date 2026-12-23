@@ -9,6 +9,7 @@
 
 #include "Misc/AutomationTest.h"
 #include "Util/AcParticleWind.h"
+#include "NiagaraComponent.h"
 #include "UObject/StrongObjectPtr.h"
 
 // ADR 0029 P3 read-only effects seam intake foundation. Mirrors
@@ -596,6 +597,45 @@ bool FAcEffectsEnvironmentalParticleWindTest::RunTest(const FString&)
 			FVector(100.0, 0.0, 0.0), 90.0f);
 	TestTrue(TEXT("local wind scale unrotates world +X into local -Y at 90 deg yaw and keeps Z = 1"),
 		LocalUnyawed.Equals(FVector(0.0, -100.0, 1.0), 1.0e-3));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcEffectsContactPuffDriftTest,
+	"Mattekar.Environment.P3D.ContactPuffDriftsForItsWholeLife",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// Issue #9126: in a storm a puff stopped dead 150 cm downwind and hung there while it faded.
+bool FAcEffectsContactPuffDriftTest::RunTest(const FString&)
+{
+	// Niagara simulates nothing without a renderer, so the flag it holds until a burst's last
+	// particle dies stands in for the burst.
+	TStrongObjectPtr<UNiagaraComponent> Puff(NewObject<UNiagaraComponent>());
+	Puff->SetActiveFlag(true);
+	TStrongObjectPtr<UAcEffectsDomain> Domain(NewObject<UAcEffectsDomain>());
+	Domain->EnvironmentalContactPool.Add(Puff.Get());
+	Domain->EnvironmentalContactPoolWindExposure.Add(1.0f);
+	FAcEnvironmentPresentationState Storm;
+	Storm.bValid = true;
+	Storm.bWeatherValid = true;
+	Storm.Quality.WeatherEffects = EAcWeatherEffectsQualityV1::Ultra;
+	Storm.ExteriorExposure = 1.0f;
+	Storm.SurfaceWind = FVector2D(1.0, 0.0);
+	const double WindCmPerSecond =
+		UAcEffectsDomain::ResolveEnvironmentalParticleWindVelocityForTesting(Storm, false).X;
+
+	// The longest-lived burst, ash, fades for 1.8 s.
+	constexpr float StepSeconds = 0.05f;
+	for (int32 Step = 0; Step < 36; ++Step)
+	{
+		Domain->UpdateEnvironmentalContactParticleWind(Storm, StepSeconds, false);
+	}
+	const double DriftCm = Puff->GetComponentLocation().X;
+	TestEqual(TEXT("the storm carries a live puff at the wind's speed for its whole life"),
+		DriftCm, WindCmPerSecond * 1.8, 0.1);
+
+	Puff->SetActiveFlag(false);
+	Domain->UpdateEnvironmentalContactParticleWind(Storm, StepSeconds, false);
+	TestEqual(TEXT("a finished puff no longer moves"), Puff->GetComponentLocation().X, DriftCm);
 	return true;
 }
 

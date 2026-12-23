@@ -9,6 +9,41 @@
 
 #include <cstring>
 
+static FAcMagicSpellState ProjectSpellDefinition(uint32 SpellId, const AcCore::FSpellBase& Definition)
+{
+	FAcMagicSpellState Spell;
+	Spell.SpellId = SpellId;
+	Spell.IconId = Definition.Icon;
+	Spell.Flags = AC_MAGIC_SPELL_METADATA_VALID;
+	Spell.School = Definition.School;
+	Spell.Category = Definition.Category;
+	Spell.Bitfield = Definition.Flags;
+	Spell.TargetType = Definition.NonComponentTargetType;
+	Spell.BaseMana = Definition.BaseMana;
+	Spell.Power = Definition.Power;
+	Spell.DisplayOrder = Definition.DisplayOrder;
+	Spell.BaseRange = Definition.BaseRange;
+	Spell.RangePerSkill = Definition.RangePerSkill;
+	Spell.DurationSeconds = Definition.Duration;
+	Spell.ScarabLevel = AcCore::GetSpellScarabLevel(Definition);
+	Spell.IconPowerLevel = Spell.ScarabLevel >= 9 ? Spell.ScarabLevel - 2 :
+		Spell.ScarabLevel >= 7 ? Spell.ScarabLevel - 1 : Spell.ScarabLevel;
+	Spell.Name = ANSI_TO_TCHAR(Definition.Name.c_str());
+	Spell.Description = ANSI_TO_TCHAR(Definition.Description.c_str());
+	return Spell;
+}
+
+bool FAcBridgeReader::FindSpellDefinition(uint32 SpellId, FAcMagicSpellState& Out) const
+{
+	AcCore::FSpellBase Definition;
+	if (!NativeLobby || !AcLobbyNativeMagic::FindSpellDefinition(*NativeLobby, SpellId, Definition))
+	{
+		return false;
+	}
+	Out = ProjectSpellDefinition(SpellId, Definition);
+	return true;
+}
+
 static bool ReadNativeMagic(const UAcLobbyDomain& Lobby, uint32& InOutLastSeq, FAcMagicSnapshotState& Out)
 {
 	FAcNativeSpellbook Native;
@@ -24,32 +59,13 @@ static bool ReadNativeMagic(const UAcLobbyDomain& Lobby, uint32& InOutLastSeq, F
 	Snapshot.Spells.Reserve(Native.Spells.Num());
 	for (const FAcNativeKnownSpell& Entry : Native.Spells)
 	{
-		const AcCore::FSpellBase& Definition = Entry.Definition;
-		FAcMagicSpellState& Spell = Snapshot.Spells.AddDefaulted_GetRef();
-		Spell.SpellId = Entry.Id;
-		Spell.IconId = Definition.Icon;
-		Spell.Flags = AC_MAGIC_SPELL_METADATA_VALID;
+		FAcMagicSpellState& Spell = Snapshot.Spells.Add_GetRef(ProjectSpellDefinition(Entry.Id, Entry.Definition));
 		Spell.bLearned = Entry.bLearned;
 		if (Entry.bLearned)
 		{
 			Spell.Flags |= AC_MAGIC_SPELL_LEARNED;
 			++Snapshot.SourceSpellCount;
 		}
-		Spell.School = Definition.School;
-		Spell.Category = Definition.Category;
-		Spell.Bitfield = Definition.Flags;
-		Spell.TargetType = Definition.NonComponentTargetType;
-		Spell.BaseMana = Definition.BaseMana;
-		Spell.Power = Definition.Power;
-		Spell.DisplayOrder = Definition.DisplayOrder;
-		Spell.BaseRange = Definition.BaseRange;
-		Spell.RangePerSkill = Definition.RangePerSkill;
-		Spell.DurationSeconds = Definition.Duration;
-		Spell.ScarabLevel = AcCore::GetSpellScarabLevel(Definition);
-		Spell.IconPowerLevel = Spell.ScarabLevel >= 9 ? Spell.ScarabLevel - 2 :
-			Spell.ScarabLevel >= 7 ? Spell.ScarabLevel - 1 : Spell.ScarabLevel;
-		Spell.Name = ANSI_TO_TCHAR(Definition.Name.c_str());
-		Spell.Description = ANSI_TO_TCHAR(Definition.Description.c_str());
 	}
 	Snapshot.SourceEffectCount = static_cast<uint32>(Native.Effects.Num());
 	Snapshot.Effects.Reserve(Native.Effects.Num());

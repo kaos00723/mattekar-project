@@ -3,6 +3,7 @@
 #include "AcCreaturePilotMeshBin.h"
 #include "AcCreaturePilotPayloadLoads.h"
 #include "AcCreaturePilotSetComponent.h"
+#include "AcTestScratch.h"
 #include "AcVideoMemory.h"
 #include "DDSFile.h"
 #include "Engine/SkeletalMesh.h"
@@ -24,6 +25,7 @@
 #include "Misc/ScopeExit.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
+#include "Tasks/Task.h"
 #include <limits>
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -47,7 +49,7 @@ static bool WriteTinyCreaturePayload(const FString& Directory)
 // rows naming different directories never share.
 bool FAcCreaturePilotPayloadLoadsTest::RunTest(const FString& Parameters)
 {
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(),TEXT("CreaturePayloadLoads"),
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(),TEXT("CreaturePayloadLoads"),
 		FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root,false,true); };
 	const FString First = FPaths::Combine(Root,TEXT("first"));
@@ -109,7 +111,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCreaturePilotPayloadRequestTest,
 // request builds it, one build a frame; a directory whose read failed is refused without another read.
 bool FAcCreaturePilotPayloadRequestTest::RunTest(const FString& Parameters)
 {
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(),TEXT("CreaturePayloadRequests"),
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(),TEXT("CreaturePayloadRequests"),
 		FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root,false,true); };
 	const FString First = FPaths::Combine(Root,TEXT("first"));
@@ -246,7 +248,7 @@ bool FAcCreaturePilotNearBudgetTest::RunTest(const FString& Parameters)
 	Live.UsageBytes = 7500 * MB;
 	TestEqual(TEXT("over: nothing Near"),AcCreaturePilotPayload::NearBudgetBytes(1024 * MB,Live,0),0ll);
 
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(),TEXT("CreatureNearBudget"),FGuid::NewGuid().ToString());
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(),TEXT("CreatureNearBudget"),FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root,false,true); };
 	const FString A = FPaths::Combine(Root,TEXT("a")), B = FPaths::Combine(Root,TEXT("b")), C = FPaths::Combine(Root,TEXT("c"));
 	if (!TestTrue(TEXT("fixtures written"),WriteSizedPayload(A,{{TEXT("base-color.dds"),60},{TEXT("mesh.bin"),40}}) &&
@@ -306,7 +308,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCreaturePilotMeshBinTest,
 // a mesh.bin of this build, and a payload reads its meshes from it, with or without mesh.json beside it.
 bool FAcCreaturePilotMeshBinTest::RunTest(const FString& Parameters)
 {
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(),TEXT("CreatureMeshBin"),FGuid::NewGuid().ToString());
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(),TEXT("CreatureMeshBin"),FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root,false,true); };
 	if (!TestTrue(TEXT("fixture payload written"),WriteTinyCreaturePayload(Root))) { return false; }
 	FString Error;
@@ -534,7 +536,7 @@ static bool WriteBaseColorDds(const FString& Directory, UE::DDS::EDXGIFormat For
 // PNG's single uncompressed mip; a DDS in a format the payload never bakes is refused, not drawn.
 bool FAcCreaturePilotBakedMapsTest::RunTest(const FString& Parameters)
 {
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(),TEXT("CreatureBakedMaps"),FGuid::NewGuid().ToString());
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(),TEXT("CreatureBakedMaps"),FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root,false,true); };
 	if (!TestTrue(TEXT("fixture written"),WriteTinyCreaturePayload(Root) &&
 		WriteBaseColorDds(Root, UE::DDS::EDXGIFormat::BC7_UNORM_SRGB))) { return false; }
@@ -631,6 +633,27 @@ bool FAcCreaturePilotBakedMapsTest::RunTest(const FString& Parameters)
 						FMemory::Memcmp(Chain.Bytes.GetData() + Chain.Mips[Mip].Offset, Source.Data, Source.DataSize) == 0;
 				}
 				TestTrue(TEXT("with those mips' bytes"), bSame);
+				// #9362: a worker puts the map in the form its texture uploads from, the same bytes, and frees the read.
+				FString PrepareError;
+				const bool bPrepared = UE::Tasks::Launch(UE_SOURCE_LOCATION, [&Full, &PrepareError]()
+				{
+					return AcPrepareCreaturePilotMaterialMaps(Full, PrepareError);
+				}).GetResult();
+				if (TestTrue(FString::Printf(TEXT("the maps prepare on a worker: %s"), *PrepareError), bPrepared && Full.Maps[0].Texture))
+				{
+					FTexturePlatformData& Prepared = *Full.Maps[0].Texture;
+					bool bSameTexture = Prepared.SizeX == 8 && Prepared.SizeY == 8 && Prepared.PixelFormat == PF_BC7 &&
+						Prepared.Mips.Num() == 4 && Full.Maps[0].bSRGB && !Full.Maps[0].Dds.IsSet();
+					for (int32 Mip = 0; bSameTexture && Mip < 4; ++Mip)
+					{
+						const UE::DDS::FDDSMip& Source = Dds->Mips[Mip];
+						FByteBulkData& Bulk = Prepared.Mips[Mip].BulkData;
+						bSameTexture = Bulk.GetBulkDataSize() == Source.DataSize &&
+							FMemory::Memcmp(Bulk.LockReadOnly(), Source.Data, Source.DataSize) == 0;
+						Bulk.Unlock();
+					}
+					TestTrue(TEXT("with every mip's bytes"), bSameTexture);
+				}
 			}
 		}
 		TestTrue(TEXT("base colour restored"), WriteBaseColorDds(Root, UE::DDS::EDXGIFormat::BC7_UNORM_SRGB));
@@ -660,7 +683,7 @@ static bool WriteOneBlockDds(const FString& Path, UE::DDS::EDXGIFormat Format, T
 // the CPU: BC7 in RGBA order, BC4's single channel as grey (what the PNG stored), with the map's own gamma.
 bool FAcCreaturePilotBakedMapPixelsTest::RunTest(const FString& Parameters)
 {
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(),TEXT("BakedMapPixels"),FGuid::NewGuid().ToString());
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(),TEXT("BakedMapPixels"),FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root,false,true); };
 	// BC7 mode 6, one colour: red and alpha endpoints 0x7F, green and blue 0, both p-bits set -> (255, 1, 1, 255).
 	const uint8 Bc7[] = {0xC0,0xFF,0x1F,0x00,0x00,0x00,0xFE,0xFF,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00};
@@ -702,7 +725,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCreaturePilotFxSurfaceSpecularPbrTest,
 
 bool FAcCreaturePilotFxSurfaceSpecularPbrTest::RunTest(const FString& Parameters)
 {
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(),TEXT("CreatureFxSpecular"),FGuid::NewGuid().ToString());
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(),TEXT("CreatureFxSpecular"),FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root,false,true); };
 	if (!TestTrue(TEXT("fixture written"),WriteTinyCreaturePayload(Root))) { return false; }
 	const FString FxJson = TEXT("{\"format\":\"mattekar-authored-creature-fx-6\",\"surface_specular\":0.5}");
@@ -730,7 +753,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcCreaturePilotAoMapTest,
 // #8962: ao.png, the baked occlusion, reads as the PBR master's AoMap; a base-colour-only payload ignores it.
 bool FAcCreaturePilotAoMapTest::RunTest(const FString& Parameters)
 {
-	const FString Root = FPaths::Combine(FPaths::AutomationTransientDir(),TEXT("CreatureAoMap"),FGuid::NewGuid().ToString());
+	const FString Root = FPaths::Combine(AcTestScratch::Dir(),TEXT("CreatureAoMap"),FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Root,false,true); };
 	if (!TestTrue(TEXT("fixture written"),WriteTinyCreaturePayload(Root))) { return false; }
 	FImage LinearMap(4,4,ERawImageFormat::BGRA8,EGammaSpace::Linear);

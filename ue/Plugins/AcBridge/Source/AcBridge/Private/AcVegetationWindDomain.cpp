@@ -14,6 +14,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "Util/AcWindWake.h"
@@ -217,6 +218,11 @@ void UAcVegetationWindDomain::OnBridgeLost()
 	bGroundCoverBakePending = false;
 }
 
+static TAutoConsoleVariable<float> CVarCeilingIdle(
+	TEXT("ac.vegetation.CeilingIdleCm"), 0.5f,
+	TEXT("Furthest a web hung from a building's ceiling drifts by itself, in cm at mid-span; the weather never ")
+	TEXT("changes it. 0 hangs it still. Read as its landblock streams in."));
+
 static int32 FindWinterWindIndex(const UStaticMeshComponent& Mesh)
 {
 	// Only masters with the separate sway input can keep a Winter pose beyond the wind radius.
@@ -273,6 +279,9 @@ void UAcVegetationWindDomain::AddWorldArt(UStaticMeshComponent& Mesh, bool bShel
 	{
 		// The material's wind reads the one outdoor wind, so only the component can keep it still.
 		Mesh.SetEvaluateWorldPositionOffset(false);
+		// Art found to hang from a ceiling was tracked as open air first; its budget would wake it.
+		Tracked.Remove(&Mesh);
+		WakeRaised.Remove(&Mesh);
 		return;
 	}
 	// These two crowns lift the wood itself in Winter, even before the reduced mesh streams in.
@@ -282,6 +291,23 @@ void UAcVegetationWindDomain::AddWorldArt(UStaticMeshComponent& Mesh, bool bShel
 	const int32 WinterWindIndex = bLiftBranches ? FindWinterWindIndex(Mesh) : INDEX_NONE;
 	const int32 WinterBakedIndex = WinterWindIndex != INDEX_NONE ? FindWinterBakedIndex(Mesh, true) : INDEX_NONE;
 	Track(Mesh, FTracked{Class == AcVegetationWind::EClass::Tree, true, WinterWindIndex, WinterBakedIndex});
+}
+
+void UAcVegetationWindDomain::AddCeilingArt(UStaticMeshComponent& Mesh)
+{
+	AddWorldArt(Mesh, /*bSheltered=*/true);
+	static const FName IdleParameter(TEXT("CeilingIdleCm"));
+	const int32 IdleIndex = Mesh.GetCustomPrimitiveDataIndexForScalarParameter(IdleParameter);
+	const float IdleCm = CVarCeilingIdle.GetValueOnGameThread();
+	if (IdleIndex == INDEX_NONE || IdleCm <= 0.0f)
+	{
+		return;
+	}
+	// Past this the drift is far under a pixel, so the web costs nothing there.
+	constexpr int32 IdleRadiusCm = 4000;
+	Mesh.SetCustomPrimitiveDataFloat(IdleIndex, IdleCm);
+	Mesh.SetWorldPositionOffsetDisableDistance(IdleRadiusCm);
+	Mesh.SetEvaluateWorldPositionOffset(true);
 }
 
 void UAcVegetationWindDomain::AddEnclosedWorldArt(UStaticMeshComponent& Mesh)

@@ -27,7 +27,7 @@ def author(source):
         instance.set_scalar_parameter_value("Shelf", mode)
         writer.material(instance, "Shared/MI_Rock_" + suffix)
     variants = terrain_variants(SimpleNamespace(recipe=recipe, path=Path("Shared"), packager=writer))
-    if len(variants) != 4:
+    if len(variants) != 8:
         raise ValueError("Missing native terrain shader variants")
     # The surface recipe also imports the pavement texture used by gravel.
     kit = runpy.run_path(str(tools / "preview_canyon_region.py"),

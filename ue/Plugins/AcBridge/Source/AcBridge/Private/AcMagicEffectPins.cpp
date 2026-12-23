@@ -67,12 +67,8 @@ int32 AcMagicEffectPins::FindWinner(const FAcLayoutEffectPin& Pin, TConstArrayVi
 }
 
 TArray<AcMagicEffectPins::FResolvedPin> AcMagicEffectPins::Resolve(TConstArrayView<FAcLayoutEffectPin> Pins,
-	TConstArrayView<FAcMagicEffectValue> Effects, TConstArrayView<FAcMagicSpellValue> Spells, float ElapsedSeconds)
+	TConstArrayView<FAcMagicEffectValue> Effects, TFunctionRef<const FAcMagicSpellValue*(int64)> FindSpell, float ElapsedSeconds)
 {
-	const auto FindSpell = [Spells](int64 SpellId) -> const FAcMagicSpellValue*
-	{
-		return Spells.FindByPredicate([SpellId](const FAcMagicSpellValue& Spell) { return Spell.SpellId == SpellId; });
-	};
 	TArray<FResolvedPin> Resolved;
 	Resolved.Reserve(Pins.Num());
 	for (const FAcLayoutEffectPin& Pin : Pins)

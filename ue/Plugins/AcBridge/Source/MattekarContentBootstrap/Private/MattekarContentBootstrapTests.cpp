@@ -1,4 +1,5 @@
 #include "MattekarContentBootstrap.h"
+#include "AcTestScratch.h"
 #include "MattekarContentBootstrapFiles.h"
 #include "MattekarContentBootstrapTypes.h"
 #include "MattekarContentBootstrapValidation.h"
@@ -279,7 +280,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMattekarContentBootstrapDeniedLeaseTest,
 
 bool FMattekarContentBootstrapDeniedLeaseTest::RunTest(const FString& Parameters)
 {
-	const FString Root = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::AutomationTransientDir(),
+	const FString Root = FPaths::ConvertRelativePathToFull(FPaths::Combine(AcTestScratch::Dir(),
 		TEXT("DeniedLease"), FGuid::NewGuid().ToString(EGuidFormats::Digits)));
 	IPlatformFile& PlatformFile = FPlatformFileManager::Get().GetPlatformFile();
 	PlatformFile.CreateDirectoryTree(*Root);

@@ -761,13 +761,15 @@ void UAcInventoryDomain::IngestItemDetails(FAcBridgeReader* Reader)
 		// mana refresh reads and answers the background queue (ADR 0046 P3-14b).
 		const bool bFresh = !bHadDetail ||
 			static_cast<int64>(Record.DetailGeneration) > Detail.SourceGeneration;
+		if (!bFresh)
+		{
+			// Nothing in it changed: one appraisal, a plugin's too, must not redraw every item's detail (#9325).
+			continue;
+		}
 		Detail.Iid = static_cast<int64>(Record.Iid);
 		Detail.PlayerEpoch = PlayerEpoch;
 		Detail.SourceGeneration = static_cast<int64>(Record.DetailGeneration);
-		if (bFresh)
-		{
-			Detail.LastRefreshedSeconds = static_cast<float>(GetWorldSeconds());
-		}
+		Detail.LastRefreshedSeconds = static_cast<float>(GetWorldSeconds());
 		// ADR 0017 P9b2: this channel owns ONLY the v60 fields. It must not write bSuccess or the
 		// appraisal channel's status (AppraisalState/mask/AppraisalErrorCode) -- those belong to
 		// HandleAppraisal, and clobbering them here would lose the armor/weapon half. The overall
@@ -810,10 +812,7 @@ void UAcInventoryDomain::IngestItemDetails(FAcBridgeReader* Reader)
 			PendingDetailBaselineGeneration = 0;
 		}
 		// Before the broadcast, for the same reason: a repaint must not see it still in flight.
-		if (bFresh)
-		{
-			BackgroundAppraisal.NoteAppraisal(Detail.Iid, GetWorldSeconds());
-		}
+		BackgroundAppraisal.NoteAppraisal(Detail.Iid, GetWorldSeconds());
 		Model->SetItemDetail(Detail);
 	}
 }

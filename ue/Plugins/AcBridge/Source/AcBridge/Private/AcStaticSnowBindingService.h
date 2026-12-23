@@ -6,8 +6,10 @@
 #include "Containers/Map.h"
 #include "Containers/Set.h"
 #include "UObject/Object.h"
+#include "UObject/WeakObjectPtrTemplates.h"
 #include "AcStaticSnowBindingService.generated.h"
 
+class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UMeshComponent;
 
@@ -40,8 +42,11 @@ public:
 	void RefreshMaterialInstances();
 	/** Source's placement rests under Floor of winter cover in clear weather (no roof slab fits it). */
 	void SetWinterRestingFloor(const UMeshComponent& Source, float Floor);
-	/** The binding whose primary component is Source, or null. */
+	/** The binding whose primary component is Source, or null; an instanced component has one per instance, so null. */
 	FAcStaticSnowBinding* FindBindingForComponent(const UMeshComponent& Source);
+	/** Part draws in Source's place, instance for instance: it takes each instance's snow now and as it changes.
+	 *  False when Source carries no snow in its instance data. */
+	bool AddInstancedFollower(const UInstancedStaticMeshComponent& Source, UInstancedStaticMeshComponent& Part);
 	void CollectMaterialInstances(TSet<UMaterialInstanceDynamic*>& OutMaterialInstances) const;
 
 	/** Deinitialize: drop every binding and publish the change. */
@@ -57,8 +62,12 @@ private:
 
 	void PublishChange();
 	void ForgetDelta();
+	void Store(uint64 Key, FAcStaticSnowBinding&& Binding);
 
 	TMap<uint64, FAcStaticSnowBinding> Bindings;
+	/** The key of the binding that owns a whole component; instanced placements are not in it. */
+	TMap<TWeakObjectPtr<UMeshComponent>, uint64> KeyByComponent;
+	TMap<TWeakObjectPtr<UMeshComponent>, TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>>> InstancedFollowers;
 	uint64 Revision = 1;
 	TSet<uint64> ChangedKeys;
 	TSet<uint64> RemovedKeys;

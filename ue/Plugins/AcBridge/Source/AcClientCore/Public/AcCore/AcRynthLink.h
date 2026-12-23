@@ -105,7 +105,7 @@ namespace AcCore::RynthLink
 	AC_CORE_API bool DecodeMove(uint8_t Type, const std::vector<uint8_t>& Body, FMoveRequest& Out);
 
 	// The action types Rynth sends in SEND_ACTION and SEND_ACTION_TRACKED (SPEC.md "Action types", and the drop,
-	// raises, train and recalls draft 0.5 does not list). Any other type is refused.
+	// raises, train, recalls, vendor and trade actions draft 0.5 does not list). Any other type is refused.
 	namespace ActionType
 	{
 		inline constexpr uint32_t MeleeAttack = 0x0008;
@@ -126,6 +126,8 @@ namespace AcCore::RynthLink
 		inline constexpr uint32_t MergeStacks = 0x0054;
 		inline constexpr uint32_t SplitToContainer = 0x0055;
 		inline constexpr uint32_t Tell = 0x005D;
+		inline constexpr uint32_t VendorBuy = 0x005F;
+		inline constexpr uint32_t VendorSell = 0x0060;
 		inline constexpr uint32_t RecallLifestone = 0x0063;
 		inline constexpr uint32_t Identify = 0x00C8;
 		inline constexpr uint32_t Give = 0x00CD;
@@ -134,6 +136,12 @@ namespace AcCore::RynthLink
 		inline constexpr uint32_t QueryHealth = 0x01BF;
 		inline constexpr uint32_t Emote = 0x01DF;
 		inline constexpr uint32_t SoulEmote = 0x01E1;
+		inline constexpr uint32_t TradeOpen = 0x01F6;
+		inline constexpr uint32_t TradeClose = 0x01F7;
+		inline constexpr uint32_t TradeAdd = 0x01F8;
+		inline constexpr uint32_t TradeAccept = 0x01FA;
+		inline constexpr uint32_t TradeDecline = 0x01FB;
+		inline constexpr uint32_t TradeReset = 0x0204;
 		inline constexpr uint32_t RecallHouse = 0x0262;
 		inline constexpr uint32_t AnswerConfirmation = 0x0275;
 		inline constexpr uint32_t RecallMansion = 0x0278;
@@ -154,6 +162,9 @@ namespace AcCore::RynthLink
 	//   SplitToContainer: Object (stack), Second (container), Placement, Amount
 	//   AnswerConfirmation: Object (type), Second (context), Third (1 yes, 0 no)
 	//   Salvage: Object (tool), Items; CancelAttack and the recalls: none
+	//   VendorBuy, VendorSell: Object (vendor), Items with Amounts; VendorBuy: Second (currency class, 0 for pyreals)
+	//   TradeOpen: Object (player); TradeAdd: Object (item); TradeDecline, TradeReset, TradeClose: none
+	//   TradeAccept: Object (partner), Items (the player's offer), PartnerItems: the trade as Rynth saw it
 	struct FAction
 	{
 		uint32_t Type = 0;
@@ -163,14 +174,21 @@ namespace AcCore::RynthLink
 		int32_t Placement = 0;
 		int32_t Amount = 0;
 		float Power = 0.0f;
+		// The server's stamp on the trade being accepted.
+		double Stamp = 0.0;
 		// The game's strings are Latin-1.
 		std::string Text;
 		std::string Name;
 		std::vector<uint32_t> Items;
+		std::vector<uint32_t> Amounts;
+		std::vector<uint32_t> PartnerItems;
 	};
 
 	// The most items one Salvage action may name.
 	inline constexpr uint32_t MaxSalvageItems = 100;
+	// Rynth's own bounds: the lines of one vendor order, and the items on one side of a trade.
+	inline constexpr uint32_t MaxVendorLines = 100;
+	inline constexpr uint32_t MaxRynthTradeItems = 256;
 
 	// Checks an action's payload against its type's layout: exact size, values in range, strings well formed
 	// and not empty. False for an unknown type or a bad payload.

@@ -32,7 +32,8 @@ def validate():
         checked.add(path)
         if isinstance(asset, unreal.StaticMesh) and path in paths:
             count = asset.get_num_lods()
-            expected = 4 if '/Sanctuary/' in path else 3
+            # The sanctuary's plinth stops one level early (import_shared_town_art.SANCTUARY_LEVELS).
+            expected = 4 if '/Sanctuary/' in path and not path.endswith('/SM_base') else 3
             triangles = [asset.get_num_triangles(i) for i in range(count)]
             if count != expected or not all(t>0 for t in triangles) or any(a<b for a,b in zip(triangles,triangles[1:])):
                 raise RuntimeError('Invalid LODs: '+path+str(triangles))

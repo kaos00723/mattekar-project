@@ -63,6 +63,7 @@ void UAcWorldStreamer::SetWorldDatEnvCell(uint32 Id, TOptional<FAcEnvCell> Cell)
 	State().DatRooms.Remove(Id);
 	const uint32 Block = Id >> 16;
 	const uint16 Index = static_cast<uint16>(Id);
+	ForgetRoomsSeenFromOutside(Block);
 	if (TArray<uint16>* Buildings = State().BuildingCellsByBlock.Find(Block))
 	{
 		Buildings->Remove(Index);

@@ -11,6 +11,7 @@
 #include "Kit/AcUiScrollIntoView.h"
 #include "Kit/AcUiStepper.h"
 #include "Kit/AcUiTextArea.h"
+#include "Kit/SAcUiKitRoot.h"
 #include "Kit/SAcUiResponsiveRow.h"
 
 #include "Blueprint/WidgetTree.h"
@@ -301,8 +302,8 @@ TSharedRef<SWidget> UAcUiConfirmation::RebuildWidget()
 {
 	EnsurePrompt();
 	const UPanelSlot* ContentSlot = GetContentSlot();
-	TSharedRef<SVerticalBox> Root = SNew(SVerticalBox)
-		+ SVerticalBox::Slot()
+	TSharedRef<SAcUiKitRoot> Root = SNew(SAcUiKitRoot).Owner(this);
+	Root->AddSlot()
 		.AutoHeight()
 		[
 			SAssignNew(ContentBox, SBox)
@@ -525,7 +526,7 @@ void UAcUiConfirmation::ReleaseSlateResources(bool bReleaseChildren)
 	{
 		// Our Slate tree outlives this release (a window rebuilding its content from inside a click
 		// took us out of our panel while the click's widget path holds the tree, and TakeWidget will
-		// reuse it): keep the handles into it, as UAcUiSection does.
+		// reuse it): keep the handles into it, as UAcUiSection does, until SAcUiKitRoot releases us.
 		return;
 	}
 	Super::ReleaseSlateResources(bReleaseChildren);

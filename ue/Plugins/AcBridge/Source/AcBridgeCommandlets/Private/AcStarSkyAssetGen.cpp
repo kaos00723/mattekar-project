@@ -1,4 +1,5 @@
 #include "AcStarSkyAssetGen.h"
+#include "AcPrecisionFieldGraph.h"
 #include "AcStarSkyAssetGenInternal.h"
 #include "AcWorldMaterialWeather.h"
 
@@ -145,6 +146,11 @@ static bool BuildFarTerrainMaterial()
 		  { TEXT("WaterMask"), WaterMaskCoord },
 		  { TEXT("FadeStart"), FadeStartParam } });
 	Wpo->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcFarTerrain.ush"));
+	UMaterialExpression* AbsWorldM = AcPrecisionField::AddWorldPositionMeters(*Material, -200, 120);
+	if (!AbsWorldM)
+	{
+		return false;
+	}
 	UMaterialExpressionCustom* Eval = Graph.Custom(
 		TEXT("Far terrain: 24 m maps, slope cliffs, woodland canopy, cavity, water and weather-reconciled horizon (#8816)"),
 		CMOT_Float3,
@@ -153,7 +159,7 @@ static bool BuildFarTerrainMaterial()
 		TEXT("float3 Emissive = 0.0f;\n")
 		TEXT("float Rough = 1.0f;\n")
 		TEXT("float Spec = 0.25f;\n")
-		TEXT("AcFarEvaluateSurface(WorldPos, CameraPos, CameraVec, Color.rgb, Cover, VertexNormal, ")
+		TEXT("AcFarEvaluateSurface(WorldPos, AbsWorldM, CameraPos, CameraVec, Color.rgb, Cover, VertexNormal, ")
 		TEXT("Meadow, Dry, WaterMask, TileUV, NormalCanopyMap, NormalCanopyMapSampler, ")
 		TEXT("AlbedoFeatureMap, AlbedoFeatureMapSampler, Snow.rgb, Winter, Spring, Autumn, ")
 		TEXT("WaterHorizonTintScale, Saturation, Albedo, HazeDesaturation, Haze, WeatherFogStrength, ")
@@ -165,6 +171,7 @@ static bool BuildFarTerrainMaterial()
 		TEXT("OutSpecular = Spec;\n")
 		TEXT("return BaseCol;"),
 		{ { TEXT("WorldPos"), WorldPos },
+		  { TEXT("AbsWorldM"), AbsWorldM },
 		  { TEXT("CameraPos"), CameraPos },
 		  { TEXT("CameraVec"), CameraVec },
 		  { TEXT("Color"), VertexColor },
@@ -192,7 +199,7 @@ static bool BuildFarTerrainMaterial()
 		  { TEXT("FadeEnd"), Graph.Scalar(TEXT("FadeEndCm"), 470000.0f) },
 		  { TEXT("Horizon"), Horizon } });
 	// VertexColor alpha (output 4) carries winter snow cover; Color reads RGB.
-	Eval->Inputs[4].Input.Connect(4, VertexColor);
+	Eval->Inputs[5].Input.Connect(4, VertexColor);
 	Eval->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcSnowShading.ush"));
 	Eval->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcAutumnMeadow.ush"));
 	Eval->IncludeFilePaths.Add(TEXT("/Plugin/AcBridge/Private/AcFarTerrain.ush"));

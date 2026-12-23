@@ -93,13 +93,18 @@ static bool AcReadPayloadDds(const FString& Path, int32 MaxEdge, FAcCreaturePilo
 	return true;
 }
 
-// Game thread: a transient texture over a map AcReadPayloadDds read.
-static UTexture2D* AcCreatePayloadTexture(const FAcCreaturePilotMaterialMaps::FMipChain& Chain, FString& Error)
+// Any thread: the pixels of a map AcReadPayloadDds read, as a texture holds them.
+static TUniquePtr<FTexturePlatformData> AcMakePayloadTextureData(const FAcCreaturePilotMaterialMaps::FMipChain& Chain)
 {
-	UTexture2D* Texture = UTexture2D::CreateTransient(Chain.Mips[0].Width, Chain.Mips[0].Height, Chain.Format);
-	if (!Texture) { Error = TEXT("cannot create the texture"); return nullptr; }
-	FTexturePlatformData* Data = Texture->GetPlatformData();
-	Data->Mips.Empty();
+	const FAcCreaturePilotMaterialMaps::FMipChain::FMip& Top = Chain.Mips[0];
+	const FPixelFormatInfo& Format = GPixelFormats[Chain.Format];
+	// A block-compressed texture is a whole number of blocks.
+	if (Top.Width % Format.BlockSizeX != 0 || Top.Height % Format.BlockSizeY != 0) { return nullptr; }
+	TUniquePtr<FTexturePlatformData> Data = MakeUnique<FTexturePlatformData>();
+	Data->SizeX = Top.Width;
+	Data->SizeY = Top.Height;
+	Data->SetNumSlices(1);
+	Data->PixelFormat = Chain.Format;
 	for (const FAcCreaturePilotMaterialMaps::FMipChain::FMip& Source : Chain.Mips)
 	{
 		FTexture2DMipMap* Target = new FTexture2DMipMap(Source.Width, Source.Height);
@@ -113,7 +118,29 @@ static UTexture2D* AcCreatePayloadTexture(const FAcCreaturePilotMaterialMaps::FM
 		// (anisotropy, mip bias) keeps the texture.
 		Target->BulkData.SetBulkDataFlags(BULKDATA_SingleUse);
 	}
-	Texture->SRGB = Chain.bSRGB;
+	return Data;
+}
+
+bool AcPrepareCreaturePilotMaterialMaps(FAcCreaturePilotMaterialMaps& Maps, FString& Error)
+{
+	for (FAcCreaturePilotMaterialMaps::FMap& Map : Maps.Maps)
+	{
+		if (Map.Texture || !Map.Dds.IsSet()) { continue; }
+		Map.Texture = AcMakePayloadTextureData(Map.Dds);
+		if (!Map.Texture) { Error = TEXT("cannot create the texture"); return false; }
+		Map.bSRGB = Map.Dds.bSRGB;
+		Map.Dds = {};
+	}
+	return true;
+}
+
+// Game thread: a transient texture over a map AcPrepareCreaturePilotMaterialMaps prepared, not yet uploaded.
+static UTexture2D* AcCreatePayloadTexture(TUniquePtr<FTexturePlatformData>&& Data, bool bSRGB)
+{
+	UTexture2D* Texture = NewObject<UTexture2D>(GetTransientPackage(), NAME_None, RF_Transient);
+	Texture->SetPlatformData(Data.Release());
+	Texture->bNotOfflineProcessed = true;
+	Texture->SRGB = bSRGB;
 	Texture->NeverStream = true;
 	return Texture;
 }
@@ -280,11 +307,12 @@ bool AcReadCreaturePilotMaterialMaps(const FString& Directory, FAcCreaturePilotM
 	return true;
 }
 
-UMaterialInstanceDynamic* AcCreateCreaturePilotMaterial(const FAcCreaturePilotMaterialMaps& Maps, FString& Error,
+UMaterialInstanceDynamic* AcCreateCreaturePilotMaterial(FAcCreaturePilotMaterialMaps& Maps, FString& Error,
 	float Translucency)
 {
 	const bool bTranslucent = Translucency > 0.0f;
 	if (bTranslucent && !Maps.bPbr) { Error = TEXT("a translucent body needs the normal/roughness/metallic trio"); return nullptr; }
+	if (!AcPrepareCreaturePilotMaterialMaps(Maps, Error)) { return nullptr; }
 	UMaterialInterface* Master = LoadObject<UMaterialInterface>(nullptr, bTranslucent
 		? TEXT("/Game/Mattekar/RuntimeContent/M_CreaturePilotPbrTranslucent.M_CreaturePilotPbrTranslucent")
 		: Maps.bPbr ? TEXT("/Game/Mattekar/RuntimeContent/M_CreaturePilotPbr.M_CreaturePilotPbr")
@@ -296,13 +324,12 @@ UMaterialInstanceDynamic* AcCreateCreaturePilotMaterial(const FAcCreaturePilotMa
 	{
 		Material->SetScalarParameterValue(TEXT("Translucency"), Translucency);
 	}
-	for (const FAcCreaturePilotMaterialMaps::FMap& Map : Maps.Maps)
+	for (FAcCreaturePilotMaterialMaps::FMap& Map : Maps.Maps)
 	{
 		UTexture2D* Texture = nullptr;
-		if (Map.Dds.IsSet())
+		if (Map.Texture)
 		{
-			Texture = AcCreatePayloadTexture(Map.Dds, Error);
-			if (!Texture) { return nullptr; }
+			Texture = AcCreatePayloadTexture(MoveTemp(Map.Texture), Map.bSRGB);
 		}
 		else
 		{

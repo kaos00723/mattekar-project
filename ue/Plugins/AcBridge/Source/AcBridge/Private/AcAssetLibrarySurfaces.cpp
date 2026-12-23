@@ -671,7 +671,7 @@ UMaterialInterface* UAcAssetLibrary::ResolveSurfaceShaderMaterial(UMaterialInter
 }
 
 UMaterialInterface* UAcAssetLibrary::ResolveSurfaceShaderVariant(UMaterialInterface* Source,
-	bool bAllowVolcanicTerrain, bool bAllowTundraTerrain) const
+	bool bAllowVolcanicTerrain, bool bNeedsObsidianTerrain) const
 {
 	if (Source == nullptr) { return nullptr; }
 	// Every caller uses this result as a UMaterialInstanceDynamic::Create parent, which UE refuses
@@ -689,7 +689,7 @@ UMaterialInterface* UAcAssetLibrary::ResolveSurfaceShaderVariant(UMaterialInterf
 		Base = DynamicBase->Parent;
 	}
 	if (!bSurfaceShaderTierReady) { return Base; }
-	if (!bAllowVolcanicTerrain && !bAllowTundraTerrain && SplatMaterial &&
+	if (!bAllowVolcanicTerrain && !bNeedsObsidianTerrain && SplatMaterial &&
 		Base->GetMaterial() == SplatMaterial->GetMaterial() &&
 		CommonTerrainVariants.IsValidIndex(SurfaceShaderTier) && CommonTerrainVariants[SurfaceShaderTier])
 	{

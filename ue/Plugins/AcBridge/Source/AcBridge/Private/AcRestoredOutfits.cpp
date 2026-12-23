@@ -4,6 +4,7 @@
 
 #include "AcBridgeLog.h"
 #include "AcCreaturePilotSeams.h"
+#include "AcDomainProfile.h"
 #include "AcGarmentSeams.h"
 #include "AcHoldPacing.h"
 #include "AcItemRecolor.h"
@@ -31,11 +32,13 @@ static constexpr float AcWornGarmentCoarseScreenSize = 0.3f;
 static constexpr int32 AcWornColorClusterCount = 6;
 // Built outfits kept before rigs that went away are pruned and the oldest are dropped.
 static constexpr int32 AcRestoredOutfitBudget = 256;
-// Outfit meshes built per frame; the rest wait a frame (presenting Classic meanwhile). Behind a loading hold
+// Outfit meshes built per frame, once a worker has put them together; the rest wait a frame. Behind a loading hold
 // one a frame: the outfits are ready well before the destination's streaming window, so the tunnel's frame
 // rate matters more than their pace (#8607).
 static constexpr int32 AcRestoredOutfitBuildsPerFrame = 2;
 static constexpr int32 AcRestoredOutfitBuildsPerHoldFrame = 1;
+// A finished outfit nobody asked for in this many frames (its wearer left or changed again) is dropped.
+static constexpr uint64 AcOutfitJobKeepFrames = 600;
 
 // A/B for the garment widening (#4892), development builds only: off draws garments fitted by their joints only. Run
 // ac.WornReload after a change so built outfits rebuild.
@@ -329,6 +332,7 @@ EAcRestoredOutfitResult UAcRestoredOutfits::FindOrBuild(uint32 SetupId, const FA
 		{
 			WornGarments = NewObject<UAcWornGarments>(this);
 		}
+		AcDomainProfile::FStep Step(TEXT("garment resolve"));
 		WornGarments->Resolve(RigidMesh, PartGfx, Garments);
 	}
 	TBitArray<> Covered(false, PartGfx.Num());
@@ -362,6 +366,15 @@ EAcRestoredOutfitResult UAcRestoredOutfits::FindOrBuild(uint32 SetupId, const FA
 	{
 		return EAcRestoredOutfitResult::Unavailable;
 	}
+	TSharedPtr<FOutfitJob, ESPMode::ThreadSafe> Job = OutfitJobs.FindRef(Key);
+	if (Job)
+	{
+		Job->LastAskedFrame = GFrameCounter;
+		if (!Job->Task.IsCompleted())
+		{
+			return EAcRestoredOutfitResult::Building;
+		}
+	}
 	const FAcRestoredPartJoints* SetupJoints = FindJoints(SetupId);
 	USkeleton* Skeleton = RigidMesh.GetSkeleton();
 	if (!SetupJoints || !Skeleton)
@@ -375,6 +388,7 @@ EAcRestoredOutfitResult UAcRestoredOutfits::FindOrBuild(uint32 SetupId, const FA
 		bool bPending = false;
 		if (PartGfx[Part] != 0 && !Covered[Part])
 		{
+			AcDomainProfile::FStep Step(TEXT("pieces"));
 			FindPiece(PartGfx[Part], bPending);
 		}
 		bAnyPending |= bPending;
@@ -387,6 +401,7 @@ EAcRestoredOutfitResult UAcRestoredOutfits::FindOrBuild(uint32 SetupId, const FA
 	// recolour is optional: a part whose mesh request the cache refuses (a recorded failure, or no cache) goes without.
 	for (int32 Part = 0; !Garments.IsEmpty() && Part < PartGfx.Num(); ++Part)
 	{
+		AcDomainProfile::FStep Step(TEXT("covered parts"));
 		if (Covered[Part] && PartGfx[Part] != 0 && AcItemReplacement::FindClassicMesh(PartGfx[Part]) &&
 			!Content.FindBoundStaticMeshCompose(PartGfx[Part]))
 		{
@@ -396,21 +411,22 @@ EAcRestoredOutfitResult UAcRestoredOutfits::FindOrBuild(uint32 SetupId, const FA
 			}
 		}
 	}
-	// A crowd arriving at once spreads its mesh builds over frames. Only an outfit with nothing
-	// left to wait for spends the allowance (charged at assembly, below).
+	// A crowd arriving at once spreads its mesh builds over frames. Only an outfit a worker has finished spends the
+	// allowance (charged below); starting one costs the game thread little.
 	if (BuildFrame != GFrameCounter)
 	{
 		BuildFrame = GFrameCounter;
 		BuildsThisFrame = 0;
 	}
-	if (BuildsThisFrame >= AcHoldPacing::ScaleCount(
+	if (Job && BuildsThisFrame >= AcHoldPacing::ScaleCount(
 			bHolding ? AcRestoredOutfitBuildsPerHoldFrame : AcRestoredOutfitBuildsPerFrame, BuildBudgetScale))
 	{
-		return EAcRestoredOutfitResult::Pending;
+		return EAcRestoredOutfitResult::Building;
 	}
 	auto Fail = [this, &Key, SetupId](const FString& Reason)
 	{
 		FailedOutfits.Add(Key);
+		OutfitJobs.Remove(Key);
 		UE_LOG(LogAcCharacter, Log, TEXT("Restored outfit for setup 0x%08X unavailable; presenting Classic: %s"),
 			SetupId, *Reason);
 		return EAcRestoredOutfitResult::Unavailable;
@@ -585,103 +601,93 @@ EAcRestoredOutfitResult UAcRestoredOutfits::FindOrBuild(uint32 SetupId, const FA
 	{
 		OutfitCompose.FirstWornSlot = OutfitCompose.Slots.Num() + 1;
 	}
-	++BuildsThisFrame;
-	FAcRuntimeSkeletalMeshData MeshData;
-	FString Error;
-	// Garments may cover every part that has geometry; they supply the mesh then.
-	if (!AcRestoredCharacterParts::MakeOutfitMeshData(RigidMesh.GetRefSkeleton(), *SetupJoints, OutfitPieces, MeshData, Error,
-			!Garments.IsEmpty()))
-	{
-		return Fail(Error);
-	}
 	if (!WornMaterials.IsEmpty() || !Garments.IsEmpty())
 	{
 		// Pieces' then garments' slots follow the default-material slot a surface with no Classic slot draws with.
 		SlotMaterials.SetNum(OutfitCompose.Slots.Num() + 1);
 		SlotMaterials.Append(WornMaterials);
 	}
-	// A garment's coarser level draws far away, over the same body parts; one without draws its detail level there.
-	const bool bCoarse = Garments.ContainsByPredicate([](const FAcWornGarmentDraw& Garment) { return Garment.Coarse; });
-	FAcRuntimeSkeletalMeshData CoarseData;
-	if (bCoarse)
+	const int32 FirstGarmentSlot = SlotMaterials.Num();
+	for (const FAcWornGarmentDraw& Garment : Garments)
 	{
-		CoarseData = MeshData;
+		SlotMaterials.Add(Garment.Material);
 	}
-	if (!Garments.IsEmpty())
+	if (!Job)
 	{
-		const TArray<FTransform>& RigPose = RigidMesh.GetRefSkeleton().GetRefBonePose();
-		const FTransform RootBind = RigPose[0];
-		// The parts' binds in the fit's space (under the rig root) and the retail meshes a garment covers, which it
-		// widens to (#4892).
-		TArray<FTransform> PartBinds;
-		TArray<const FAcRuntimeStaticMeshData*> RetailParts;
-		for (int32 Part = 0; Part < PartGfx.Num() && Part + 1 < RigPose.Num(); ++Part)
-		{
-			PartBinds.Add(RigPose[Part + 1]);
-			RetailParts.Add(Covered[Part] && PartGfx[Part] != 0 ? AcItemReplacement::FindClassicMesh(PartGfx[Part]) : nullptr);
-		}
-		for (const FAcWornGarmentDraw& Garment : Garments)
-		{
-			const int32 GarmentSlot = SlotMaterials.Add(Garment.Material);
-			// This body's widths against the body the garment was made on; kept for ac.WornWriteWidths. Measured on the
-			// detail level and used for both, so the two levels keep one silhouette.
-			const TArray<FAcWornPartWidths> Widths = AcWornGarments::MeasureRetailWidths(Garment.Covered, PartBinds, Compose.PartScales,
-				RetailParts);
-			MeasuredWidths.Add({Garment.Directory, SetupId}, Widths);
-			// The arm remap needs no reference: a garment without widths.json still takes it.
-			const TConstArrayView<FAcWornPartWidths> Reference = Garment.ReferenceWidths
-				? TConstArrayView<FAcWornPartWidths>(*Garment.ReferenceWidths) : TConstArrayView<FAcWornPartWidths>();
-			const TArray<FAcWornPartWidening> Widening = AcWornWidenEnabled() || AcWornPlaceEnabled()
-				? AcWornGarments::MeasureWidening(*Garment.Authored, *Garment.AuthoredRest, *Garment.Fitted, *Garment.BoneParts,
-					PartBinds, Widths, Reference, AcWornWidenEnabled(), AcWornPlaceEnabled())
-				: TArray<FAcWornPartWidening>();
-			AcLogGarmentFit(Garment.Directory, SetupId, Widening);
-			if (!AcWornGarments::Bake(*Garment.Authored, *Garment.AuthoredRest, *Garment.Fitted, *Garment.BoneParts,
-					Garment.Covered, Widening, RootBind, GarmentSlot, MeshData, Error) ||
-				(bCoarse && !AcWornGarments::Bake(Garment.Coarse ? *Garment.Coarse : *Garment.Authored,
-					*Garment.AuthoredRest, *Garment.Fitted, *Garment.BoneParts, Garment.Covered, Widening, RootBind, GarmentSlot,
-					CoarseData, Error)))
-			{
-				return Fail(FString::Printf(TEXT("garment %s: %s"), *Garment.Directory, *Error));
-			}
-			AddGarmentRecolor(Garment, MeshData, RigidMesh.GetRefSkeleton(), Compose, PartGfx, Remaps, Content, GarmentSlot,
-				OutfitCompose);
-		}
-		if (MeshData.Indices.IsEmpty())
-		{
-			return Fail(TEXT("outfit has no geometry"));
-		}
-	}
+		AcDomainProfile::FStep Step(TEXT("outfit start"));
+		Job = MakeShared<FOutfitJob, ESPMode::ThreadSafe>();
+		Job->RigBones = RigidMesh.GetRefSkeleton();
+		Job->Joints = *SetupJoints;
+		Job->Pieces = MoveTemp(OutfitPieces);
+		SetGarmentInputs(*Job, Garments, RigidMesh.GetRefSkeleton().GetRefBonePose(), Compose.PartScales, PartGfx, Covered);
+		Job->FirstGarmentSlot = FirstGarmentSlot;
+		bool bPaintParts = false;
 #if !UE_BUILD_SHIPPING
-	if (CVarWornDebugParts.GetValueOnGameThread())
-	{
-		AcPaintOutfitParts(*this, MeshData, bCoarse ? &CoarseData : nullptr, SlotMaterials, DebugPartObjects);
-	}
+		bPaintParts = CVarWornDebugParts.GetValueOnGameThread();
 #endif
-	// Cut the outfit at the retail parts it blends across -- each garment, and each body piece's band at its joints --
-	// so a part retail carries out of its socket takes its own piece with it rather than stretching across the gap
-	// (#4520). While every joint holds the outfit draws exactly as before.
-	TSharedPtr<const FAcGarmentSeams> Seams;
-	{
-		TArray<int32> GroupOfBone;
-		for (int32 Bone = 0; Bone < MeshData.Bones.Num(); ++Bone) { GroupOfBone.Add(Bone); }
-		FAcCreaturePilotSplit Split;
-		FString SplitError;
-		if (!AcCreaturePilotSeams::Split(MeshData, bCoarse ? TConstArrayView<FAcRuntimeSkeletalMeshData>(&CoarseData, 1)
-				: TConstArrayView<FAcRuntimeSkeletalMeshData>(), GroupOfBone, Split, SplitError, false))
+		if (!bPaintParts)
 		{
-			UE_LOG(LogAcCharacter, Warning, TEXT("Restored outfit for setup 0x%08X draws whole (its parts stay attached): %s"), SetupId, *SplitError);
+			for (auto It = OutfitJobs.CreateIterator(); It; ++It)
+			{
+				if (It.Value()->Task.IsCompleted() && GFrameCounter - It.Value()->LastAskedFrame > AcOutfitJobKeepFrames)
+				{
+					It.RemoveCurrent();
+				}
+			}
+			Job->LastAskedFrame = GFrameCounter;
+			Job->Task = UE::Tasks::Launch(TEXT("AcRestoredOutfit"), [Work = Job.Get()]
+			{
+				AssemblePieces(*Work);
+				FitGarments(*Work);
+				CutJoints(*Work);
+				FillBuffers(*Work);
+			});
+			OutfitJobs.Add(MoveTemp(Key), MoveTemp(Job));
+			return EAcRestoredOutfitResult::Building;
 		}
-		else if ((Seams = FAcGarmentSeams::Build(MeshData, Split)))
+		AssemblePieces(*Job);
+		FitGarments(*Job);
+#if !UE_BUILD_SHIPPING
+		if (Job->Error.IsEmpty())
 		{
-			MeshData = MoveTemp(Split.Render);
-			if (bCoarse) { CoarseData = MoveTemp(Split.Coarser[0]); }
+			AcPaintOutfitParts(*this, Job->Mesh, Job->bCoarse ? &Job->Coarse : nullptr, SlotMaterials, DebugPartObjects);
+		}
+#endif
+		CutJoints(*Job);
+		FillBuffers(*Job);
+	}
+	++BuildsThisFrame;
+	if (!Job->Error.IsEmpty())
+	{
+		return Fail(Job->Error);
+	}
+	const FAcRuntimeSkeletalMeshData& MeshData = Job->Mesh;
+	const TSharedPtr<const FAcGarmentSeams>& Seams = Job->Seams;
+	if (!Job->SplitError.IsEmpty())
+	{
+		UE_LOG(LogAcCharacter, Warning, TEXT("Restored outfit for setup 0x%08X draws whole (its parts stay attached): %s"), SetupId, *Job->SplitError);
+	}
+	const FAcRuntimeSkeletalMeshData& Uncut = Seams ? Job->Uncut : Job->Mesh;
+	for (int32 Index = 0; Index < Garments.Num(); ++Index)
+	{
+		const FAcWornGarmentDraw& Garment = Garments[Index];
+		MeasuredWidths.Add({Garment.Directory, SetupId}, Job->Widths[Index]);   // kept for ac.WornWriteWidths
+		AcLogGarmentFit(Garment.Directory, SetupId, Job->Widening[Index]);
+		// Each garment baked one section, after the pieces' own. Painted parts have none: they keep their flat colours.
+		const int32 Section = Uncut.Sections.Num() - Garments.Num() + Index;
+		AcDomainProfile::FStep Step(TEXT("garment recolour regions"));
+		if (DebugPartObjects.IsEmpty() && Uncut.Sections.IsValidIndex(Section))
+		{
+			AddGarmentRecolor(Garment, Uncut, Uncut.Sections[Section], RigidMesh.GetRefSkeleton(), Compose, PartGfx, Remaps, Content,
+				FirstGarmentSlot + Index, OutfitCompose);
 		}
 	}
-	const FAcRuntimeSkeletalMeshLod CoarseLod{&CoarseData, AcWornGarmentCoarseScreenSize};
-	USkeletalMesh* Mesh = FAcRuntimeSkeletalMesh::BuildWithSkeleton(MeshData,
-		bCoarse ? TConstArrayView<FAcRuntimeSkeletalMeshLod>(&CoarseLod, 1) : TConstArrayView<FAcRuntimeSkeletalMeshLod>(),
-		SlotMaterials, *Skeleton, Error);
+	FString Error;
+	USkeletalMesh* Mesh = nullptr;
+	{
+		AcDomainProfile::FStep Step(TEXT("outfit mesh"));
+		Mesh = FAcRuntimeSkeletalMesh::BuildPrepared(MeshData, *Job->Prepared, SlotMaterials, *Skeleton, Error);
+	}
 	DebugPartObjects.Reset();   // the mesh holds its debug materials now, and each material its texel
 	if (!Mesh)
 	{
@@ -694,19 +700,168 @@ EAcRestoredOutfitResult UAcRestoredOutfits::FindOrBuild(uint32 SetupId, const FA
 		SeamData->SetSeams(Seams);
 		Mesh->AddAssetUserData(SeamData);
 	}
+	OutfitJobs.Remove(Key);
 	PruneOutfits();
 	OutfitMeshes.Add(Mesh);
 	OutfitsByKey.Add(MoveTemp(Key), Mesh);
 	ComposeByMesh.Add(FObjectKey(Mesh), MoveTemp(OutfitCompose));
-	BoundsBasisByMesh.Add(FObjectKey(Mesh), FAcRuntimeSkeletalMesh::MakeBoundsBasis(MeshData));
+	BoundsBasisByMesh.Add(FObjectKey(Mesh), MoveTemp(Job->BoundsBasis));
 	UE_LOG(LogAcCharacter, Verbose, TEXT("Restored outfit for setup 0x%08X: %d pieces, %d vertices, %d triangles"),
-		SetupId, OutfitPieces.Num(), MeshData.Vertices.Num(), MeshData.Indices.Num() / 3);
+		SetupId, Job->Pieces.Num(), MeshData.Vertices.Num(), MeshData.Indices.Num() / 3);
 	OutMesh = Mesh;
 	return EAcRestoredOutfitResult::Built;
 }
 
+void UAcRestoredOutfits::SetGarmentInputs(FOutfitJob& Job, TConstArrayView<FAcWornGarmentDraw> Garments,
+	TConstArrayView<FTransform> RigPose, TConstArrayView<FVector3f> PartScales, TConstArrayView<uint32> PartGfx,
+	const TBitArray<>& Covered)
+{
+	Job.Garments = Garments;
+	Job.PartScales = PartScales;
+	Job.bWiden = AcWornWidenEnabled();
+	Job.bPlace = AcWornPlaceEnabled();
+	// A garment's coarser level draws far away, over the same body parts; one without draws its detail level there.
+	Job.bCoarse = Garments.ContainsByPredicate([](const FAcWornGarmentDraw& Garment) { return Garment.Coarse; });
+	// The parts' binds in the fit's space (under the rig root) and the retail meshes a garment covers, which it widens
+	// to (#4892).
+	Job.RootBind = RigPose[0];
+	for (int32 Part = 0; !Garments.IsEmpty() && Part < PartGfx.Num() && Part + 1 < RigPose.Num(); ++Part)
+	{
+		Job.PartBinds.Add(RigPose[Part + 1]);
+		const FAcRuntimeStaticMeshData* Retail =
+			Covered[Part] && PartGfx[Part] != 0 ? AcItemReplacement::FindClassicMesh(PartGfx[Part]) : nullptr;
+		Job.RetailParts.Add(Retail ? TOptional<FAcRuntimeStaticMeshData>(*Retail) : TOptional<FAcRuntimeStaticMeshData>());
+	}
+}
+
+void UAcRestoredOutfits::AssemblePieces(FOutfitJob& Job)
+{
+	// Garments may cover every part that has geometry; they supply the mesh then.
+	FString Error;
+	if (!AcRestoredCharacterParts::MakeOutfitMeshData(Job.RigBones, Job.Joints, Job.Pieces, Job.Mesh, Error, !Job.Garments.IsEmpty()))
+	{
+		Job.Error = Error.IsEmpty() ? FString(TEXT("its pieces could not be put together")) : Error;
+	}
+}
+
+void UAcRestoredOutfits::FitGarments(FOutfitJob& Job)
+{
+	if (!Job.Error.IsEmpty())
+	{
+		return;
+	}
+	if (Job.bCoarse)
+	{
+		Job.Coarse = Job.Mesh;
+	}
+	TArray<const FAcRuntimeStaticMeshData*> RetailParts;
+	for (const TOptional<FAcRuntimeStaticMeshData>& Retail : Job.RetailParts)
+	{
+		RetailParts.Add(Retail.GetPtrOrNull());
+	}
+	for (int32 Index = 0; Index < Job.Garments.Num(); ++Index)
+	{
+		const FAcWornGarmentDraw& Garment = Job.Garments[Index];
+		const int32 Slot = Job.FirstGarmentSlot + Index;
+		// This body's widths against the body the garment was made on. Measured on the detail level and used for both, so
+		// the two levels keep one silhouette.
+		const TArray<FAcWornPartWidths>& Widths = Job.Widths.Add_GetRef(
+			AcWornGarments::MeasureRetailWidths(Garment.Covered, Job.PartBinds, Job.PartScales, RetailParts));
+		// The arm remap needs no reference: a garment without widths.json still takes it.
+		const TConstArrayView<FAcWornPartWidths> Reference = Garment.ReferenceWidths
+			? TConstArrayView<FAcWornPartWidths>(*Garment.ReferenceWidths) : TConstArrayView<FAcWornPartWidths>();
+		const TArray<FAcWornPartWidening>& Widening = Job.Widening.Add_GetRef(Job.bWiden || Job.bPlace
+			? AcWornGarments::MeasureWidening(*Garment.Authored, *Garment.AuthoredRest, *Garment.Fitted, *Garment.BoneParts,
+				Job.PartBinds, Widths, Reference, Job.bWiden, Job.bPlace)
+			: TArray<FAcWornPartWidening>());
+		FString Error;
+		if (!AcWornGarments::Bake(*Garment.Authored, *Garment.AuthoredRest, *Garment.Fitted, *Garment.BoneParts,
+				Garment.Covered, Widening, Job.RootBind, Slot, Job.Mesh, Error) ||
+			(Job.bCoarse && !AcWornGarments::Bake(Garment.Coarse ? *Garment.Coarse : *Garment.Authored,
+				*Garment.AuthoredRest, *Garment.Fitted, *Garment.BoneParts, Garment.Covered, Widening, Job.RootBind, Slot,
+				Job.Coarse, Error)))
+		{
+			Job.Error = FString::Printf(TEXT("garment %s: %s"), *Garment.Directory, *Error);
+			return;
+		}
+	}
+	if (Job.Mesh.Indices.IsEmpty())
+	{
+		Job.Error = TEXT("outfit has no geometry");
+	}
+}
+
+void UAcRestoredOutfits::CutJoints(FOutfitJob& Job)
+{
+	if (!Job.Error.IsEmpty())
+	{
+		return;
+	}
+	// Cut the outfit at the retail parts it blends across -- each garment, and each body piece's band at its joints --
+	// so a part retail carries out of its socket takes its own piece with it rather than stretching across the gap
+	// (#4520). While every joint holds the outfit draws exactly as before.
+	TArray<int32> GroupOfBone;
+	for (int32 Bone = 0; Bone < Job.Mesh.Bones.Num(); ++Bone)
+	{
+		GroupOfBone.Add(Bone);
+	}
+	FAcCreaturePilotSplit Split;
+	if (AcCreaturePilotSeams::Split(Job.Mesh, Job.bCoarse ? TConstArrayView<FAcRuntimeSkeletalMeshData>(&Job.Coarse, 1)
+			: TConstArrayView<FAcRuntimeSkeletalMeshData>(), GroupOfBone, Split, Job.SplitError, false))
+	{
+		Job.SplitError.Reset();
+		Job.Seams = FAcGarmentSeams::Build(Job.Mesh, Split);
+		if (Job.Seams)
+		{
+			Job.Uncut = MoveTemp(Job.Mesh);
+			Job.Mesh = MoveTemp(Split.Render);
+			if (Job.bCoarse)
+			{
+				Job.Coarse = MoveTemp(Split.Coarser[0]);
+			}
+		}
+	}
+	else if (Job.SplitError.IsEmpty())
+	{
+		Job.SplitError = TEXT("its joints could not be cut");
+	}
+	Job.BoundsBasis = FAcRuntimeSkeletalMesh::MakeBoundsBasis(Job.Mesh);
+}
+
+void UAcRestoredOutfits::FillBuffers(FOutfitJob& Job)
+{
+	if (!Job.Error.IsEmpty())
+	{
+		return;
+	}
+	const FAcRuntimeSkeletalMeshLod CoarseLod{&Job.Coarse, AcWornGarmentCoarseScreenSize};
+	FString Error;
+	Job.Prepared = FAcRuntimeSkeletalMesh::Prepare(Job.Mesh, Job.bCoarse
+		? TConstArrayView<FAcRuntimeSkeletalMeshLod>(&CoarseLod, 1) : TConstArrayView<FAcRuntimeSkeletalMeshLod>(), Error);
+	if (!Job.Prepared)
+	{
+		Job.Error = Error.IsEmpty() ? FString(TEXT("its buffers could not be filled")) : Error;
+	}
+}
+
+void UAcRestoredOutfits::WaitForOutfitJobs()
+{
+	for (const TPair<FOutfitKey, TSharedPtr<FOutfitJob, ESPMode::ThreadSafe>>& Entry : OutfitJobs)
+	{
+		Entry.Value->Task.Wait();
+	}
+	OutfitJobs.Reset();
+}
+
+void UAcRestoredOutfits::BeginDestroy()
+{
+	// The pieces and payloads a job reads are this object's and WornGarments', freed only once every collected object has begun its destruction.
+	WaitForOutfitJobs();
+	Super::BeginDestroy();
+}
+
 void UAcRestoredOutfits::AddGarmentRecolor(const FAcWornGarmentDraw& Garment, const FAcRuntimeSkeletalMeshData& MeshData,
-	const FReferenceSkeleton& RigBones, const FAcRuntimeSkeletalCompose& Compose, TConstArrayView<uint32> PartGfx,
+	const FAcRuntimeSkeletalMeshSection& Section, const FReferenceSkeleton& RigBones, const FAcRuntimeSkeletalCompose& Compose, TConstArrayView<uint32> PartGfx,
 	const FAcCharacterTextureRemaps& Remaps, UAcRuntimeContentCacheDomain& Content, int32 Slot, FAcRestoredOutfitCompose& Out)
 {
 	using FRegionMap = AcItemReplacement::FRegionMap;
@@ -728,11 +883,10 @@ void UAcRestoredOutfits::AddGarmentRecolor(const FAcWornGarmentDraw& Garment, co
 		return;
 	}
 	const FImage* BaseColor = AcItemReplacement::FindPayloadBaseColor(Garment.Directory, 0);
-	if (!BaseColor || MeshData.Sections.IsEmpty())
+	if (!BaseColor)
 	{
 		return;
 	}
-	const FAcRuntimeSkeletalMeshSection& Section = MeshData.Sections.Last();
 	TArray<FRegionMap> Maps;
 	TArray<int32> MapParts;
 	for (int32 Part = 0; Part < PartGfx.Num(); ++Part)
@@ -907,6 +1061,7 @@ void UAcRestoredOutfits::PruneOutfits()
 
 TArray<FString> UAcRestoredOutfits::ReloadWorn()
 {
+	WaitForOutfitJobs();
 	TArray<FString> Directories;
 	if (WornGarments)
 	{
@@ -947,6 +1102,7 @@ int32 UAcRestoredOutfits::WriteWornWidths(uint32 SetupId)
 
 void UAcRestoredOutfits::Reset()
 {
+	WaitForOutfitJobs();
 	if (WornGarments)
 	{
 		WornGarments->Reset();

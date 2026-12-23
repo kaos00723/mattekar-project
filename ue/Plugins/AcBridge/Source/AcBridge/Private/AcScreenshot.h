@@ -93,6 +93,18 @@ namespace AcScreenshot
 	bool CaptureGameViewport(UGameViewportClient* Client, const FMode& Mode, const FString& FileStem, FString& OutPath,
 		FString& OutError);
 
+	/** A capture's end: the PNG's path, or an empty one and why there is none. */
+	using FCaptureDone = TFunction<void(const FString& Path, const FString& Error)>;
+
+	/**
+	 * CaptureGameViewport for a caller that can wait a frame: the same files and refusals, but the scene alone of a
+	 * -game viewport is read in its next ordinary draw, so it is antialiased and upscaled as the game window is
+	 * (#9307; CaptureGameViewport's extra draw is not). Everything else is captured now. OnDone runs once, on the
+	 * game thread, maybe before this returns; never after Shutdown.
+	 */
+	void CaptureGameViewportWhenDrawn(UGameViewportClient* Client, const FMode& Mode, const FString& FileStem,
+		FCaptureDone OnDone);
+
 	/** CaptureGameViewport's read alone: the game viewport's pixels (opaque, 8-bit sRGB), written nowhere. */
 	bool CaptureGameViewportPixels(UGameViewportClient* Client, const FMode& Mode, TArray<FColor>& OutPixels,
 		FIntPoint& OutSize, FString& OutError);
@@ -104,9 +116,17 @@ namespace AcScreenshot
 	 */
 	bool IsBlankFrame(TConstArrayView<FColor> Pixels);
 
+	/**
+	 * #9327: pipelines still compiling in the background. Until they finish, an object that needs one is missing or
+	 * wears the default material, so a capture then is not the finished scene. 0 where nothing compiles ahead.
+	 */
+	int32 CountPendingPipelines();
+	/** What a capture taken with Count pipelines pending must say; empty at 0. */
+	FString DescribePendingPipelines(int32 Count);
+
 	/** A refusal's words, for a caller's error. */
 	FString DescribeGameCaptureRefusal(const TCHAR* Refusal);
 
-	/** Cancel any running ac.ScreenshotBurst and drop its ticker/delegate; call from module shutdown. */
+	/** Drop any waiting capture, cancel any running ac.ScreenshotBurst and drop its ticker/delegate; call from module shutdown. */
 	void Shutdown();
 }

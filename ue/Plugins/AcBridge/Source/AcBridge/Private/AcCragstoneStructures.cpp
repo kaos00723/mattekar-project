@@ -41,7 +41,6 @@ static uint32 CragstonePartIdentity(uint32 Identity)
 	if (Identity == 0x0100107D || Identity == 0x010010FE) { return 0x010011C0; }
 	if (Identity == 0x03E20015) { return 0x03F40003; }
 	if (Identity == 0x01001115) { return 0x0100110A; }
-	if (Identity == 0x02000397) { return 0x02000398; }
 	if (Identity == 0x03E50005) { return 0x03E40010; }
 	if (Identity == 0x03E50003) { return 0x03E4000E; }
 	if (Identity == 0x03E50007) { return 0x03E4000F; }
@@ -68,7 +67,7 @@ AcCragstoneStructures::EFamily AcCragstoneStructures::FamilyFor(uint32 Identity)
 	if (Identity == 0x01000F49 || (Identity >= 0x03D30000 && Identity <= 0x03D30003)) { return EFamily::Spire; }
 	if (Identity == 0x0100110A || Identity == 0x03E4000E || Identity == 0x03E4000F || Identity == 0x03E40010 ||
 		Identity == 0x03E50010) { return EFamily::LowShrine; }
-	if (Identity == 0x02000398 || Identity == 0x0200039C) { return EFamily::Guardian; }
+	if (Identity == 0x02000397 || Identity == 0x02000398 || Identity == 0x0200039C) { return EFamily::Guardian; }
 	if (Identity == 0x010011F3) { return EFamily::Lighthouse; }
 	if (Identity == 0x01002A06) { return EFamily::FloatingLighthouse; }
 	if (Identity == 0x010029FF) { return EFamily::FloatingDisc; }
@@ -113,7 +112,7 @@ bool AcCragstoneStructures::IsExterior(uint32 Identity)
 	if (Identity == 0x01003482) { return true; }
 	if (FamilyFor(Identity) == EFamily::SteppedFortress) { return (Identity >> 24) == 0x01; }
 	if (FamilyFor(Identity) == EFamily::Fort || Identity == 0x01001776 || Identity == 0x01001777) { return true; }
-	return Identity == 0x01000F49 || Identity == 0x0100110A || Identity == 0x01001115 || Identity == 0x01002A03 || Identity == 0x010029F7 || Identity == 0x010029F8 || Identity == 0x010029FF || Identity == 0x02000398 || Identity == 0x0200039C || Identity == 0x010011F3 || Identity == 0x01002A06 || Identity == 0x01002294 || Identity == 0x010010D2 || Identity == 0x010011C0 ||
+	return Identity == 0x01000F49 || Identity == 0x0100110A || Identity == 0x01001115 || Identity == 0x01002A03 || Identity == 0x010029F7 || Identity == 0x010029F8 || Identity == 0x010029FF || Identity == 0x02000397 || Identity == 0x02000398 || Identity == 0x0200039C || Identity == 0x010011F3 || Identity == 0x01002A06 || Identity == 0x01002294 || Identity == 0x010010D2 || Identity == 0x010011C0 ||
 		Identity == 0x0100107D || Identity == 0x010010FE || Identity == 0x010014C3 || Identity == 0x01003369 || Identity == 0x0100336D || Identity == 0x01001106;
 }
 
@@ -127,6 +126,17 @@ bool AcCragstoneStructures::HasWeather(uint32 Identity)
 /** The hilltop hall whose end wall carries a mural (#9189): its copy of the hall leaves the relief off that wall. */
 static constexpr uint32 MuralHallCell = 0x482E013B;
 static const TCHAR* const MuralHallPath = TEXT("Hilltop/SM_hall_mural");
+/** The projected stone for native geometry. */
+static const TCHAR* const NativeStone = TEXT("Hilltop/M_2");
+/** The dark mossy rock of the stair shafts below the shelter and the FE variant. */
+static const TCHAR* const ShaftRock = TEXT("Shelter/M_Shaft");
+
+/** The slots of a stair shaft that are rock in the original. Its steps are masonry. */
+static bool IsShaftRock(uint32 Identity, FName Slot)
+{
+	return (Identity == 0x03DF0001 || Identity == 0x03E20013 || Identity == 0x03E20014) &&
+		(Slot == FName(TEXT("surface_0x08000790")) || Slot == FName(TEXT("surface_0x0800078E")));
+}
 
 TArray<FSoftObjectPath> AcCragstoneStructures::AssetPaths(EFamily Family)
 {
@@ -158,6 +168,10 @@ TArray<FSoftObjectPath> AcCragstoneStructures::AssetPaths(EFamily Family)
 	{
 		Result.Add(AcTownDecorationAssets::ObjectPath(FString(CragstoneRoot) + MuralHallPath));
 	}
+	if (Family == EFamily::Hilltop || Family == EFamily::Shelter)
+	{
+		Result.Add(AcTownDecorationAssets::ObjectPath(FString(CragstoneRoot) + ShaftRock));
+	}
 	if (Family == EFamily::LowShrine)
 	{
 		Result.Add(AcTownDecorationAssets::ObjectPath(FString(CragstoneRoot) + TEXT("Hilltop/M_2")));
@@ -165,7 +179,7 @@ TArray<FSoftObjectPath> AcCragstoneStructures::AssetPaths(EFamily Family)
 	}
 	if (Family == EFamily::Hilltop || Family == EFamily::Shelter || Family == EFamily::Tower || Family == EFamily::LeaningTower)
 	{
-		Result.Add(AcTownDecorationAssets::ObjectPath(FString(CragstoneRoot) + TEXT("Hilltop/M_2")));
+		Result.Add(AcTownDecorationAssets::ObjectPath(FString(CragstoneRoot) + NativeStone));
 	}
 	if (Family == EFamily::Windmill || Family == EFamily::Hilltop)
 	{
@@ -249,10 +263,7 @@ TArray<UStaticMeshComponent*> AcCragstoneStructures::Attach(UMeshComponent& Sour
 	if (FamilyFor(Identity) == EFamily::Watchtower) { return AcSanctuaryWatchtower::Attach(Source, Identity); }
 	const uint32 SourceIdentity = Identity;
 	const bool bCorrectOrigin = Identity == 0x010010FE || Identity == 0x03E20015;
-	// The smaller guardian has its own setup and collision; only the shared visual is halved.
-	const double VisualScale = Identity == 0x02000397 ? 0.5 : 1.0;
-	const FTransform LocalFit(FQuat::Identity, bCorrectOrigin ? FVector(0, 10, 0) : FVector::ZeroVector,
-		Identity == 0x0200039C ? FVector(0.5, 0.5, 0.521674) : FVector(VisualScale));
+	const FTransform LocalFit(bCorrectOrigin ? FVector(0, 10, 0) : FVector::ZeroVector);
 	Identity = PartIdentity;
 	TArray<UStaticMeshComponent*> Result;
 	const EFamily Family = FamilyFor(Identity);
@@ -285,7 +296,7 @@ TArray<UStaticMeshComponent*> AcCragstoneStructures::Attach(UMeshComponent& Sour
 	if (bNativeStone || Identity == 0x020003E6)
 	{
 		NativeFinish = AcTownDecorationAssets::Resolve<UMaterialInterface>(FString(CragstoneRoot) +
-			(bNativeStone ? TEXT("Hilltop/M_2") : TEXT("Windmill/M_Millstone")));
+			(bNativeStone ? NativeStone : TEXT("Windmill/M_Millstone")));
 		if (!NativeFinish) { return Result; }
 		if (!bNativeStone)
 		{
@@ -309,10 +320,13 @@ TArray<UStaticMeshComponent*> AcCragstoneStructures::Attach(UMeshComponent& Sour
 	}
 	if (bNativeStone)
 	{
+		const TArray<FName> SlotNames = Source.GetMaterialSlotNames();
 		for (int32 Slot = 0; Slot < Source.GetNumMaterials(); ++Slot)
 		{
 			if (bFortStairTransition && Slot != FortStairMaterial) { continue; }
-			UAcHoltburgPresentationComponent::AddSurface(Source, Slot, NativeFinish);
+			UMaterialInterface* const Rock = SlotNames.IsValidIndex(Slot) && IsShaftRock(Identity, SlotNames[Slot])
+				? AcTownDecorationAssets::Resolve<UMaterialInterface>(FString(CragstoneRoot) + ShaftRock) : nullptr;
+			UAcHoltburgPresentationComponent::AddSurface(Source, Slot, Rock ? Rock : NativeFinish);
 		}
 	}
 	else if (Identity == 0x020003E6)

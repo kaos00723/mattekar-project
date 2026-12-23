@@ -33,6 +33,22 @@ namespace
 		FConsoleVariableDelegate::CreateStatic(&OnTurfDialChanged), ECVF_Default);
 }
 
+static TAutoConsoleVariable<float> CVarTerrainEnhance(TEXT("ac.terrain.Enhance"), 1.0f,
+	TEXT("Remastered near terrain (#8996): 0..1 master scale for anti-tiling, macro breakup, cliff rock, and organic edges."),
+	FConsoleVariableDelegate::CreateStatic(&OnTurfDialChanged), ECVF_Default);
+static TAutoConsoleVariable<float> CVarTerrainAntiTile(TEXT("ac.terrain.AntiTile"), 1.0f,
+	TEXT("Remastered near terrain (#8996): 0..1 dual-scale rotated anti-tiling strength."),
+	FConsoleVariableDelegate::CreateStatic(&OnTurfDialChanged), ECVF_Default);
+static TAutoConsoleVariable<float> CVarTerrainMacro(TEXT("ac.terrain.Macro"), 1.0f,
+	TEXT("Remastered near terrain (#8996): 0..2 broad world-space macro albedo breakup strength."),
+	FConsoleVariableDelegate::CreateStatic(&OnTurfDialChanged), ECVF_Default);
+static TAutoConsoleVariable<float> CVarTerrainCliffRock(TEXT("ac.terrain.CliffRock"), 1.0f,
+	TEXT("Remastered near terrain (#8996): 0..2 slope-driven 3D triplanar cliff rock and alpine granite strength."),
+	FConsoleVariableDelegate::CreateStatic(&OnTurfDialChanged), ECVF_Default);
+static TAutoConsoleVariable<float> CVarTerrainEdgeWarp(TEXT("ac.terrain.EdgeWarp"), 1.0f,
+	TEXT("Remastered near terrain (#8996): 0..2 organic noise warp for biome and road blend edges."),
+	FConsoleVariableDelegate::CreateStatic(&OnTurfDialChanged), ECVF_Default);
+
 namespace
 {
 	// The shader clamps the ranges itself, but a NaN or infinity typed at the console would
@@ -51,6 +67,23 @@ void AcWorldStreamerTurf::ApplyTurfDials(UMaterialInstanceDynamic* MID)
 	MID->SetScalarParameterValue(TEXT("HoltburgTurfEarth"), FiniteOr(CVarTurfWornEarth.GetValueOnGameThread(), 1.0f));
 	MID->SetScalarParameterValue(TEXT("HoltburgTurfWarmth"), FiniteOr(CVarTurfWarmth.GetValueOnGameThread(), 0.0f));
 	MID->SetScalarParameterValue(TEXT("TownWearStrength"), TrafficWear());
+}
+
+void AcWorldStreamerTurf::ApplyTerrainEnhancementDials(UMaterialInstanceDynamic* MID, bool bRemasteredWorldArt)
+{
+	if (!MID) { return; }
+	const float MasterStrength = bRemasteredWorldArt
+		? FMath::Clamp(FiniteOr(CVarTerrainEnhance.GetValueOnGameThread(), 1.0f), 0.0f, 1.0f)
+		: 0.0f;
+	MID->SetScalarParameterValue(TEXT("TerrainEnhancementStrength"), MasterStrength);
+	MID->SetScalarParameterValue(TEXT("TerrainAntiTileStrength"),
+		FMath::Clamp(FiniteOr(CVarTerrainAntiTile.GetValueOnGameThread(), 1.0f), 0.0f, 1.0f));
+	MID->SetScalarParameterValue(TEXT("TerrainMacroStrength"),
+		FMath::Clamp(FiniteOr(CVarTerrainMacro.GetValueOnGameThread(), 1.0f), 0.0f, 2.0f));
+	MID->SetScalarParameterValue(TEXT("TerrainCliffStrength"),
+		FMath::Clamp(FiniteOr(CVarTerrainCliffRock.GetValueOnGameThread(), 1.0f), 0.0f, 2.0f));
+	MID->SetScalarParameterValue(TEXT("TerrainEdgeWarpStrength"),
+		FMath::Clamp(FiniteOr(CVarTerrainEdgeWarp.GetValueOnGameThread(), 1.0f), 0.0f, 2.0f));
 }
 
 float AcWorldStreamerTurf::TrafficWear()

@@ -29,6 +29,14 @@ def _const(mat, value, x, y):
     return node
 
 
+def snow_shown_parameter(mat, x, y):
+    """The switch a finish that draws settled snow carries. The runtime reads its presence."""
+    node = _expr(mat, unreal.MaterialExpressionScalarParameter, x, y)
+    node.set_editor_property("parameter_name", "SurfaceSnowShown")
+    node.set_editor_property("default_value", 1.0)
+    return node
+
+
 # The object runoff stage's Custom node. recompose_object_runoff.py finds the saved masters by this
 # description and swaps their code for RUNOFF_CODE, so the two stay one definition.
 RUNOFF_DESCRIPTION = "Object-anchored gravity-steered roof runoff"
@@ -1066,8 +1074,10 @@ return saturate(lerp(Fallback, History, UseHistory) * Enabled);
         presented_snow_gate = _const(mat, 0.0, x + 3700, y + 940)
     snow_alpha = _expr(mat, unreal.MaterialExpressionMultiply, x + 3860, y + 620)
     mel.connect_material_expressions(presented_snow_gate, "", snow_alpha, "A")
-    mel.connect_material_expressions(_const(mat, 1.0 if allow_snow else 0.0,
-                                             x + 3700, y + 860), "", snow_alpha, "B")
+    # A finish that shows snow says so in a parameter the runtime can read: a slender top whose own
+    # finish shows none keeps its winter slab (UAcWinterRoofSnow).
+    snow_shown = snow_shown_parameter(mat, x + 3700, y + 860) if allow_snow else _const(mat, 0.0, x + 3700, y + 860)
+    mel.connect_material_expressions(snow_shown, "", snow_alpha, "B")
     # A flat tint made accumulated snow read as a white gradient painted over the material.
     # Animated objects keep UV0 so the breakup follows their deformation. Static wrappers select
     # a dominant-axis absolute-world projection, avoiding stretched building UV islands up close.

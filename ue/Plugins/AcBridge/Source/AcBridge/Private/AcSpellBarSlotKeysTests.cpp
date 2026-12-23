@@ -1,4 +1,5 @@
 #include "AcSpellBarWindows.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -134,7 +135,7 @@ namespace AcSpellBarSlotKeysTests
 	/** The spell bar on a painted test viewport, every request it sends logged in order. */
 	struct FFixture
 	{
-		FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("SpellBarSlotKeys"),
+		FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("SpellBarSlotKeys"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		FHudLayoutTestViewport Viewport;
 		UAcUiWindowManager* Manager = NewObject<UAcUiWindowManager>();

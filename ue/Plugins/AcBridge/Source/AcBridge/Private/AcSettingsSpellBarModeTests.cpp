@@ -1,4 +1,5 @@
 #include "AcSettingsWidget.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -29,7 +30,7 @@ namespace AcSettingsSpellBarModeTests
 
 	struct FRoot
 	{
-		FString Path = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("SettingsSpellBarMode"),
+		FString Path = FPaths::Combine(AcTestScratch::Dir(), TEXT("SettingsSpellBarMode"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		~FRoot() { IFileManager::Get().DeleteDirectory(*Path, false, true); }
 	};

@@ -124,7 +124,7 @@ void UAcWaterOwnershipService::RemoveResources(uint32 BoundLandblock)
 
 bool UAcWaterOwnershipService::InstallResources(const FAcWaterTerrainOwnershipBindingV1& Binding,
 	UTexture2D& CoverageTexture, UTexture2D& BoundaryTexture, UTexture2D& ShoreTexture,
-	TArray<uint8>&& SurfProximity, FString& OutError)
+	FString& OutError)
 {
 	RemoveResources(Binding.BoundLandblock);
 	FAcWaterOwnershipResourceState& State =
@@ -133,7 +133,6 @@ bool UAcWaterOwnershipService::InstallResources(const FAcWaterTerrainOwnershipBi
 	State.CandidateGeneration = Binding.CandidateGeneration;
 	State.StreamGeneration = Binding.StreamGeneration;
 	State.OwnerEpoch = Binding.OwnerEpoch;
-	State.SurfProximity = MoveTemp(SurfProximity);
 	CoverageValidityTextures.Add(Binding.BoundLandblock, &CoverageTexture);
 	RouteBoundaryTextures.Add(Binding.BoundLandblock, &BoundaryTexture);
 	ShoreDistanceTextures.Add(Binding.BoundLandblock, &ShoreTexture);
@@ -295,9 +294,8 @@ bool UAcWaterOwnershipService::IsDedicated(
 bool UAcWaterOwnershipService::GetTextures(
 	const FAcWaterTerrainOwnershipBindingV1& Binding,
 	UTexture2D*& OutCoverageValidity, UTexture2D*& OutRouteBoundary,
-	UTexture2D*& OutShoreDistance, TConstArrayView<uint8>& OutSurfProximity) const
+	UTexture2D*& OutShoreDistance) const
 {
-	OutSurfProximity = {};
 	OutCoverageValidity = nullptr;
 	OutRouteBoundary = nullptr;
 	OutShoreDistance = nullptr;
@@ -308,7 +306,6 @@ bool UAcWaterOwnershipService::GetTextures(
 	OutCoverageValidity = CoverageValidityTextures.FindChecked(Binding.BoundLandblock).Get();
 	OutRouteBoundary = RouteBoundaryTextures.FindChecked(Binding.BoundLandblock).Get();
 	OutShoreDistance = ShoreDistanceTextures.FindChecked(Binding.BoundLandblock).Get();
-	OutSurfProximity = ResourceStates.FindChecked(Binding.BoundLandblock).SurfProximity;
 	return OutCoverageValidity != nullptr && OutRouteBoundary != nullptr &&
 		OutShoreDistance != nullptr;
 }

@@ -1,0 +1,21 @@
+#ifndef AC_SILK_IDLE_INCLUDED
+#define AC_SILK_IDLE_INCLUDED
+
+// The faint drift of a web hung from a building's ceiling (#9010), shared by M_SilkScreen and its CPU test.
+// Indoor air, not weather: no wind, gust or heading comes in. Three slow swings with unrelated periods, so it
+// never visibly repeats; together they stay within a unit sphere. Place (radians) puts the span slightly out of step.
+#ifdef __cplusplus
+#define AC_IDLE_INLINE inline
+AC_IDLE_INLINE float AcIdleSin(float X) { return std::sin(X); }
+#else
+#define AC_IDLE_INLINE
+float AcIdleSin(float X) { return sin(X); }
+#endif
+
+// Periods of 8.1, 5.3 and 6.4 seconds.
+AC_IDLE_INLINE float AcSilkIdleX(float Time, float Place) { return 0.78f * AcIdleSin(Time * 0.7757f + Place); }
+AC_IDLE_INLINE float AcSilkIdleY(float Time, float Place) { return 0.55f * AcIdleSin(Time * 1.1855f + 1.3f * Place + 1.9f); }
+AC_IDLE_INLINE float AcSilkIdleZ(float Time, float Place) { return 0.28f * AcIdleSin(Time * 0.9817f + 0.7f * Place + 0.8f); }
+
+#undef AC_IDLE_INLINE
+#endif

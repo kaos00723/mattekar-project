@@ -5,7 +5,9 @@
 #include "AcAssetLibrary.h"
 #include "AcAuthoredPropComponent.h"
 #include "AcAuthoredPropPolicy.h"
+#include "AcBuildingPictureComponent.h"
 #include "AcDarkDestinyScenery.h"
+#include "AcPalisadeComponent.h"
 #include "AcStretchedHideComponent.h"
 #include "AcDungeonAmbientChannels.h"
 #include "AcEffectsDomain.h"
@@ -287,6 +289,8 @@ void AcWorldStreamerPrivate::ConfigureStaticModel(UStaticMeshComponent& Mesh, ui
 {
 	TagSourceModel(Mesh, ModelId);
 	UAcStretchedHideComponent::Attach(Mesh, ModelId);
+	UAcBuildingPictureComponent::Attach(Mesh, ModelId);
+	UAcPalisadeComponent::Attach(Mesh, ModelId);
 	if (!IsRecessedStain(ModelId) && ModelId != 0x010017B6 && ModelId != 0x01002FBE &&
 		ModelId != 0x01002FC5 && ModelId != 0x01003D64 && ModelId != 0x010041F4 &&
 		(ModelId < 0x010045C7 || ModelId > 0x010045CC))

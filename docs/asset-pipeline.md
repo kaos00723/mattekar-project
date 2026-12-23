@@ -285,7 +285,10 @@ snow roof and its generated caps take the native share on purpose, to match the 
 - **An authored kit or prop gets wet through its own source object.** Compose its exterior finishes
   with `material(..., exterior_weather={'response': authored_roof_weather.STONE})` (or
   `PLASTER`/`OAK`/`IRON`; `'walls': False` for a roof skin), or `authored_roof_weather.compose_exterior`
-  for a hand-built graph (it fills unconnected dry channels with the engine defaults). Unbound, the finish
+  for a hand-built graph (it fills unconnected dry channels with the engine defaults). A placed prop's finish
+  also passes `'allow_snow': True` unless `prop_snow.shows` leaves its kind out (lamps and fires, liquid painted
+  into the model, hanging cloth): it then draws its placement's settled snow, and in Winter it rests under the
+  season's cover instead of a snow slab when its mesh keeps no CPU access. Unbound, the finish
   stays dry, which is what its interior reuse needs; bound, it takes the source's landblock coverage, so
   roofed porches and inner faces stay dry too. The owners bind for themselves:
   - `UAcHoltburgPresentationComponent::AddMesh` (and `ReplaceSource`) binds every addition to its source's

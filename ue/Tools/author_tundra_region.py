@@ -45,8 +45,9 @@ def saved_terrain(contact_master, tiers):
             EDIT.set_material_instance_parent(surface, master)
             EDIT.set_material_instance_texture_parameter_value(surface, "TundraContactMask", black)
             EDIT.set_material_instance_vector_parameter_value(surface, "TundraAtlasBounds", u.LinearColor(0, 0, 1, 1))
-            EDIT.set_material_instance_scalar_parameter_value(
-                surface, "TundraContactDetailUvScale", 1/145 if native == common else 0)
+            EDIT.set_material_instance_scalar_parameter_value(surface, "TundraContactDetailUvScale", 1/145)
+            EDIT.set_material_instance_static_switch_parameter_value(
+                surface, "ObsidianLayerEnabled", native != common)
             EDIT.update_material_instance(surface)
             save(surface)
 

@@ -152,6 +152,18 @@ void FAcNativeRynthLink::FinishConnect()
 		static_cast<uint64>(Outgoing.size() - Before));
 }
 
+void FAcNativeRynthLink::KeepHistory(uint8 Direction, uint16 Queue, const uint8* Bytes, size_t Size)
+{
+	const uint64 Records = History.GetRecordCount();
+	const bool bWasOverflowed = History.IsOverflowed();
+	History.Observe(++HistorySequence, Direction, Queue, Bytes, Size);
+	if (!bWasOverflowed && History.IsOverflowed())
+	{
+		UE_LOG(LogAcRynthLink, Warning, TEXT("RynthLink: the history overflowed at %llu records; a Rynth that connects before the next login asks for a relog."),
+			Records);
+	}
+}
+
 void FAcNativeRynthLink::AppendHistory(std::vector<uint8_t>& Out) const
 {
 	for (const AcCore::FReplayRecord* Record : History.GetRecords())
@@ -479,7 +491,7 @@ void FAcNativeRynthLink::SendServerMessage(uint16 Queue, const uint8* Bytes, siz
 		return;
 	}
 	// Kept even while connected, so a Rynth restarted later still catches up.
-	History.Observe(++HistorySequence, HistoryInbound, Queue, Bytes, Size);
+	KeepHistory(HistoryInbound, Queue, Bytes, Size);
 	if (IsConnected() && !bLateAttach)
 	{
 		std::vector<uint8_t> Frame;
@@ -493,7 +505,7 @@ void FAcNativeRynthLink::RecordSent(uint16 Queue, const uint8* Bytes, size_t Siz
 {
 	if (Bytes && Size > 0)
 	{
-		History.Observe(++HistorySequence, HistoryOutbound, Queue, Bytes, Size);
+		KeepHistory(HistoryOutbound, Queue, Bytes, Size);
 	}
 }
 

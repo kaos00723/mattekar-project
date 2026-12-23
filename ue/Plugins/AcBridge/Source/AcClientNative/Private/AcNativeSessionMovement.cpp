@@ -448,10 +448,8 @@ void FAcNativeSessionWorker::UpdateObjectVisibilityLocked(uint32 PlayerCell, dou
 		ConfirmedCombatDeaths.Remove(Id);
 		// A corpse can still match its death pose if it returns during the reentry grace.
 		CreatureDeath.ForgetObject(Id);
-		if (const FAcNativeAppraisalRef* Appraisal = RetainedAppraisals.Find(Id))
+		if (RetainedAppraisals.Remove(Id) > 0)
 		{
-			MagicRevision += (*Appraisal)->HasItemSpells() ? 1u : 0u;
-			RetainedAppraisals.Remove(Id);
 			++AppraisalRevision;
 		}
 	}

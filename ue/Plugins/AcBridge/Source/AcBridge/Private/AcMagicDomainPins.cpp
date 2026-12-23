@@ -158,7 +158,8 @@ bool UAcMagicDomain::OpenEffectPin(int32 PinIndex)
 		return false;
 	}
 	const TArray<AcMagicEffectPins::FResolvedPin> Resolved = AcMagicEffectPins::Resolve(
-		MakeArrayView(&EffectPins[PinIndex], 1), Model->GetEffectValues(), Model->GetSpellValues(), GetEffectElapsedSeconds());
+		MakeArrayView(&EffectPins[PinIndex], 1), Model->GetEffectValues(),
+		[this](int64 SpellId) { return Model->FindSpell(SpellId); }, GetEffectElapsedSeconds());
 	const AcMagicEffectPins::FResolvedPin& Pin = Resolved[0];
 	if (!Pin.IsActive() && !Pin.bLearned)
 	{

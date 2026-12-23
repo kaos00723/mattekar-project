@@ -1,4 +1,5 @@
 #include "AcActionBar.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -54,7 +55,7 @@ namespace AcActionBarGridTests
 	struct FBarMode
 	{
 		FHudLayoutTestViewport Viewport;
-		FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("ActionBarGrid"),
+		FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("ActionBarGrid"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		UAcUiWindowManager* WindowManager = NewObject<UAcUiWindowManager>();
 		UAcEditHudDomain* EditHud = NewObject<UAcEditHudDomain>();

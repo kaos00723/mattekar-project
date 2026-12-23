@@ -328,6 +328,74 @@ static void TestActionDecoding()
 		assert(!Decodes(Type, {0, 0, 0, 0}, Action));
 	}
 
+	// Vendor orders (#9329): the vendor, the count, an amount and an item per line; a buy ends with the currency.
+	std::vector<uint8_t> Sale;
+	for (const uint32_t Word : {0x70000001u, 2u, 6u, 0x80000001u, 0x7FFFFFu, 0x80000002u})
+	{
+		PutU32(Sale, Word);
+	}
+	assert(Decodes(ActionType::VendorSell, Sale, Action) && Action.Object == 0x70000001u);
+	assert(Action.Items == (std::vector<uint32_t>{0x80000001u, 0x80000002u}));
+	assert(Action.Amounts == (std::vector<uint32_t>{6u, 0x7FFFFFu}));
+	assert(!Decodes(ActionType::VendorBuy, Sale, Action));
+	assert(!Decodes(ActionType::VendorSell, std::vector<uint8_t>(Sale.begin(), Sale.end() - 4), Action));
+	std::vector<uint8_t> Purchase = Sale;
+	PutU32(Purchase, 20630);
+	assert(Decodes(ActionType::VendorBuy, Purchase, Action) && Action.Second == 20630 && Action.Items.size() == 2);
+	assert(!Decodes(ActionType::VendorSell, Purchase, Action));
+	PutU32(Purchase, 0);
+	assert(!Decodes(ActionType::VendorBuy, Purchase, Action));
+	const auto Sells = [&Action](std::initializer_list<uint32_t> Words)
+	{
+		std::vector<uint8_t> Order;
+		for (const uint32_t Word : Words)
+		{
+			PutU32(Order, Word);
+		}
+		return Decodes(ActionType::VendorSell, Order, Action);
+	};
+	assert(Sells({0x70000001u, 1, 1, 0x80000001u}));
+	assert(!Sells({0, 1, 1, 0x80000001u}) && !Sells({0x70000001u, 0}) && !Sells({0x70000001u, MaxVendorLines + 1}));
+	assert(!Sells({0x70000001u, 1, 0, 0x80000001u}) && !Sells({0x70000001u, 1, 0x800000u, 0x80000001u}) &&
+		!Sells({0x70000001u, 1, 1, 0}));
+
+	// Trades: a target, an item and its slot, nothing, or the game's whole Trade object.
+	std::vector<uint8_t> Target;
+	PutU32(Target, 0x50000002u);
+	assert(Decodes(ActionType::TradeOpen, Target, Action) && Action.Object == 0x50000002u);
+	assert(!Decodes(ActionType::TradeOpen, {0, 0, 0, 0}, Action));
+	assert(!Decodes(ActionType::TradeAdd, Target, Action));
+	PutU32(Target, 0);
+	assert(Decodes(ActionType::TradeAdd, Target, Action) && Action.Object == 0x50000002u);
+	assert(!Decodes(ActionType::TradeOpen, Target, Action));
+	PutU32(Target, 0);
+	assert(!Decodes(ActionType::TradeAdd, Target, Action));
+	for (const uint32_t Type : {ActionType::TradeClose, ActionType::TradeDecline, ActionType::TradeReset})
+	{
+		assert(Decodes(Type, {}, Action));
+		assert(!Decodes(Type, {0, 0, 0, 0}, Action));
+	}
+	std::vector<uint8_t> Accept;
+	for (const uint32_t Word : {0x50000002u, 0u, 0x40080000u, 2u, 1u, 1u, 0u, 1u, 0x80000001u, 0u, 2u, 0x80000002u, 0u,
+		0x80000003u, 0u})
+	{
+		PutU32(Accept, Word);
+	}
+	assert(Decodes(ActionType::TradeAccept, Accept, Action) && Action.Object == 0x50000002u && Action.Stamp == 3.0);
+	assert(Action.Items == (std::vector<uint32_t>{0x80000001u}));
+	assert(Action.PartnerItems == (std::vector<uint32_t>{0x80000002u, 0x80000003u}));
+	assert(!Decodes(ActionType::TradeAccept, std::vector<uint8_t>(Accept.begin(), Accept.end() - 4), Action));
+	PutU32(Accept, 0);
+	assert(!Decodes(ActionType::TradeAccept, Accept, Action));
+	Accept.resize(Accept.size() - 4);
+	Accept[20] = 2; // The player's acceptance is a flag.
+	assert(!Decodes(ActionType::TradeAccept, Accept, Action));
+	Accept[20] = 1;
+	Accept[12] = 0; // The stage of no trade.
+	assert(!Decodes(ActionType::TradeAccept, Accept, Action));
+	Accept[12] = 2;
+	assert(Decodes(ActionType::TradeAccept, Accept, Action));
+
 	// Ping (0x01E9) is not Rynth's: refused like any other unknown type.
 	assert(!Decodes(0x01E9, {}, Action));
 }

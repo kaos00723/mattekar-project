@@ -184,6 +184,14 @@ struct FAcActorMirrorState
 	TArray<uint64> RuntimeComposeAwaitedContent;
 	bool bRuntimeComposeAwaitsRevision = false;
 	bool bRuntimeComposePolls = false;
+	/** When this character began keeping its previous outfit while the one it changed into is built (#9280); 0 when it
+	 *  is not. Its composition stays the previous outfit's until then. */
+	double OutfitHeldSinceSeconds = 0.0;
+	/** When this character, new in view, began waiting unseen for its first outfit to be put together off the game thread
+	 *  (#9372); 0 when it is not waiting. BodyPresentedFrame: the frame (GFrameCounter) that first showed it, 0 before; a body
+	 *  shown once never waits unseen again. */
+	double OutfitAwaitedSinceSeconds = 0.0;
+	uint64 BodyPresentedFrame = 0;
 	uint64 RuntimeComposeContentRevision = 0;
 	uint64 RuntimeComposeSkeletalRevision = 0;
 
@@ -247,6 +255,8 @@ struct FAcActorMirrorState
 	 *  the per-frame SetPosition + TickAnimation + RefreshBoneTransforms is skipped. Unset until
 	 *  the clip is first positioned; reset on every clip swap and on leaving authoritative. */
 	TOptional<float> AuthoritativePositionedFrame;
+	/** The rig was last posed while the engine drops bone updates (undrawn), so the renderer still has an older pose (#9337). */
+	bool bPoseSendDropped = false;
 	/** #7283 (b): the pose before the last clip switch (local bone transforms) and when it began fading out. */
 	TArray<FTransform> ClipBlendFrom;
 	double ClipBlendStartSeconds = 0.0;
@@ -309,6 +319,12 @@ public:
 			(Jump ? Jump->GetOffset() : FVector::ZeroVector);
 	}
 	TOptional<FAcAnimationCursorSampler::FSample> GetRemoteLandingRunPose(uint32 ObjectId) const;
+	/** True while the object stands in a room that does not exist for the player (#9343): not drawn, picked or on the compass. */
+	bool IsInUnseenRoom(uint32 ObjectId) const { return ObjectsInUnseenRooms.Contains(ObjectId); }
+	/** Show an actor another domain hid. In an unseen room it stays hidden, until the room exists. */
+	void ShowMirroredActor(uint32 ObjectId);
+	/** Whether this corpse stays hidden because the creature it replaces is still drawn dying. */
+	bool IsCorpseHeldForDeath(const FAcCoherentPresentationFrameV1& Presentation, uint32 CorpseId) const;
 	/** The mirrored actor for an AC object_id, or null. */
 	AActor* FindMirroredActor(uint32 ObjectId) const
 	{
@@ -496,6 +512,7 @@ public:
 
 private:
 	friend class FAcObjectMirrorHeldObjectsTest;
+	friend class FAcObjectsInUnseenRoomsTest;
 	// Rebuild HeldObjectParents from this frame's v95 attachment records (children are held).
 	void RebuildHeldObjects(const FAcFrameContextV2& Ctx);
 	friend class FAcCharacterAttachmentTest;
@@ -579,6 +596,8 @@ private:
 	void UpdateDyingCreatureActors(const FAcCoherentPresentationFrameV1& Presentation,
 		UAcWorldStreamer* WeatherStreamer);
 	void RestoreCorpseVisibility();
+	/** Retail has no room, so draws no object, where no building shows one from outside (#9343); the object stays known. */
+	void HideObjectsInUnseenRooms(const FAcCoherentPresentationFrameV1& Presentation, const UAcWorldStreamer* Streamer);
 
 	/** Owner subsystem, cached at Initialize (ADR 0010): world access for the spawn paths. */
 	UPROPERTY(Transient)
@@ -596,6 +615,10 @@ private:
 	TMap<uint32, TWeakObjectPtr<AActor>> Actors;
 	TMap<uint32, TWeakObjectPtr<AActor>> DyingCreatureActors;
 	TArray<TWeakObjectPtr<AActor>> CorpsesHiddenForDeath;
+	/** The actors HideObjectsInUnseenRooms keeps hidden; a retiring one leaves the set and stays hidden. */
+	TSet<TWeakObjectPtr<AActor>> ActorsHiddenInUnseenRooms;
+	/** AC object_ids standing in such a room, mirrored yet or not. */
+	TSet<uint32> ObjectsInUnseenRooms;
 	/** Current coherent frame's placed creatures/players, used by viewport inventory drops. */
 	TSet<uint32> InventoryGiveTargets;
 	/** Current coherent frame's placed loose objects (IsLooseWorldObject), used by world drags into the Inventory. */

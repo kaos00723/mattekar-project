@@ -191,6 +191,60 @@ bool FAcItemReplacementPlacedGfxObjTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FAcItemReplacementRestingVelocityTest,
+	"Mattekar.Rendering.ItemReplacement.RestingVelocity",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcItemReplacementRestingVelocityTest::RunTest(const FString& Parameters)
+{
+	if (!HasAcItemTestPayload(*this, 0x02000125u))
+	{
+		return !HasAnyErrors();
+	}
+	// Evaluated offsets redraw a still item in the velocity pass every frame (#9226): a Setup item leaves them off,
+	// through a trip to Classic and back. That is only right while its materials use none.
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UStaticMeshComponent* Axe = AcSpawnStatic(*World, Cube);
+	UAcItemReplacementComponent::Attach(*Axe, 0x02000125, 0, false, true);
+	UAcItemReplacementComponent* Overlay = Axe->GetOwner()->FindComponentByClass<UAcItemReplacementComponent>();
+	if (TestNotNull(TEXT("the item overlay"), Overlay))
+	{
+		const auto PresentLoaded = [Overlay]()
+		{
+			const double Deadline = FPlatformTime::Seconds() + 30.0;
+			do
+			{
+				Overlay->Present();
+				FPlatformProcess::Sleep(0.01f);
+			}
+			while (!Overlay->Replacement && FPlatformTime::Seconds() < Deadline);
+		};
+		PresentLoaded();
+		if (TestNotNull(TEXT("the drawn item"), Overlay->Replacement.Get()))
+		{
+			TestFalse(TEXT("a Setup item does not evaluate offsets"), Overlay->Replacement->bEvaluateWorldPositionOffset);
+			TestTrue(TEXT("it can move, so its transform still writes velocity"),
+				Overlay->Replacement->Mobility == EComponentMobility::Movable);
+			for (const UMaterialInterface* Material : Overlay->Replacement->GetMaterials())
+			{
+				for (const TCHAR* Offset : {TEXT("FurSway"), TEXT("MagmaFlow")})
+				{
+					float Value = 0.0f;
+					TestTrue(FString::Printf(TEXT("its material leaves %s at 0"), Offset), Material &&
+						Material->GetScalarParameterValue(FMaterialParameterInfo(Offset), Value) && Value == 0.0f);
+				}
+			}
+			Overlay->Restore();
+			PresentLoaded();
+			TestFalse(TEXT("nor after Classic drew in between"), Overlay->Replacement->bEvaluateWorldPositionOffset);
+		}
+	}
+	World->DestroyWorld(false);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FAcItemReplacementMaterialSwitchTest,
 	"Mattekar.Rendering.ItemReplacement.MaterialSwitch",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

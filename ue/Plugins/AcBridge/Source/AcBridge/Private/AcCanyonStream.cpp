@@ -77,15 +77,19 @@ UAcRegionalSceneryData* FAcCanyonStream::Realize(UAcRegionalScenerySubsystem& Ow
 	}
 	for (const TCHAR* Level : {TEXT("Off"), TEXT("Low"), TEXT("High"), TEXT("Ultra")})
 	{
-		const FString Native = FString::Printf(TEXT("/Game/Mattekar/RuntimeContent/SurfaceShaderVariants/MI_AcSurfaceTerrain_Common_%s"), Level);
-		const FString Shared = FString::Printf(TEXT("%s/Shared/MI_Terrain_%s"), CanyonRoot, Level);
-		UMaterialInterface* Original = LoadObject<UMaterialInterface>(nullptr, *Native);
-		UMaterialInterface* Variant = LoadObject<UMaterialInterface>(nullptr, *Shared);
-		if (!Original || !Variant)
+		for (const TCHAR* Family : {TEXT("Common"), TEXT("NoVolcanic")})
 		{
-			return nullptr;
+			const FString Native = FString::Printf(TEXT("/Game/Mattekar/RuntimeContent/SurfaceShaderVariants/MI_AcSurfaceTerrain_%s_%s"), Family, Level);
+			const FString Shared = FString::Printf(TEXT("%s/Shared/MI_Terrain_%s%s"), CanyonRoot,
+				FCString::Strcmp(Family, TEXT("Common")) == 0 ? TEXT("") : TEXT("NoVolcanic_"), Level);
+			UMaterialInterface* Original = LoadObject<UMaterialInterface>(nullptr, *Native);
+			UMaterialInterface* Variant = LoadObject<UMaterialInterface>(nullptr, *Shared);
+			if (!Original || !Variant)
+			{
+				return nullptr;
+			}
+			Region->TerrainVariants.Add(Original, Variant);
 		}
-		Region->TerrainVariants.Add(Original, Variant);
 	}
 	const FVector FrameOffset = FVector(Owner.GetWorld()->OriginLocation) - CanyonOriginCm;
 	auto Rock = [&](const TCHAR* Suffix)

@@ -76,6 +76,25 @@ class FAcNativeDecalChannel;
 class FAcNativeRynthLink;
 struct FAcRynthLinkAction;
 
+enum class EAcNativePlugin : uint8
+{
+	None,
+	Decal,
+	Rynth
+};
+
+/** A plugin's action the session refused, or could not take yet (busy). */
+struct FAcNativePluginRefusal
+{
+	EAcNativePlugin Plugin = EAcNativePlugin::None;
+	FString Action;
+	uint32 ItemId = 0;
+	uint32 TargetId = 0;
+	bool bBusy = false;
+	FString Reason;
+	bool operator==(const FAcNativePluginRefusal&) const = default;
+};
+
 // Tests reach the worker's private state through a specialization of this template, keyed
 // by a tag or the test class, so a new test does not edit this header.
 template <typename TagType>
@@ -131,6 +150,7 @@ public:
 	bool CopyPlayerState(uint32& InOutRevision, FAcNativePlayerState& Out) const;
 	EAcNativeGameplayResult RequestPlayerState(const FAcNativePlayerStateCommand& Command);
 	bool CopySpellbook(uint32& InOutRevision, FAcNativeSpellbook& Out) const;
+	bool FindSpellDefinition(uint32 SpellId, AcCore::FSpellBase& Out) const;
 	bool CopyBook(uint32& InOutRevision, FAcNativeBookSnapshot& Out) const;
 	bool RequestBook(FAcNativeBookCommand Command, uint32& OutRequest);
 	bool CopyAppraisals(uint32& InOutRevision, TArray<FAcNativeAppraisalRef>& Out) const;
@@ -175,7 +195,7 @@ public:
 	double GetLastAdminTargetSeconds() const;
 	bool CopyContracts(uint32& InOutRevision, FAcNativeContracts& Out) const;
 	EAcNativeGameplayResult RequestAbandonContract(uint32 ContractId);
-	void SetSelection(uint32 ObjectId);
+	void SetSelection(uint32 ObjectId, bool bFromPlugin = false);
 	void ObserveSelectionView(uint64 WorldEntrySequence, EAcNativeSelectionViewEvent Event,
 		TFunctionRef<bool(uint32)> WasDrawn);
 	EAcNativeGameplayResult RequestSelectionKey(uint32 RetailAction);
@@ -192,6 +212,7 @@ public:
 	bool IsRynthUiReady() const;
 	bool TakeRynthUi(uint32& InOutRevision, FAcNativeRynthUi& Out);
 	void SetRynthUiView(const FAcNativeRynthUiView& View);
+	void RequestRynthUiFrame();
 	void SendRynthUiInput(const std::vector<uint8_t>& Events);
 	bool TakeRynthShapes(uint32& InOutRevision, FAcRynthShapesRef& Out);
 	void SetRynthCamera(const FAcNativeRynthCamera& Camera);
@@ -263,6 +284,7 @@ private:
 	void ObserveAppraisal(AcCore::FInboundMessage& Message);
 	void SendInscription(const FAcNativeInscriptionCommand& Command);
 	void ClearInscriptionLocked();
+	void TrimRetainedAppraisalsLocked();
 	bool UseChessBoard(uint32 ObjectId);
 	void SendChess(const AcMiniGameRequest& Request);
 	void ObserveChess(const uint8* Data, size_t Size);
@@ -284,6 +306,8 @@ private:
 	AcDecal::EResult HandleDecalVendorBuy(const AcDecal::FRequest& Request, double Now);
 	bool SyncDecalVendorLocked(double Now);
 	void PruneDecalVendorBuyLocked();
+	/** Adds a plugin's lines and their quote to an order; false when the open vendor would not take it. */
+	bool FillVendorOrderLocked(TConstArrayView<FAcNativeVendorStageLine> Lines, FAcNativeVendorCommand& Order) const;
 	void StageDecalVendorSplitLocked(uint32 SourceId, uint32 ItemId, double Now);
 	AcDecal::EResult SetVendorSellLineLocked(uint32 ItemId, uint32 Quantity, uint32 SplitSlot, bool bReplace, double Now);
 	bool CanSetVendorBuyLineLocked(uint32 ItemId, int64 Quantity) const;
@@ -355,15 +379,20 @@ private:
 	void StoreKeptWindowVisibility(double Now);
 	void PostGameplayNotice(const TCHAR* Text, bool bScreen = true);
 	/** OutTarget, when given, receives the target the cast went to: 0 for an untargeted or refused cast. */
-	AcDecal::EResult SendSpellCast(uint32 SpellId, uint32 Selection, uint32* OutTarget = nullptr);
+	AcDecal::EResult SendSpellCast(uint32 SpellId, uint32 Selection, uint32* OutTarget = nullptr,
+		EAcNativePlugin Plugin = EAcNativePlugin::None);
 	/** Worker thread: a magic stance is requested and not yet sent, so the player is not in magic mode yet. */
 	bool IsMagicStancePending() const;
 	/** The player's queued cast: sent now, or held until a pending magic stance is sent. */
 	void DispatchSpellCast(const FAcNativeCastCommand& Cast, uint32 Selection);
 	void PumpHeldSpellCast();
 	void LogDecalCast(uint32 SpellId, uint32 Target, AcDecal::EResult Result);
-	/** Worker thread: counts a refused plugin inventory intent; true when it starts a run and should be shown. */
-	bool NoteDecalInventoryRefusal(const AcCore::FInventoryIntent& Intent, AcCore::EInventoryRefusal Refusal, double Now);
+	/** Worker thread: counts and logs a plugin's refused or busy action; true when it starts a run. */
+	bool NotePluginRefusal(FAcNativePluginRefusal&& Refusal, double Now);
+	void ExpirePluginRefusals(double Now);
+	void LogPluginRefusalRepeats(const FAcNativePluginRefusal& Refusal, uint32 Repeats) const;
+	/** Worker thread: whether the player is shown an item action's failure: always the player's, a plugin's refusal once a run. */
+	bool ShowInventoryFailure(const AcCore::FInventoryIntent& Intent, uint32 ResultError, const TCHAR* Reason, double Now);
 	void PumpDecalAction(double Now);
 	/**
 	 * The longest one pass waits for the socket. The Decal plugin host waits for each answer on the thread its plugins
@@ -452,7 +481,18 @@ private:
 	AcCore::RynthLink::EActionStatus RunRynthAttack(const AcCore::RynthLink::FAction& Action, double Now);
 	AcCore::RynthLink::EActionStatus RunRynthChat(const AcCore::RynthLink::FAction& Action);
 	AcCore::RynthLink::EActionStatus RunRynthSalvage(const AcCore::RynthLink::FAction& Action, double Now);
+	// Notes why Rynth's salvage was not sent, and returns the status.
+	AcCore::RynthLink::EActionStatus NoteRynthSalvageUnsent(AcCore::RynthLink::EActionStatus Status, const FString& Reason);
+	// Logs it, once per reason until a salvage goes out.
+	void LogRynthSalvageUnsent(AcCore::RynthLink::EActionStatus Status, const FString& Reason);
+	// Sends the held salvage once nothing is in its way, or answers it busy at its deadline.
+	void PumpHeldRynthSalvage(double Now);
+	// Tells Rynth that its use ended, when that use went out as something the server answers with no UseDone.
+	void FinishRynthUse();
 	AcCore::RynthLink::EActionStatus RunRynthAdvance(const AcCore::RynthLink::FAction& Action, double Now);
+	AcCore::RynthLink::EActionStatus RunRynthVendor(const AcCore::RynthLink::FAction& Action, double Now);
+	AcCore::RynthLink::EActionStatus RunRynthTradeOpen(uint32 TargetId, double Now);
+	AcCore::RynthLink::EActionStatus RunRynthTrade(const AcCore::RynthLink::FAction& Action);
 	AcCore::RynthLink::EActionStatus RunRynthInventory(const AcCore::FInventoryIntent& Intent, double Now);
 	AcCore::RynthLink::EActionStatus SendRynthCombat(uint32 ActionType, double Now);
 	// True when an outgoing use or cast is one Rynth asked for (sent inside RunRynthAction), not the player's own.
@@ -614,6 +654,8 @@ private:
 	static constexpr double InventoryResponseSeconds = 15.0;
 	// How long a late UseDone is waited for after its action timed out, before plugin casts and uses go on.
 	static constexpr double LateUseDoneSeconds = 15.0;
+	// The same for the UseDone that ACE sends right behind a refused vendor order. Short: no other server is known to send it.
+	static constexpr double RefusedOrderUseDoneSeconds = 2.0;
 	static constexpr double CraftQuestionSeconds = 30.0;
 	static constexpr uint32 AllegianceConfirmationType = 1;
 	static constexpr uint32 FellowshipConfirmationType = 4;
@@ -658,7 +700,7 @@ private:
 	};
 	TArray<FRynthCoordinateClick> QueuedRynthCoordinateClicks; // UpdateMutex
 	bool bRynthWasConnected = false;
-	bool bRynthInvalidActionLogged = false;
+	TSet<uint32> RynthInvalidActionsLogged; // action types
 	// Set while RunRynthActions runs one action, whose game actions go out synchronously: whether it sent one and, for
 	// an item action, how it ended unsent.
 	struct FRynthSend
@@ -685,6 +727,18 @@ private:
 		float Power = 0.0f;
 	};
 	TArray<FRynthCombatResult> RynthCombatResults;
+	// Rynth's salvage behind an item action, or behind the player's own salvage (#9335). At most one.
+	struct FRynthHeldSalvage
+	{
+		AcCore::RynthLink::FAction Action;
+		uint32 Id = 0;
+		bool bTracked = false;
+		double Deadline = 0.0;
+	};
+	TOptional<FRynthHeldSalvage> RynthHeldSalvage;
+	FString RynthSalvageBusyReason;
+	// Rynth's use is in flight as a move or a wield (FinishRynthUse).
+	bool bRynthAwaitsUseDone = false;
 	TOptional<uint32> RynthSentSelection;
 	// Rynth's panels, shared with the game thread under UpdateMutex.
 	struct FRynthUiShared
@@ -697,6 +751,8 @@ private:
 		FAcRynthUiFrameRef Frame;
 		FAcNativeRynthUiView View;
 		bool bViewChanged = false;
+		// Rynth is asked for a frame: a hidden view goes ahead of the shown one.
+		bool bFrameRequested = false;
 		std::vector<uint8_t> Input;
 		// The last DRAW3D of this connection (null before one, or once it is gone) and its revision.
 		FAcRynthShapesRef Shapes;
@@ -848,7 +904,7 @@ private:
 	double CharacterRestoreDeadline = 0; // transport thread
 	bool bCharacterRestoreSent = false; // transport thread
 	AcCore::FShadowState WorldState;
-	TMap<uint32, FAcNativeAppraisalRef> RetainedAppraisals; // UpdateMutex, at most 256
+	TMap<uint32, FAcNativeAppraisalRef> RetainedAppraisals; // UpdateMutex; the player's own items, and at most 256 others
 	uint32 AppraisalRevision = 1; // UpdateMutex
 	uint32 NextInscriptionSequence = 0; // UpdateMutex
 	bool bInscriptionQueued = false; // UpdateMutex
@@ -883,19 +939,15 @@ private:
 		bool bActive = false;
 	};
 	FDecalCastLogRun DecalCastLogRun; // Worker thread.
-	/** The last refused plugin inventory intent and its repeats, so a plugin retrying a vanished item (#8694) logs
-	 * and notifies as one run while every retry is still answered at once. */
-	struct FDecalRefusalRun
+	/** Refusals plugins are repeating, so one retrying a vanished item (#8694, #9333) logs and notifies as one run while
+	 * every retry is still answered at once. */
+	struct FPluginRefusalRun
 	{
-		uint32 Kind = 0;
-		uint32 ItemId = 0;
-		uint32 TargetId = 0;
-		uint32 Refusal = 0;
+		FAcNativePluginRefusal Refusal;
 		uint32 Repeats = 0;
 		double LastSeconds = 0.0;
-		bool bActive = false;
 	};
-	FDecalRefusalRun DecalRefusalRun; // Worker thread.
+	TArray<FPluginRefusalRun> PluginRefusalRuns; // Worker thread.
 	AcCore::FPlayerMovementSnapshot MovementSnapshot; // UpdateMutex, published by the transport thread.
 	struct FViewerSource
 	{
@@ -1220,6 +1272,7 @@ private:
 	// Written by the worker under UpdateMutex: the player's salvage waits until then after a plugin's (#8241).
 	double PluginSalvageHoldDeadline = 0.0;
 	uint32 UnansweredPluginSalvages = 0;
+	TSet<FString> LoggedRynthSalvageReasons; // Transport thread; emptied when a Rynth salvage is sent.
 	AcCraftingOperationResult SalvageResult{};
 	struct FPendingSalvageCombination
 	{
@@ -1264,6 +1317,7 @@ private:
 	bool bSocialRefused = false;
 	TArray<FAcNativeUiEvent> UiEvents;
 	uint32 UiEventSequence = 0;
+	mutable uint32 UiReadSequence = 0; // UpdateMutex: the newest event a reader has taken
 	// UpdateMutex (#5871): the server text that arrived while entering (the MOTD), in order, until the entry finishes;
 	// where this entry's events start; and whether the first read after it has yet to start there.
 	TArray<FAcNativeGameplayText> EntryText;

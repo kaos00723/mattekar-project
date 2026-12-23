@@ -22,7 +22,7 @@ FIXTURE_MIN_SWAP_CM = (1000.0, 2500.0, 6000.0)
 # Every kit folder under WorldArt/Dungeons is one of these. Saving a mesh enforces its
 # floors, and a harness test fails on a kit folder listed in neither.
 KIT_FLOORS = {'EarthTunnel': MIN_SWAP_CM, 'FurnishedChamber': MIN_SWAP_CM, 'TombOfTheDead': MIN_SWAP_CM,
-              'IronGrating': MIN_SWAP_CM,
+              'IronGrating': MIN_SWAP_CM, 'Mines': MIN_SWAP_CM,
               'SanctuaryEarthen': MIN_SWAP_CM, 'SanctuaryDropWatchtower': MIN_SWAP_CM,
               'OlthoiHive': MIN_SWAP_CM, 'OlthoiTunnel': MIN_SWAP_CM, 'OlthoiGallery': MIN_SWAP_CM,
              'OlthoiCeiling': MIN_SWAP_CM, 'DrudgeCitadel': MIN_SWAP_CM, 'TimberBridge': MIN_SWAP_CM,

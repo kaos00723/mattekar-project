@@ -131,6 +131,19 @@ internal static class DatFolderSlots
         }
     }
 
+    /// <summary>What an install refreshes besides dat, the folder it installs from: the other
+    /// configured folders and every server's patches. Each gets its own generated files.</summary>
+    internal static DatWorldInput[] ExtraInputs(string root, string tools,
+        IReadOnlyList<PlayerDatFolder>? configured, string dat)
+    {
+        PlayerDatFolder? previousDefault = PlayerDatFolders.Default(configured);
+        string defaultId = previousDefault?.Id ?? PlayerDatFolders.LegacyId;
+        PlayerDatFolder[] folders = [new(defaultId, previousDefault?.Name ?? "Game data", dat),
+            .. (configured ?? []).Where(folder => folder.Id != defaultId)];
+        return WorldInputs(root, tools, folders, defaultId).Distinct()
+            .Where(input => input.Overlay is not null || !SamePath(input.DatDirectory, dat)).ToArray();
+    }
+
     internal static IEnumerable<DatWorldInput> WorldInputs(string root, string tools,
         IReadOnlyList<PlayerDatFolder> folders, string defaultId)
     {

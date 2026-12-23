@@ -2,6 +2,7 @@
 
 #include "Components/ActorComponent.h"
 #include "AcAuthoredSurfaceTier.h"
+#include "Containers/Map.h"
 #include "Util/AcPresentationAssetLoad.h"
 #include "AcHoltburgPresentationComponent.generated.h"
 
@@ -20,6 +21,9 @@ enum class EAcPresentationLighting : uint8
 	/** Shallow dressing over a source that stays drawn and in Lumen as its GI proxy: the addition
 	 *  draws and casts shadows but adds no surface-cache cards or distance field (#4054). */
 	SourceProxy,
+	/** A replaced source whose own lighting geometry is wrong (an inward-facing room, whose distance field
+	 *  reads solid outside it): it leaves Lumen while replaced and Classic restores it. */
+	ReleaseSource,
 	AuthoredArchitecture
 };
 
@@ -37,8 +41,10 @@ public:
 		bool bPlacedMesh, TWeakObjectPtr<UAcHoltburgPresentationComponent>& InOutOwner);
 	/** A dungeon static that draws retail's acid sheet takes the shared pool, as a server hotspot does (#4977). */
 	static void AttachPlacedAcidPool(UStaticMeshComponent& Source, uint32 SetupId);
+	/** FirstSlotFinish belongs to this placement and follows surface quality independently of the shared mesh. */
 	static UStaticMeshComponent* AddMesh(UMeshComponent& Source, UMeshComponent& Visual, UStaticMesh* Mesh,
-		EAcPresentationLighting Lighting, FName Socket = NAME_None, const FTransform& Transform = FTransform::Identity);
+		EAcPresentationLighting Lighting, FName Socket = NAME_None, const FTransform& Transform = FTransform::Identity,
+		UMaterialInterface* FirstSlotFinish = nullptr);
 	static void AddWallTorch(UStaticMeshComponent& Source, const FTransform& Transform,
 		bool bStoneMount = false, float RangeMeters = 7.5f);
 	/** Whether AddWallTorch's meshes are prepared: without them it mounts nothing. */
@@ -73,6 +79,7 @@ public:
 	void OnComponentDestroyed(bool bDestroyingHierarchy) override;
 private:
 	friend class FAcPresentationSettleTest;
+	friend class FAcMaskedSourceShadowTest;
 	friend class FAcCourtyardPavingTest;
 	friend class FAcInlandFortressTest;
 	friend class FAcAscendingTowersTest;
@@ -150,6 +157,7 @@ private:
 	friend class FAcPresentationSurfaceSlotTest;
 	friend class FAcAuthoredSurfaceTierTest;
 	friend class FAcPresentationCameraCollisionTest;
+	friend class FAcCragstoneAnimatedSurfaceTest;
 	friend class FAcCragstoneHallCameraTest;
 	friend class FAcSharedSanctuaryExteriorTest;
 	friend class FAcEmpyreanShelterTest;
@@ -179,6 +187,8 @@ private:
 	friend class FAcTombRoomTest;
 	friend class FAcTownBannersTest;
 	friend class FAcTownNetworkScrollsTest;
+	friend class FAcBuildingPictureTest;
+	friend class FAcPalisadeTest;
 	/** Apply (Remastered World Art) or restore the presentation, then draw or hide the additions. The
 	 *  tick decides bEnabled from the rendition; owner tests call it directly, as a preview world has none. */
 	void Present(bool bEnabled);
@@ -217,6 +227,7 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<class UPointLightComponent>> Torches;
 	UPROPERTY(Transient) TObjectPtr<class UPointLightComponent> LanternLight = nullptr;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Additions;
+	UPROPERTY(Transient) TMap<TObjectPtr<UStaticMeshComponent>, TObjectPtr<UMaterialInterface>> AdditionFinishes;
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInterface>> OriginalMaterials;
 	/** What each surface slot wears: the authored material at the current surface shader tier. */
 	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInterface>> Materials;
@@ -238,6 +249,8 @@ private:
 	bool bSourceOcclusionSuppressed = false;
 	bool bSourceDistanceFieldLighting = true;
 	bool bSourceDynamicIndirectLighting = true;
+	bool bSourceShadowSuppressed = false;
+	bool bSourceDynamicShadow = true;
 	bool bSourceDungeonAmbient = false;
 	bool bSourceLightingChannel0 = true;
 	bool bSourceLightingChannel1 = false;
@@ -252,10 +265,16 @@ private:
 	mutable TArray<TWeakObjectPtr<UMaterialInterface>> ReplacedCheckMaterials;
 	mutable bool bReplacedCheckValid = false;
 	mutable bool bReplacedCheckResult = false;
+	/** Every slot that check read wears a masked-away finish: the source draws nothing at all. */
+	mutable bool bReplacedCheckMasked = false;
 	uint32 ShopSignTexture = 0;
 	UPointLightComponent* AddFixtureLight(UStaticMeshComponent& SourceMesh, const FVector& Location,
 		const FLinearColor& Color, float RangeMeters = 7.5f);
 	void Restore();
+	/** Material is one of the masks (M_hidden, M_NativeHidden, ...): masked, with an opacity mask of 0. */
+	static bool IsMaskedAway(const UMaterialInterface* Material);
+	void UpdateSourceShadow(bool bEnabled);
+	static void OnFieldShadowsChanged(class IConsoleVariable*);
 
 	/** Settle and sleep (#4568): a town owns about a thousand of these, and most only reconcile state
 	 *  that changes on discrete events (rendition, surface tier, a fade, late dressing, visibility).

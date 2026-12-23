@@ -6,6 +6,7 @@
 #include "HAL/IConsoleManager.h"
 #include "IUpscalerModularFeature.h"
 #include "Misc/AutomationTest.h"
+#include "SceneView.h"
 #include "SceneViewExtensionContext.h"
 #include "ShowFlags.h"
 
@@ -53,6 +54,36 @@ bool FAcUpscalerDebugViewGuardShowFlagTest::RunTest(const FString&)
 		TestEqual(FString::Printf(TEXT("%s restored"), Name), AcUpscalerDebugViewGuard::RequiresSpatialUpscale(Restored),
 			AcUpscalerDebugViewGuard::RequiresSpatialUpscale(Before));
 	}
+	return true;
+}
+
+// FSR attaches to a view that asks for TemporalUpscale (#9245), so a debug view must stop asking.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FAcUpscalerDebugViewGuardFallbackTest,
+	"Mattekar.Upscaler.DebugViewGuard.SpatialFallback",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcUpscalerDebugViewGuardFallbackTest::RunTest(const FString&)
+{
+	const auto MethodAfterGuard = [](bool bVisualizeBuffer, EPrimaryScreenPercentageMethod Method)
+	{
+		FEngineShowFlags ShowFlags(ESFIM_Game);
+		ShowFlags.SetVisualizeBuffer(bVisualizeBuffer);
+		const FSceneViewFamily ViewFamily(FSceneViewFamily::ConstructionValues(nullptr, nullptr, ShowFlags).SetTime(FGameTime()));
+		FSceneViewInitOptions Options;
+		Options.ViewFamily = &ViewFamily;
+		Options.SetViewRectangle(FIntRect(0, 0, 64, 64));
+		Options.ViewRotationMatrix = FMatrix::Identity;
+		Options.ProjectionMatrix = FReversedZPerspectiveMatrix(UE_HALF_PI * 0.5f, 1.0f, 1.0f, 10.0f);
+		FSceneView View(Options);
+		View.PrimaryScreenPercentageMethod = Method;
+		AcUpscalerDebugViewGuard::ApplySpatialFallback(ViewFamily, View);
+		return View.PrimaryScreenPercentageMethod;
+	};
+	using EMethod = EPrimaryScreenPercentageMethod;
+	TestTrue(TEXT("a buffer view upscales spatially"), MethodAfterGuard(true, EMethod::TemporalUpscale) == EMethod::SpatialUpscale);
+	TestTrue(TEXT("an ordinary view keeps the temporal upscaler"), MethodAfterGuard(false, EMethod::TemporalUpscale) == EMethod::TemporalUpscale);
+	TestTrue(TEXT("a raw buffer view stays raw"), MethodAfterGuard(true, EMethod::RawOutput) == EMethod::RawOutput);
 	return true;
 }
 

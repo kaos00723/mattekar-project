@@ -60,6 +60,8 @@ struct FAcCreaturePilotPayloadRead
 {
 	FAcCreaturePilotAuthored Authored;
 	FAcCreaturePilotMaterialMaps Maps;
+	/** The drawn mesh's levels, once Prepare has filled them; Build takes them. */
+	TSharedPtr<FAcRuntimeSkeletalPrepared> Mesh;
 	float Translucency = 0.0f;
 	float FurSwayCm = 0.0f;
 	float MarkingGlow = 0.0f;
@@ -105,7 +107,11 @@ namespace AcCreaturePilotPayload
 	/** Any thread: the meshes from the authored sources (mesh.json, lod<N>/mesh.json, lods.json, bones.json), parsed and
 	 *  cut at their seams: what the mesh bake writes to mesh.bin. */
 	bool ReadMeshSource(const FString& Directory, FAcCreaturePilotBakedMesh& Out, FString& OutError);
-	/** Game thread: the material, its textures and the runtime skeletal mesh over Read. Null with OutError on failure. */
+	/** Any thread: does the part of Build whose cost grows with the payload (the maps' texture data and the mesh's render
+	 *  buffers), so Build only makes the engine objects (#9362). Once per read. False with OutError on failure. */
+	bool Prepare(FAcCreaturePilotPayloadRead& Read, FString& OutError);
+	/** Game thread: the material, its textures and the runtime skeletal mesh over Read, preparing it first if Prepare has
+	 *  not run. Null with OutError on failure. */
 	USkeletalMesh* Build(FAcCreaturePilotPayloadRead& Read, FString& OutError);
 }
 

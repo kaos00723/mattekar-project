@@ -93,4 +93,21 @@ bool FAcWinterCapResolveAffinityTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterCapWallLoadTest,
+	"Mattekar.Seasons.WinterCaps.WallLoad",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWinterCapWallLoadTest::RunTest(const FString&)
+{
+	// A camp's wall ring on the edge of moss, which takes no snow: the snow begins at 144 m east.
+	const auto Cover = [](const FVector& At) { return At.X >= 144.0 ? 0.8f : 0.0f; };
+	TestEqual(TEXT("a section centred on the bare side reaches the snow"),
+		AcWinterCap::WallLoad(Cover, FVector(132.0, 108.0, 120.0)), 0.8f);
+	TestEqual(TEXT("as its neighbour on the snowy side does"),
+		AcWinterCap::WallLoad(Cover, FVector(156.0, 108.0, 120.0)), 0.8f);
+	TestEqual(TEXT("a wall away from the snow stays bare"),
+		AcWinterCap::WallLoad(Cover, FVector(60.0, 108.0, 120.0)), 0.0f);
+	return true;
+}
+
 #endif

@@ -46,12 +46,13 @@ void UAcSpringDawnAudio::LoadPhrases()
 	}
 	if (Pending.IsValid() && Pending.IsReady())
 	{
-		for (const AcPreparedSounds::FSound& Sound : Pending.Consume())
+		TArray<AcPreparedSounds::FSound> Sounds = Pending.Consume();
+		for (AcPreparedSounds::FSound& Sound : Sounds)
 		{
 			if (Sound.Role == TEXT("dawn"))
 			{
 				UAcRuntimeSoundWave* Wave = NewObject<UAcRuntimeSoundWave>(this);
-				Wave->InitializeFromRuntimeData(Sound.Data);
+				Wave->InitializeFromRuntimeData(MoveTemp(Sound.Data));
 				Phrases.Add(Wave);
 			}
 		}

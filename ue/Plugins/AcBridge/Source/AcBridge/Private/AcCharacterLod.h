@@ -61,6 +61,13 @@ namespace AcCharacterLod
 	USkeletalMesh* BuildMesh(const FAcRuntimeSkeletalMeshData& Detail, TConstArrayView<FAcRuntimeSkeletalMeshData> Coarser,
 		const FAcCharacterLodRule& Rule, TConstArrayView<UMaterialInterface*> Materials, USkeleton* Skeleton, FString& OutError);
 
+	/** Any thread: the levels of BuildMesh, checked and with their render buffers filled. Null with OutError when refused. */
+	TSharedPtr<FAcRuntimeSkeletalPrepared> PrepareMesh(const FAcRuntimeSkeletalMeshData& Detail,
+		TConstArrayView<FAcRuntimeSkeletalMeshData> Coarser, const FAcCharacterLodRule& Rule, FString& OutError);
+	/** Game thread: BuildMesh's mesh from what PrepareMesh filled for the same Detail (its buffers are taken). */
+	USkeletalMesh* BuildPreparedMesh(const FAcRuntimeSkeletalMeshData& Detail, FAcRuntimeSkeletalPrepared& Prepared,
+		TConstArrayView<UMaterialInterface*> Materials, USkeleton* Skeleton, FString& OutError);
+
 	/** Read lods.json for a payload with Levels coarser levels: its format, a positive radius and one positive,
 	 *  non-increasing minimum screen size per level. */
 	bool ReadRule(const FString& Json, int32 Levels, FAcCharacterLodRule& OutRule, FString& OutError);

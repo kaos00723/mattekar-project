@@ -38,6 +38,7 @@ public class AcBridgeEditor : ModuleRules
 			"Kismet",          // UKismetSystemLibrary::RaiseScriptError
 			"Json",             // stack-toolbar status returned by editor_stack_control.py
 			"LevelEditor",      // Tools menu integration
+			"MainFrame",        // main window title and placement (AcEditorWindowPlacement)
 			"Slate",
 			"SlateCore",
 			"WebBrowser",       // ADR 0023 P0 known Custom-slot claimant proof

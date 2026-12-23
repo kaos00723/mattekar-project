@@ -4,10 +4,13 @@
 #include "AcCore/AcRynthLink.h"
 #include "AcNativeDecalChannel.h"
 #include "AcNativeSession.h"
+#include "Logging/LogMacros.h"
 #include "Misc/ScopeLock.h"
 
 #include <algorithm>
 #include <limits>
+
+DEFINE_LOG_CATEGORY_STATIC(LogAcNativeSalvage, Log, All);
 
 static constexpr uint32 Retained = 0x01000000u;
 static constexpr uint32 SalvageBagItemType = 0x40000000u;
@@ -175,7 +178,7 @@ EAcNativeGameplayResult FAcNativeSessionWorker::RequestSalvage(const FAcNativeSa
 
 void FAcNativeSessionWorker::SubmitDecalSalvage()
 {
-	FScopeLock Lock(&UpdateMutex);
+	const FAcNativePluginCommandScope PluginCommands(UpdateMutex, GameplayCommands);
 	QueueSalvageLocked({0, SalvageGeneration});
 }
 
@@ -201,7 +204,8 @@ EAcNativeGameplayResult FAcNativeSessionWorker::QueueSalvageLocked(const FAcNati
 // A plugin's salvage that was sent does not hold the panel (#8241). Retail Decal sends every Salvage press at once,
 // and VTank presses it again until the item is gone. Stock ACE may never answer: it sends no result when it skips
 // every item, and a bag combine that overflows 100 units never matches the combination tracker. The player's own
-// request (a nonzero id) waits for its answer, and Rynth's salvage action answers Busy while any is in flight.
+// request (a nonzero id) waits for its answer. Rynth's salvage goes out at once too: held behind an unanswered one, each
+// batch after a bag combine was Busy for a minute, which Rynth takes for a server that never replies (#9323).
 // The result carries no request id, so the player's salvage also waits out any plugin salvage still unanswered.
 bool FAcNativeSessionWorker::IsSalvageHeldLocked(bool bPlugin) const
 {
@@ -241,15 +245,28 @@ AcCore::RynthLink::EActionStatus FAcNativeSessionWorker::RunRynthSalvage(
 	std::optional<AcCore::FCreateTinkeringTool> Request;
 	{
 		FScopeLock Lock(&UpdateMutex);
-		if (IsSalvageHeldLocked(false) || IsInventoryBusyLocked())
+		if (IsSalvageHeldLocked(true))
 		{
-			return EActionStatus::Busy;
+			return NoteRynthSalvageUnsent(EActionStatus::Busy, SalvageRequest.GetValue()
+				? TEXT("the player's salvage waits for its answer") : TEXT("a plugin's salvage is not sent yet"));
+		}
+		if (IsInventoryBusyLocked())
+		{
+			return NoteRynthSalvageUnsent(EActionStatus::Busy,
+				FString::Printf(TEXT("an item action is in progress (type 0x%04X)"), static_cast<uint32>(PendingInventory.Type)));
 		}
 		const AcCore::FPublicWeenieDesc* Tool = FindDescription(WorldState, Action.Object);
-		if (!Tool || !(Tool->ItemType & AcCore::SalvageToolItemType) || !WorldState.IsItemOwned(Action.Object) ||
-			!Salvage.GetStagedItems().empty() || Action.Items.empty())
+		if (!Tool || !(Tool->ItemType & AcCore::SalvageToolItemType) || !WorldState.IsItemOwned(Action.Object))
 		{
-			return EActionStatus::Refused;
+			return NoteRynthSalvageUnsent(EActionStatus::Refused, TEXT("the tool is not an Ust the player owns"));
+		}
+		if (!Salvage.GetStagedItems().empty())
+		{
+			return NoteRynthSalvageUnsent(EActionStatus::Refused, TEXT("the player has items in the salvage panel"));
+		}
+		if (Action.Items.empty())
+		{
+			return NoteRynthSalvageUnsent(EActionStatus::Refused, TEXT("it names no items"));
 		}
 
 		const bool bMatchingPanel = SalvageTool == Action.Object;
@@ -259,17 +276,52 @@ AcCore::RynthLink::EActionStatus FAcNativeSessionWorker::RunRynthSalvage(
 		Candidate.Open(Action.Object);
 		for (const uint32 ItemId : Action.Items)
 		{
-			if (HasSalvageContents(ItemId, Items) ||
-				Candidate.Stage(ItemId, Items, bAllowMultiple) != AcCore::ESalvageRefusal::None)
+			const bool bHasContents = HasSalvageContents(ItemId, Items);
+			const AcCore::ESalvageRefusal Refusal = bHasContents ? AcCore::ESalvageRefusal::None
+				: Candidate.Stage(ItemId, Items, bAllowMultiple);
+			if (bHasContents || Refusal != AcCore::ESalvageRefusal::None)
 			{
-				return EActionStatus::Refused;
+				const AcCore::FPublicWeenieDesc* Item = FindDescription(WorldState, ItemId);
+				return NoteRynthSalvageUnsent(EActionStatus::Refused, FString::Printf(TEXT("%s (0x%08X): %s"),
+					Item ? UTF8_TO_TCHAR(Item->Name.Text.c_str()) : TEXT("an unknown item"), ItemId,
+					bHasContents ? TEXT("It has items inside.") : SalvageRefusalText(Refusal)));
 			}
 		}
 		// The panel submits in reverse slot order. A direct request preserves Rynth's wire order.
 		Request = bMatchingPanel ? Candidate.TakeRequest() : AcCore::FCreateTinkeringTool{Action.Object, Action.Items};
 		SalvageRequest = 0;
 	}
-	return SendSalvageRequest(Request, 0, Now) ? EActionStatus::Accepted : EActionStatus::Refused;
+	if (!SendSalvageRequest(Request, 0, Now))
+	{
+		return NoteRynthSalvageUnsent(EActionStatus::Refused, TEXT("the connection could not send it"));
+	}
+	LoggedRynthSalvageReasons.Reset();
+	return EActionStatus::Accepted;
+}
+
+AcCore::RynthLink::EActionStatus FAcNativeSessionWorker::NoteRynthSalvageUnsent(
+	AcCore::RynthLink::EActionStatus Status, const FString& Reason)
+{
+	if (Status == AcCore::RynthLink::EActionStatus::Busy)
+	{
+		// Held and tried again (PumpHeldRynthSalvage): logged only if it never goes.
+		RynthSalvageBusyReason = Reason;
+		return Status;
+	}
+	LogRynthSalvageUnsent(Status, Reason);
+	return Status;
+}
+
+void FAcNativeSessionWorker::LogRynthSalvageUnsent(AcCore::RynthLink::EActionStatus Status, const FString& Reason)
+{
+	// A plugin retries every few seconds: each reason once, until a salvage goes out.
+	bool bLogged = false;
+	LoggedRynthSalvageReasons.Add(Reason, &bLogged);
+	if (!bLogged)
+	{
+		UE_LOG(LogAcNativeSalvage, Log, TEXT("RynthLink: salvage %s: %s"),
+			Status == AcCore::RynthLink::EActionStatus::Busy ? TEXT("busy") : TEXT("refused"), *Reason);
+	}
 }
 
 bool FAcNativeSessionWorker::SendSalvageRequest(const std::optional<AcCore::FCreateTinkeringTool>& Request,
@@ -286,8 +338,9 @@ bool FAcNativeSessionWorker::SendSalvageRequest(const std::optional<AcCore::FCre
 	{
 		bAwaitingSalvageResult = true;
 		SalvageDeadline = Now + InventoryResponseSeconds;
-		if (!RequestId)
+		if (!RequestId && !SalvageCombination.IsSet())
 		{
+			// A bag combine is answered with its new bags alone (ExpireSalvage), so no result of it can come late.
 			// An answer ends this hold only when no other plugin salvage can still be answered.
 			FScopeLock Lock(&UpdateMutex);
 			PluginSalvageHoldDeadline = Now + PluginSalvageReleaseSeconds;
@@ -394,13 +447,13 @@ void FAcNativeSessionWorker::ObserveSalvage(const AcCore::FInboundMessage& Messa
 			Line.ChatType = 0;
 			AppendUiEvent({MoveTemp(Line)});
 		}
-		if (bAwaitingSalvageResult)
+		// With an item batch unanswered too, the result is that earlier batch's: the pending combine still waits for its bags.
+		// The server answers in order, so a batch sent after a combine is answered once the combine is done.
+		const bool bEarlierBatch = SalvageCombination.IsSet() && UnansweredPluginSalvages != 0;
+		NotePluginSalvageAnsweredLocked();
+		if (bAwaitingSalvageResult && !bEarlierBatch)
 		{
 			CompleteSalvageLocked(Result);
-		}
-		else
-		{
-			NotePluginSalvageAnsweredLocked();
 		}
 	}
 	else if (bAwaitingSalvageResult && SalvageCombination.IsSet() && (Message.Type.Opcode == AcCore::CreateObjectMessageType ||
@@ -413,6 +466,8 @@ void FAcNativeSessionWorker::ObserveSalvage(const AcCore::FInboundMessage& Messa
 
 void FAcNativeSessionWorker::TrackSalvageCombinationLocked(const AcCore::FCreateTinkeringTool& Request)
 {
+	// A plugin's salvage may follow one still unanswered: its inventory changes are not this request's.
+	SalvageCombination.Reset();
 	if (Request.Items.size() < 2u)
 	{
 		return;
@@ -506,7 +561,6 @@ void FAcNativeSessionWorker::ObserveSalvageCombinationLocked(const AcCore::FInbo
 
 void FAcNativeSessionWorker::CompleteSalvageLocked(const AcCore::FSalvageResult& Result)
 {
-	NotePluginSalvageAnsweredLocked();
 	const uint64 RequestId = SalvageRequest.Get(0);
 	SalvageRequest.Reset();
 	SalvageDeadline = 0.0;
@@ -554,6 +608,8 @@ void FAcNativeSessionWorker::ExpireSalvage(double Now)
 	FScopeLock Lock(&UpdateMutex);
 	SalvageDeadline = 0.0;
 	const uint64 RequestId = SalvageRequest.Get(0);
+	UE_LOG(LogAcNativeSalvage, Log, TEXT("%s was sent, but no server message within %.0f s matched it."),
+		RequestId ? TEXT("The player's salvage") : TEXT("A plugin's salvage"), InventoryResponseSeconds);
 	// A plugin's salvage has no result to report, and the server may never answer it (#8241): release the panel
 	// rather than refuse the next salvage for the rest of the session. The player's still waits out the hold.
 	// A bag combine is never answered with a result, only with the new bags, and none come when the player cannot
@@ -602,14 +658,16 @@ bool FAcNativeSessionWorker::PlanTargetedInventoryUse(const AcCore::FInventoryIn
 	}
 	if (std::holds_alternative<AcCore::ECraftTargetRefusal>(Decision))
 	{
-		FinishInventory(AC_INVENTORY_OPERATION_FAILED, AC_INVENTORY_ERROR_NATIVE_REJECTED, 0,
-			TEXT("You cannot use that item on this target."));
+		const TCHAR* Reason = TEXT("You cannot use that item on this target.");
+		const bool bShow = ShowInventoryFailure(Intent, AC_INVENTORY_ERROR_NATIVE_REJECTED, Reason, Now);
+		FinishInventory(AC_INVENTORY_OPERATION_FAILED, AC_INVENTORY_ERROR_NATIVE_REJECTED, 0, bShow ? Reason : nullptr);
 		return false;
 	}
 	if (CraftingPrompt.bActive)
 	{
-		FinishInventory(AC_INVENTORY_OPERATION_FAILED, AC_INVENTORY_ERROR_NATIVE_NOT_READY, 0,
-			TEXT("Answer the pending crafting question first."));
+		const TCHAR* Reason = TEXT("Answer the pending crafting question first.");
+		const bool bShow = ShowInventoryFailure(Intent, AC_INVENTORY_ERROR_NATIVE_NOT_READY, Reason, Now);
+		FinishInventory(AC_INVENTORY_OPERATION_FAILED, AC_INVENTORY_ERROR_NATIVE_NOT_READY, 0, bShow ? Reason : nullptr);
 		return false;
 	}
 	AcCore::FLocalCraftConfirmation* Prompt = std::get_if<AcCore::FLocalCraftConfirmation>(&Decision);

@@ -1,0 +1,262 @@
+#include "AcHoldAssetPacer.h"
+
+#include "AcHoldPacing.h"
+#include "Engine/StaticMesh.h"
+#include "HAL/IConsoleManager.h"
+#include "HAL/PlatformProperties.h"
+#include "HAL/PlatformTime.h"
+#include "Math/UnrealMathUtility.h"
+#include "Misc/ScopeLock.h"
+#include "RenderingThread.h"
+#include "StaticMeshResources.h"
+#include "UObject/UObjectArray.h"
+#include "UObject/UObjectGlobals.h"
+
+// One step of loading. A finished mesh costs the game thread about 0.04 ms, so a step brings in a few,
+// which is how far a frame may overrun its allowance.
+static constexpr double StepSeconds = 0.0001;
+// What the engine's own slice, which runs before any domain ticks, may still do in a hold.
+static constexpr float HeldEngineSliceMs = 0.05f;
+// However dear uploads are, a hold must end: this takes a big dungeon's 1.2 GB in at most 150 frames. It only
+// overrides the time budget above 3 ms a megabyte, several times the cost on the slowest machine measured.
+static constexpr double MinimumMegabytesPerFrame = 8.0;
+// The first big batch of a hold can cost several times what the last one did (new GPU heaps), so the
+// allowance stays bounded however cheap uploads have measured.
+static constexpr double MaximumMegabytesPerFrame = 48.0;
+// Every mesh has a cost of its own besides its bytes, about that of half a megabyte.
+static constexpr double MegabytesPerMesh = 0.5;
+
+static TAutoConsoleVariable<int32> CVarHoldPaceUploads(TEXT("ac.hold.PaceUploads"), 1,
+	TEXT("Spread a destination's mesh uploads over the frames of its loading hold ")
+	TEXT("(1 = on, 0 = as fast as the loader finishes them, for comparison)."));
+
+static IConsoleVariable* LoadingSliceVariable()
+{
+	static IConsoleVariable* const Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("s.AsyncLoadingTimeLimit"));
+	return Variable;
+}
+
+static double GetUploadMegabytes(const UStaticMesh& Mesh)
+{
+	int64 Bytes = 0;
+	if (const FStaticMeshRenderData* const RenderData = Mesh.GetRenderData())
+	{
+		for (const FStaticMeshLODResources& Lod : RenderData->LODResources)
+		{
+			Bytes += Lod.BuffersSize;
+		}
+	}
+	return MegabytesPerMesh + static_cast<double>(Bytes) / 1.0e6;
+}
+
+// Adds up the static meshes whose uploads have been handed to the render thread. UStaticMesh::PostLoad does
+// that, well before the mesh's package finishes and object iterators show it, so this notes each mesh as
+// the loader creates it (on any thread) and looks for the end of its PostLoad.
+class FAcMeshArrivals final : public FUObjectArray::FUObjectCreateListener, public FUObjectArray::FUObjectDeleteListener
+{
+public:
+	FAcMeshArrivals()
+	{
+		// Deletions first (and last in StopListening), so every mesh noted here is also removed.
+		GUObjectArray.AddUObjectDeleteListener(this);
+		GUObjectArray.AddUObjectCreateListener(this);
+	}
+
+	~FAcMeshArrivals()
+	{
+		StopListening();
+	}
+
+	void NotifyUObjectCreated(const UObjectBase* Object, int32 Index) override
+	{
+		if (Object->GetClass() == UStaticMesh::StaticClass())
+		{
+			FScopeLock Lock(&PendingLock);
+			Pending.Add(Index, Object);
+		}
+	}
+
+	// A failed load destroys its objects on the loading thread. Waiting here for the lock keeps a mesh alive
+	// while TakeArrivedMegabytes reads it.
+	void NotifyUObjectDeleted(const UObjectBase* Object, int32 Index) override
+	{
+		FScopeLock Lock(&PendingLock);
+		Pending.Remove(Index);
+	}
+
+	void OnUObjectArrayShutdown() override
+	{
+		StopListening();
+	}
+
+	/** Game thread: the upload size of the meshes that have gone through PostLoad since the last call. */
+	double TakeArrivedMegabytes()
+	{
+		FScopeLock Lock(&PendingLock);
+		double Megabytes = 0.0;
+		for (TMap<int32, const UObjectBase*>::TIterator Mesh = Pending.CreateIterator(); Mesh; ++Mesh)
+		{
+			// A mesh a failed load destroys never gets past these flags, so its render data is not read.
+			if ((Mesh.Value()->GetFlags() & (RF_NeedLoad | RF_NeedPostLoad)) == 0)
+			{
+				Megabytes += GetUploadMegabytes(*static_cast<const UStaticMesh*>(Mesh.Value()));
+				Mesh.RemoveCurrent();
+			}
+		}
+		return Megabytes;
+	}
+
+private:
+	void StopListening()
+	{
+		if (bListening)
+		{
+			GUObjectArray.RemoveUObjectCreateListener(this);
+			GUObjectArray.RemoveUObjectDeleteListener(this);
+			bListening = false;
+		}
+	}
+
+	FCriticalSection PendingLock;
+	/** By index in the object array. */
+	TMap<int32, const UObjectBase*> Pending;
+	bool bListening = true;
+};
+
+FAcHoldAssetPacer::FAcHoldAssetPacer()
+	: FAcHoldAssetPacer(FPlatformProperties::RequiresCookedData())
+{
+}
+
+FAcHoldAssetPacer::FAcHoldAssetPacer(bool bInPaceUploads)
+	: bPaceUploads(bInPaceUploads)
+{
+}
+
+FAcHoldAssetPacer::~FAcHoldAssetPacer()
+{
+	ReturnLoadingSlice();
+}
+
+double FAcHoldAssetPacer::GetMegabytesPerFrame(double SecondsPerMegabyte, double BudgetScale)
+{
+	// A Frame Rate Limit leaves most of a frame idle: three quarters of its period may go to uploads.
+	const double Budget = FMath::Max(UploadBudgetSeconds, 0.75 * BudgetScale / AcHoldPacing::ReferenceFramesPerSecond);
+	return FMath::Clamp(Budget / FMath::Max(SecondsPerMegabyte, UE_DOUBLE_SMALL_NUMBER), MinimumMegabytesPerFrame,
+		MaximumMegabytesPerFrame * FMath::Max(1.0, BudgetScale));
+}
+
+void FAcHoldAssetPacer::TakeOverLoadingSlice()
+{
+	IConsoleVariable* const Variable = LoadingSliceVariable();
+	if (EngineSliceMs >= 0.0f || !Variable)
+	{
+		return;
+	}
+	EngineSliceMs = FMath::Max(0.0f, Variable->GetFloat());
+	Variable->SetWithCurrentPriority(HeldEngineSliceMs);
+	MeshArrivals = MakeUnique<FAcMeshArrivals>();
+	SecondsPerMegabyte = InitialSecondsPerMegabyte;
+}
+
+void FAcHoldAssetPacer::ReturnLoadingSlice()
+{
+	if (EngineSliceMs < 0.0f)
+	{
+		return;
+	}
+	if (IConsoleVariable* const Variable = LoadingSliceVariable())
+	{
+		Variable->SetWithCurrentPriority(EngineSliceMs);
+	}
+	EngineSliceMs = -1.0f;
+	MeshArrivals.Reset();
+}
+
+void FAcHoldAssetPacer::MeasureUploads()
+{
+	double Megabytes = 0.0;
+	double Seconds = 0.0;
+	{
+		FScopeLock Lock(&Uploads->Lock);
+		Swap(Megabytes, Uploads->Megabytes);
+		Swap(Seconds, Uploads->Seconds);
+	}
+	if (Megabytes > 0.0)
+	{
+		// Follow a dearer batch at once and a cheaper one slowly.
+		const double Measured = Seconds / Megabytes;
+		SecondsPerMegabyte = Measured > SecondsPerMegabyte ? Measured : FMath::Lerp(SecondsPerMegabyte, Measured, 0.25);
+	}
+}
+
+void FAcHoldAssetPacer::LoadRestOfScaledSlice(double BudgetScale)
+{
+	const IConsoleVariable* const Variable = LoadingSliceVariable();
+	const double ExtraSeconds = Variable ? FMath::Max(0.0f, Variable->GetFloat()) / 1000.0 * (BudgetScale - 1.0) : 0.0;
+	if (ExtraSeconds > 0.0 && IsAsyncLoading())
+	{
+		ProcessAsyncLoading(true, false, ExtraSeconds);
+	}
+}
+
+bool FAcHoldAssetPacer::PacesUploads() const
+{
+	return bPaceUploads && CVarHoldPaceUploads.GetValueOnGameThread() != 0;
+}
+
+void FAcHoldAssetPacer::BeginHold()
+{
+	if (PacesUploads())
+	{
+		TakeOverLoadingSlice();
+	}
+}
+
+void FAcHoldAssetPacer::Tick(bool bHolding, double BudgetScale)
+{
+	if (!bHolding)
+	{
+		ReturnLoadingSlice();
+		return;
+	}
+	if (!PacesUploads())
+	{
+		ReturnLoadingSlice();
+		LoadRestOfScaledSlice(BudgetScale);
+		return;
+	}
+	TakeOverLoadingSlice();
+	MeasureUploads();
+	if (EngineSliceMs < 0.0f || !IsAsyncLoading())
+	{
+		return;
+	}
+	const double Deadline = FPlatformTime::Seconds() + AcHoldPacing::ScaleSeconds(EngineSliceMs / 1000.0, BudgetScale);
+	// What the engine's own sliver of loading finished has used some of this frame's allowance.
+	double MegabytesLeft = GetMegabytesPerFrame(SecondsPerMegabyte, BudgetScale) - MeshArrivals->TakeArrivedMegabytes();
+	while (MegabytesLeft > 0.0 && FPlatformTime::Seconds() < Deadline)
+	{
+		TSharedRef<double, ESPMode::ThreadSafe> Start = MakeShared<double, ESPMode::ThreadSafe>(0.0);
+		ENQUEUE_RENDER_COMMAND(AcHoldUploadsBegin)([Start](FRHICommandListImmediate&)
+		{
+			*Start = FPlatformTime::Seconds();
+		});
+		const EAsyncPackageState::Type State = ProcessAsyncLoading(true, false, StepSeconds);
+		const double Megabytes = MeshArrivals->TakeArrivedMegabytes();
+		if (Megabytes > 0.0)
+		{
+			ENQUEUE_RENDER_COMMAND(AcHoldUploadsEnd)([Start, Megabytes, Uploads = Uploads](FRHICommandListImmediate&)
+			{
+				FScopeLock Lock(&Uploads->Lock);
+				Uploads->Seconds += FPlatformTime::Seconds() - *Start;
+				Uploads->Megabytes += Megabytes;
+			});
+		}
+		MegabytesLeft -= Megabytes;
+		if (State == EAsyncPackageState::Complete)
+		{
+			break;
+		}
+	}
+}

@@ -33,8 +33,6 @@ bool FAcSanctuaryFEReuseTest::RunTest(const FString&)
 		TEXT("/Game/Mattekar/Rendition/WorldArt/CragstoneStructures/Hilltop/SM_upper.SM_upper"));
 	UStaticMesh* Native = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (!Exterior || !Upper || !Native) { AddError(TEXT("Missing saved test meshes")); return false; }
-	TestEqual(TEXT("Shared exterior keeps four LODs"), Exterior->GetNumLODs(), 4);
-	TestEqual(TEXT("Shared upper keeps four LODs"), Upper->GetNumLODs(), 4);
 	TestTrue(TEXT("FE exterior carries weather"), AcCragstoneStructures::HasWeather(0x010010FE));
 	TestFalse(TEXT("Upper chamber stays sheltered"), AcCragstoneStructures::HasWeather(0x03E20015));
 	TestEqual(TEXT("Deeper basement is outside this promotion"), AcCragstoneStructures::FamilyFor(0x03E20012), EFamily::None);

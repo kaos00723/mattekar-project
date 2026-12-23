@@ -1,4 +1,5 @@
 #include "AcChatLogFile.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -41,7 +42,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcChatLogFileCommandTest, "Mattekar.UI.Chat.Lo
 bool FAcChatLogFileCommandTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	const FString Folder = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("ChatLogFile"),
+	const FString Folder = FPaths::Combine(AcTestScratch::Dir(), TEXT("ChatLogFile"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	IFileManager::Get().MakeDirectory(*Folder, true);
 	UAcUiModel* Model = NewObject<UAcUiModel>();
@@ -105,7 +106,7 @@ bool FAcChatLogFileCommandTest::RunTest(const FString& Parameters)
 
 #if PLATFORM_WINDOWS
 	// A junction inside the AC folder that leads out of it: its real place is checked, so nothing is written there.
-	const FString Outside = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::AutomationTransientDir(),
+	const FString Outside = FPaths::ConvertRelativePathToFull(FPaths::Combine(AcTestScratch::Dir(),
 		TEXT("ChatLogFileOutside"), FGuid::NewGuid().ToString(EGuidFormats::Digits)));
 	IFileManager::Get().MakeDirectory(*Outside, true);
 	const FString Junction = FPaths::ConvertRelativePathToFull(FPaths::Combine(Folder, TEXT("away")));

@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AcRuntimeSound.h"
+#include "AcTestScratch.h"
 #include "AcWeatherSoundBank.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
@@ -67,7 +68,7 @@ bool FAcWeatherSoundBankTest::RunTest(const FString&)
 		AddError(Error);
 	}
 
-	const FString Directory = FPaths::AutomationTransientDir() / TEXT("AcWeatherSoundBank");
+	const FString Directory = AcTestScratch::Dir() / TEXT("AcWeatherSoundBank");
 	IFileManager::Get().DeleteDirectory(*Directory, false, true);
 	// Every fixture write is checked, so a rejection below can only come from the manifest itself.
 	TestTrue(TEXT("The fixture directory exists"), IFileManager::Get().MakeDirectory(*Directory, true));

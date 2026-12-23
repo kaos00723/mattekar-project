@@ -58,7 +58,8 @@ def build_materials():
     stay dry; the alembic is translucent."""
     importlib.reload(canvas_pavilion_material)
     candidate = canvas_pavilion_material.material(SOURCE / 'pavilion.hlsl')
-    weather.compose_exterior(candidate, {'response': weather.PLASTER})
+    weather.compose_exterior(candidate, {'response': weather.PLASTER, 'allow_snow': True,
+                                         'snow_override_weight': canvas_pavilion_material.lit_paper(candidate)})
     errors = unreal.AcHoltburgPreviewLibrary.verify_material_shader_maps(candidate)
     if errors:
         raise RuntimeError('Pavilion finish: ' + '; '.join(errors))
@@ -96,6 +97,9 @@ def build():
         mesh.set_editor_property('positive_bounds_extension', unreal.Vector(extension, extension, extension))
         mesh.set_editor_property('negative_bounds_extension', unreal.Vector(extension, extension, extension))
         mesh.set_editor_property('generate_mesh_distance_field', name in SHELLS)
+        # Winter snow reads the model's own shape only from a mesh that keeps CPU access. Without it the slab is cut
+        # to the wider original lantern and hangs in the air (#9199).
+        mesh.set_editor_property('allow_cpu_access', name == 'pavilion_lantern')
         for level, geometry in enumerate(part['lods'], 1):
             scratch_path = ROOT + 'SM_ImportLOD'
             scratch = create_mesh(geometry, part_finish, scratch_path)

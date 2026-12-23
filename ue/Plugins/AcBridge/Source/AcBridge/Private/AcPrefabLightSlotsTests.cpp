@@ -462,6 +462,83 @@ bool FAcPrefabLightSlotCoversChandelierTest::RunTest(const FString&)
 		TEXT(" \"setup\": \"0x02000081\", \"location\": [0, 0, 0], \"covers_chandelier_cm\": -1}]}]}]}"), Error));
 	return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMineLanternTest, "Mattekar.Lighting.PrefabLightSlots.MineLantern",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcMineLanternTest::RunTest(const FString&)
+{
+	FAcLightRoom Room;
+	Room.Minimum = 1;
+	Room.bRetailLightsFirst = true;
+	FJsonObject Mount;
+	Mount.SetStringField(TEXT("id"), TEXT("left"));
+	Mount.SetStringField(TEXT("kind"), TEXT("mine_lantern"));
+	FString Error;
+	FAcLightSlot Left;
+	if (!TestTrue(TEXT("Read lantern"), AcPrefabLightSlots::ReadSlot(Mount, Left, Error, false))) { return false; }
+	FAcLightSlot WorkLight;
+	Mount.SetStringField(TEXT("kind"), TEXT("mine_bracket"));
+	if (!TestTrue(TEXT("Read bracket"), AcPrefabLightSlots::ReadSlot(Mount, WorkLight, Error, false))) { return false; }
+	WorkLight.Mount.SetLocation(FVector(0., 0., 210.));
+	TestTrue(TEXT("Accessible wick and room for the backplate"), WorkLight.LightLocation().Z < 180. &&
+		WorkLight.PrefabClearance().IsInside(FVector(0., -52., 210.)));
+	Mount.SetStringField(TEXT("kind"), TEXT("mine_hoist"));
+	if (!TestTrue(TEXT("Read hoist"), AcPrefabLightSlots::ReadSlot(Mount, WorkLight, Error, false))) { return false; }
+	WorkLight.Mount.SetLocation(FVector(0., 0., 375.));
+	TestTrue(TEXT("Hoist clears heads and checks up to its ceiling plate"), WorkLight.PrefabClearance().Min.Z > 225. &&
+		WorkLight.PrefabClearance().Max.Z >= 600. && WorkLight.LightLocation().Z > 310.);
+	FAcLightRoom Gallery;
+	Gallery.Minimum = 1;
+	Gallery.bRetailLightsFirst = true;
+	Gallery.Slots.Add(WorkLight);
+	const TArray<FBox> Tree{FBox(FVector(-400., -400., 0.), FVector(400., 400., 700.))};
+	const TArray<FBox> Platform{FBox(FVector(-400., -400., 0.), FVector(400., 400., 50.))};
+	const TArray<bool> WasLit{true};
+	const FAcLightSlotResolution Decorated = AcPrefabLightSlots::Resolve(Gallery, {}, Tree, false, WasLit);
+	TestTrue(TEXT("Large seasonal scenery displaces the hoist and light"),
+		Decorated.States[0] == EAcLightSlotState::Blocked && Decorated.LightCount == 0);
+	TestTrue(TEXT("Hoist returns above low scenery"), AcPrefabLightSlots::Resolve(Gallery, {}, Platform).LightCount == 1);
+	const TArray<FVector> DistantFlame{FVector(800., 0., 100.)};
+	Gallery.FitMineLanterns(0x100, DistantFlame, Tree);
+	TestTrue(TEXT("Suppression leaves no spent housing in the tree"), Gallery.Slots[0].Wick == EAcLanternWick::Full);
+	Gallery.Slots[0] = Left;
+	Gallery.Slots[0].Mount.SetLocation(FVector(0., 0., 279.));
+	TestTrue(TEXT("Ordinary hangers still ignore enclosing shells"), AcPrefabLightSlots::Resolve(Gallery, {}, Tree).LightCount == 1);
+	Mount.SetStringField(TEXT("kind"), TEXT("mine_lantern"));
+	Left.Mount.SetLocation(FVector(-151., 0., 279.));
+	Room.Slots.Add(Left);
+	FAcLightSlot Right = Left;
+	Right.Id = TEXT("right");
+	Right.Mount.SetLocation(FVector(151., 0., 279.));
+	Room.Slots.Add(Right);
+	FAcLightSlot& Torch = Room.Slots.AddDefaulted_GetRef();
+	Torch.Id = TEXT("backup");
+	Torch.Clearance = FBox(FVector(-10.), FVector(10.));
+	const TArray<FBox> Crates{Left.PrefabClearance(), Right.PrefabClearance()};
+	const TArray<FVector> Lights{Left.LightLocation()};
+	const TArray<bool> Held{false, true, false};
+	bool bSawCold = false;
+	bool bSawLow = false;
+	for (uint32 Cell = 0x100; Cell < 0x110 && !(bSawLow && bSawCold); ++Cell)
+	{
+		Room.FitMineLanterns(Cell, Lights, {});
+		const EAcLanternWick Spare = Room.Slots[1].Wick;
+		bSawCold |= Spare == EAcLanternWick::Out;
+		bSawLow |= Spare == EAcLanternWick::Low;
+		TestTrue(TEXT("No housing beside the flame"), Room.Slots[0].Wick == EAcLanternWick::Full);
+		const FAcLightSlotResolution Lit = AcPrefabLightSlots::Resolve(Room, Lights, {}, false, Held);
+		TestTrue(TEXT("A late torch owns the only light"), Lit.LightCount == 1 && Lit.States[1] == EAcLightSlotState::Suppressed);
+		Room.FitMineLanterns(Cell, Lights, Crates);
+		TestTrue(TEXT("No spent lantern through a prop"), Room.Slots[1].Wick == EAcLanternWick::Full);
+		Room.FitMineLanterns(Cell, {}, {});
+		TestTrue(TEXT("An empty cut gets a working lantern"),
+			Room.Slots[1].Wick == EAcLanternWick::Full && AcPrefabLightSlots::Resolve(Room, {}, {}).States[2] == EAcLightSlotState::NotNeeded);
+	}
+	TestTrue(TEXT("Both spent wick states occur"), bSawCold && bSawLow);
+	TestTrue(TEXT("Blocked hangers fall back to torch"), AcPrefabLightSlots::Resolve(Room, {}, Crates).States[2] == EAcLightSlotState::Lit);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcPassageClearanceTest, "Mattekar.Lighting.PrefabLightSlots.PassageClearance",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

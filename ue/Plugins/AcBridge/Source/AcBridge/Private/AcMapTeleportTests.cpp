@@ -1,4 +1,5 @@
 #include "MattekarMapSubsystem.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -20,7 +21,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcMapTeleportTest,
 
 bool FAcMapTeleportTest::RunTest(const FString&)
 {
-	const FString ScratchDir = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("MapTeleportTests"),
+	const FString ScratchDir = FPaths::Combine(AcTestScratch::Dir(), TEXT("MapTeleportTests"),
 		FGuid::NewGuid().ToString());
 	ON_SCOPE_EXIT
 	{

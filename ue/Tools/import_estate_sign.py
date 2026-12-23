@@ -42,7 +42,7 @@ def create_mesh(part, finish, path):
 
 def paint_material(texture):
     # The mirrored sign's weather pass wraps its parts in the object's coverage (#2770).
-    return save_material(weather.compose_exterior(material(texture), {'response': weather.OAK}),
+    return save_material(weather.compose_exterior(material(texture), {'response': weather.OAK, 'allow_snow': True}),
                          ROOT+'M_EstateSignPaint')
 
 

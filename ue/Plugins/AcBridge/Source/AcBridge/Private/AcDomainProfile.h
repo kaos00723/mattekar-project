@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Containers/Array.h"
+#include "Containers/Map.h"
+#include "Containers/UnrealString.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
 
@@ -36,4 +39,55 @@ namespace AcDomainProfile
 		const double Start;
 		const bool bEnabled;
 	};
+
+	/** The named steps timed since the last TakeSteps (game thread only). */
+	inline TArray<TPair<const TCHAR*, double>>& Steps()
+	{
+		static TArray<TPair<const TCHAR*, double>> Taken;
+		return Taken;
+	}
+
+	/** Times a step deep inside one object's work, for its owner to log with that object (TakeSteps). A step inside
+	 *  another counts in both. Free when disabled. */
+	struct FStep
+	{
+		explicit FStep(const TCHAR* InName)
+			: Name(InName)
+			, Scope(IsEnabled(), Milliseconds)
+		{
+		}
+		~FStep()
+		{
+			if (Scope.bEnabled)
+			{
+				Steps().Emplace(Name, (FPlatformTime::Seconds() - Scope.Start) * 1000.0);
+			}
+		}
+		FStep(const FStep&) = delete;
+		FStep& operator=(const FStep&) = delete;
+
+	private:
+		const TCHAR* Name;
+		double Milliseconds = 0.0;
+		FScopedMs Scope;
+	};
+
+	/** " name 1.2ms x3" per step timed since the last call, summed by name, and forgets them. */
+	inline FString TakeSteps()
+	{
+		TMap<FString, TPair<double, int32>> Sums;
+		for (const TPair<const TCHAR*, double>& Step : Steps())
+		{
+			TPair<double, int32>& Sum = Sums.FindOrAdd(Step.Key, TPair<double, int32>(0.0, 0));
+			Sum.Key += Step.Value;
+			++Sum.Value;
+		}
+		Steps().Reset();
+		FString Text;
+		for (const TPair<FString, TPair<double, int32>>& Sum : Sums)
+		{
+			Text += FString::Printf(TEXT(" | %s %.2fms x%d"), *Sum.Key, Sum.Value.Key, Sum.Value.Value);
+		}
+		return Text;
+	}
 }

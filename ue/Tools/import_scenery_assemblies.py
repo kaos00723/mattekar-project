@@ -22,14 +22,18 @@ from volcanic_conifer_material import custom
 
 ROOT = '/Game/Mattekar/Rendition/WorldArt/SceneryAssemblies'
 SOURCE = trees.SOURCE.with_name('SceneryAssemblies')
+FORGED = '/Game/Mattekar/Rendition/WorldArt/Dungeons/DrudgeCitadel/Textures/T_iron_r10_'
 SHADED = 'assembly_finish.hlsl'
 # Master: its shader, whether it sways, and the authored pictures it reads (binding: texture).
 MASTERS = {
     'M_SuspendedDetails': (SHADED, True, {}),
     'M_WeddingFlowers': (SHADED, False, {'Streak': 'T_StreakedStone', 'Mottle': 'T_MottledStone'}),
+    'M_BoundMonument': ('monument_finish.hlsl', True, {
+        'Stone': 'T_MonumentStone', 'Plank': 'T_MonumentPlank', 'Silver': 'T_MonumentSilver',
+        'Shell': 'T_MonumentShell', 'Sawn': 'T_SawnLog'}),
     'M_FelledLogs': ('felled_finish.hlsl', False, {'Bark': 'T_FelledBark', 'Scar': 'T_ScarredBark', 'Sawn': 'T_SawnLog'}),
 }
-WEARS = {0x0200091D: 'M_SuspendedDetails', 0x02000707: 'M_SuspendedDetails', 0x02001760: 'M_SuspendedDetails',
+WEARS = {0x0200091D: 'M_SuspendedDetails', 0x02000707: 'M_SuspendedDetails', 0x02001760: 'M_BoundMonument',
          0x02000BBE: 'M_FelledLogs'}
 
 
@@ -91,6 +95,18 @@ def import_pictures(masters):
     return pictures
 
 
+def forged_iron():
+    """The citadel's forged iron: colour, relief stored as plain colour, and packed wear."""
+    maps = {}
+    for binding, part, sampler in (('IronMap', 'albedo', 'COLOR'), ('IronGrain', 'normal', 'LINEAR_COLOR'),
+                                   ('IronWear', 'response', 'LINEAR_COLOR')):
+        texture = u.load_asset(FORGED + part)
+        if not texture:
+            raise RuntimeError('Missing ' + FORGED + part)
+        maps[binding] = texture, getattr(u.MaterialSamplerType, 'SAMPLERTYPE_' + sampler)
+    return maps
+
+
 def finish(master, pictures):
     shader, moving, names = MASTERS[master]
     glows = master == 'M_SuspendedDetails'
@@ -100,6 +116,8 @@ def finish(master, pictures):
     maps = {}
     for binding, name in names.items():
         maps[binding + 'Map'], maps[binding + 'Grain'] = pictures[name]
+    if master == 'M_BoundMonument':
+        maps.update(forged_iron())
     editing = u.MaterialEditingLibrary
     prop = u.MaterialProperty
 

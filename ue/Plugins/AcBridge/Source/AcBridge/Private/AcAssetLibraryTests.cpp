@@ -14,6 +14,7 @@
 #include "AcBridgeSubsystem.h"
 #include "AcFrameContext.h"
 #include "AcRuntimeContentCacheDomain.h"
+#include "AcTestScratch.h"
 #include "MattekarRenditionSubsystem.h"
 #include "MattekarRenditionCatalog.h"
 #include "MattekarRepresentationPlanning.h"
@@ -879,7 +880,7 @@ bool FAcRestoredTerrainArraySelectionTest::RunTest(const FString&)
 
 	// The domain end to end: the off-thread read, the game-thread build, and the committed array.
 	const FString Directory = FPaths::ConvertRelativePathToFull(
-		FPaths::ProjectSavedDir() / TEXT("Automation") / TEXT("RestoredTerrainArraySelection"));
+		AcTestScratch::Dir() / TEXT("RestoredTerrainArraySelection"));
 	const FString ValidPath = Directory / TEXT("valid.acta");
 	const FString InvalidPath = Directory / TEXT("invalid.acta");
 	TArray<uint8> Invalid = MakeRestoredTerrainArrayFixture();

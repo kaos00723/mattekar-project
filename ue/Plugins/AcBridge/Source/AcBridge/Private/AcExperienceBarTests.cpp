@@ -1,6 +1,7 @@
 #include "AcCharacterModel.h"
 #include "AcExperienceBarWidget.h"
 #include "AcExperienceProgress.h"
+#include "AcTestScratch.h"
 #include "AcUiHudZones.h"
 #include "AcUiModelTestAccess.h"
 #include "AcUiPresentation.h"
@@ -65,7 +66,7 @@ namespace AcExperienceBarTests
 	{
 		static constexpr uint32 Gid = 0x50000660u;
 		FHudLayoutTestViewport Viewport;
-		FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("ExperienceWidth"),
+		FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("ExperienceWidth"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		FString Token = TEXT("v1-0000000000002660");
 		UAcUiWindowManager* WindowManager = NewObject<UAcUiWindowManager>();

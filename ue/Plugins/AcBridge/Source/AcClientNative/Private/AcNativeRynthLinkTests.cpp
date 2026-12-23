@@ -1,9 +1,11 @@
 #include "AcNativeSessionWorker.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AcNativeDecalChannel.h"
 #include "AcNativeRynthLink.h"
+#include "AcNativeRynthTestHost.h"
 #include "AcCore/AcRynthLink.h"
 #include "Containers/StringConv.h"
 #include "Dom/JsonObject.h"
@@ -26,144 +28,12 @@
 // RynthLink (re/wire/native-rynthlink.md): the native session's connection to a RynthHost, tested against a fake
 // Rynth listening on loopback, with its own discovery file.
 
-namespace RynthFrames = AcCore::RynthLink;
-
-/** A stand-in Rynth: a loopback listener, its discovery file, and the one connection it accepted. */
-class FFakeRynth final
-{
-public:
-	explicit FFakeRynth(ISocketSubsystem& InSockets)
-		: Sockets(InSockets)
-	{
-		Listener = Sockets.CreateUniqueSocket(NAME_Stream, TEXT("Fake Rynth"), FNetworkProtocolTypes::IPv4);
-		const TSharedRef<FInternetAddr> Address = Sockets.CreateInternetAddr(FNetworkProtocolTypes::IPv4);
-		Address->SetLoopbackAddress();
-		Address->SetPort(0);
-		if (!Listener || !Listener->Bind(*Address) || !Listener->Listen(4) || !Listener->SetNonBlocking(true))
-		{
-			Listener.Reset();
-			return;
-		}
-		DiscoveryPath = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("RynthLink"),
-			FGuid::NewGuid().ToString(), TEXT("link.json"));
-		FFileHelper::SaveStringToFile(FString::Printf(TEXT("{\"port\":%d,\"token\":\"%s\"}"), Listener->GetPortNo(), Token),
-			*DiscoveryPath);
-	}
-
-	~FFakeRynth()
-	{
-		IFileManager::Get().DeleteDirectory(*FPaths::GetPath(DiscoveryPath), false, true);
-	}
-
-	bool IsListening() const { return Listener.IsValid(); }
-
-	/** Pumps the link until this fake has accepted its connection. */
-	bool Accept(FAcNativeRynthLink& Link, double Now, FAcRynthLinkRequests& OutRequests)
-	{
-		Client.Reset();
-		Reader.Reset();
-		const double Deadline = FPlatformTime::Seconds() + 3.0;
-		while (FPlatformTime::Seconds() < Deadline)
-		{
-			Link.Pump(Now, OutRequests);
-			bool bPending = false;
-			if (Listener->HasPendingConnection(bPending) && bPending)
-			{
-				Client = FUniqueSocket(Listener->Accept(TEXT("Fake Rynth client")), FSocketDeleter(&Sockets));
-				if (Client)
-				{
-					Client->SetNonBlocking(true);
-					return true;
-				}
-			}
-			FPlatformProcess::Sleep(0.005f);
-		}
-		return false;
-	}
-
-	/** The next frame the link sent, pumping it meanwhile; false after a timeout or once the link closed. */
-	bool Read(FAcNativeRynthLink& Link, double Now, FAcRynthLinkRequests& OutRequests, RynthFrames::FFrame& OutFrame)
-	{
-		const double Deadline = FPlatformTime::Seconds() + 3.0;
-		while (FPlatformTime::Seconds() < Deadline)
-		{
-			if (Reader.Next(OutFrame) == RynthFrames::FFrameReader::EStatus::Frame)
-			{
-				return true;
-			}
-			Link.Pump(Now, OutRequests);
-			uint8 Buffer[4096];
-			int32 Count = 0;
-			if (!Client->Recv(Buffer, sizeof(Buffer), Count))
-			{
-				return false;
-			}
-			if (Count > 0)
-			{
-				Reader.Append(Buffer, static_cast<size_t>(Count));
-				continue;
-			}
-			FPlatformProcess::Sleep(0.005f);
-		}
-		return false;
-	}
-
-	/** Pumps the link until a frame arrives and returns its type; 0 when none came. */
-	int32 ReadType(FAcNativeRynthLink& Link, double Now, FAcRynthLinkRequests& OutRequests, RynthFrames::FFrame& OutFrame)
-	{
-		return Read(Link, Now, OutRequests, OutFrame) ? OutFrame.Type : 0;
-	}
-
-	void Send(uint8 Type, const std::vector<uint8_t>& Body)
-	{
-		std::vector<uint8_t> Frame;
-		RynthFrames::AppendFrame(Frame, Type, Body.data(), Body.size());
-		SendRaw(Frame);
-	}
-
-	void SendText(uint8 Type, const FString& Text)
-	{
-		const FTCHARToUTF8 Utf8(*Text);
-		Send(Type, std::vector<uint8_t>(reinterpret_cast<const uint8*>(Utf8.Get()), reinterpret_cast<const uint8*>(Utf8.Get()) + Utf8.Length()));
-	}
-
-	void SendRaw(const std::vector<uint8_t>& Bytes)
-	{
-		int32 Sent = 0;
-		Client->Send(Bytes.data(), static_cast<int32>(Bytes.size()), Sent);
-	}
-
-	void Drop() { Client.Reset(); }
-
-	static constexpr const TCHAR* Token = TEXT("fixture-token");
-	FString DiscoveryPath;
-
-private:
-	ISocketSubsystem& Sockets;
-	FUniqueSocket Listener;
-	FUniqueSocket Client;
-	RynthFrames::FFrameReader Reader;
-};
-
 static TSharedPtr<FJsonObject> RynthTestParseJson(const RynthFrames::FFrame& Frame)
 {
 	const FUTF8ToTCHAR Text(reinterpret_cast<const ANSICHAR*>(Frame.Body.data()), static_cast<int32>(Frame.Body.size()));
 	TSharedPtr<FJsonObject> Object;
 	FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(FString(Text.Length(), Text.Get())), Object);
 	return Object;
-}
-
-static std::vector<uint8_t> RynthTestWords(std::initializer_list<uint32> Values)
-{
-	std::vector<uint8_t> Bytes;
-	for (const uint32 Value : Values)
-	{
-		for (int32 Shift = 0; Shift < 32; Shift += 8)
-		{
-			Bytes.push_back(static_cast<uint8_t>(Value >> Shift));
-		}
-	}
-	return Bytes;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeRynthLinkConnectionTest,
@@ -365,7 +235,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativeRynthLinkAbsentTest,
 bool FAcNativeRynthLinkAbsentTest::RunTest(const FString& Parameters)
 {
 	ISocketSubsystem& Sockets = *ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
-	const FString Folder = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("RynthLink"), FGuid::NewGuid().ToString());
+	const FString Folder = FPaths::Combine(AcTestScratch::Dir(), TEXT("RynthLink"), FGuid::NewGuid().ToString());
 	FAcNativeRynthLink Missing(Sockets, FAcRynthLinkHello{}, FPaths::Combine(Folder, TEXT("link.json")));
 	FAcRynthLinkRequests Requests;
 	Missing.Pump(1.0, Requests);
@@ -557,6 +427,25 @@ struct TAcNativeSessionWorkerTestAccess<FAcNativeRynthChatTestAccessTag>
 		Worker.SelectedObjectId = ObjectId;
 	}
 
+	static double LastPlayerCommand(const FAcNativeSessionWorker& Worker)
+	{
+		return Worker.GameplayCommands.GetLastPlayerCommandSeconds();
+	}
+
+	static double LastAdminTarget(const FAcNativeSessionWorker& Worker)
+	{
+		return Worker.GameplayCommands.GetLastAdminTargetSeconds();
+	}
+
+	static void RunDecalLine(FAcNativeSessionWorker& Worker, const FString& Line) { Worker.RunDecalCommand(Line); }
+
+	static void AddObject(FAcNativeSessionWorker& Worker, uint32 ObjectId)
+	{
+		const uint32 Words[] = {0xF745, ObjectId, 0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0};
+		AcCore::FInboundMessage Message;
+		Worker.WorldState.Consume(reinterpret_cast<const uint8*>(Words), sizeof(Words), Message, 5.0);
+	}
+
 	static void PumpRynth(FAcNativeSessionWorker& Worker, double Now)
 	{
 		Worker.PumpRynthLink(Now);
@@ -663,6 +552,40 @@ bool FAcNativeRynthChatRoutingTest::RunTest(const FString& Parameters)
 	Access::AnswerOffer(*Worker, 5, false, 4.0);
 	Access::AnswerOffer(*Worker, 6, false, 4.0);
 	TestEqual(TEXT("logging off, the Rynth line is not held"), Access::QueuedForRynth(*Worker).Num(), 4);
+	return true;
+}
+
+// #9325: hover appraisals stand back after the player's own commands. A plugin selects and chats all the time, so its
+// activity must not count as the player's, or no hovered item is ever filled in.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcNativePluginActivityTest,
+	"Mattekar.NativeCore.RynthLink.PluginActivity", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcNativePluginActivityTest::RunTest(const FString& Parameters)
+{
+	using Access = FAcNativeRynthChatTestAccess;
+	constexpr uint32 Creature = 0x80000001;
+	const TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker();
+	Access::AddObject(*Worker, Creature);
+
+	Worker->SetSelection(Creature, /*bFromPlugin=*/true);
+	TestEqual(TEXT("a plugin's selection is not the player's activity"), Access::LastPlayerCommand(*Worker), 0.0);
+	AcCore::RynthLink::FAction Say;
+	Say.Type = AcCore::RynthLink::ActionType::Talk;
+	Say.Text = "looting";
+	Access::Run(*Worker, Say);
+	Access::RunDecalLine(*Worker, TEXT("/say looting"));
+	Access::RunDecalLine(*Worker, TEXT("@delete"));
+	TestEqual(TEXT("the plugins' lines are queued"), Access::GameplayCommandCount(*Worker), 3);
+	TestEqual(TEXT("but are not the player's activity"), Access::LastPlayerCommand(*Worker), 0.0);
+	TestEqual(TEXT("nor hold the admin target"), Access::LastAdminTarget(*Worker), 0.0);
+
+	Worker->SetSelection(0);
+	const double Selected = Access::LastPlayerCommand(*Worker);
+	TestTrue(TEXT("the player's selection is"), Selected > 0.0);
+	FPlatformProcess::Sleep(0.01f);
+	Worker->RequestChatCommand(TEXT("@delete"));
+	TestTrue(TEXT("so is their command"), Access::LastPlayerCommand(*Worker) > Selected);
+	TestTrue(TEXT("which holds the admin target"), Access::LastAdminTarget(*Worker) > 0.0);
 	return true;
 }
 
@@ -927,6 +850,40 @@ bool FAcNativeRynthPanelsTest::RunTest(const FString& Parameters)
 	ExpectedInput.U8(RynthFrames::Ui::FocusLost);
 	TestTrue(TEXT("the input goes to Rynth as one frame"), Rynth.ReadType(Link, 1.0, Panels, Frame) == RynthFrames::UiInput
 		&& Frame.Body == ExpectedInput.Bytes);
+
+	// #9331: asking for a frame hides and shows the view, which Rynth always answers.
+	using Access = FAcNativeRynthChatTestAccess;
+	TUniquePtr<FAcNativeSessionWorker> Worker = Access::MakeWorker();
+	FFakeRynth SessionRynth(Sockets);
+	FAcNativeRynthLink& SessionLink = Access::AttachRynth(*Worker, Sockets, SessionRynth.DiscoveryPath);
+	if (!TestTrue(TEXT("the session connects"), SessionRynth.IsListening() && SessionRynth.Accept(SessionLink, 1.0, Requests)))
+	{
+		return false;
+	}
+	SessionRynth.SendText(RynthFrames::HelloAck, TEXT("{\"protocol\":1,\"commandPrefixes\":[],\"features\":[]}"));
+	Worker->SetRynthUiView(View);
+	const double ReadyDeadline = FPlatformTime::Seconds() + 3.0;
+	while (!Worker->IsRynthUiReady() && FPlatformTime::Seconds() < ReadyDeadline)
+	{
+		Access::PumpRynth(*Worker, 1.0);
+		FPlatformProcess::Sleep(0.005f);
+	}
+	Worker->RequestRynthUiFrame();
+	Access::PumpRynth(*Worker, 1.0);
+	Access::PumpRynth(*Worker, 1.0);
+	Access::Select(*Worker, 0x80000010u);
+	Access::PumpRynth(*Worker, 1.0);
+	std::vector<uint8_t> Shown;
+	bool bSelectionSeen = false;
+	while (!bSelectionSeen && SessionRynth.Read(SessionLink, 1.0, Requests, Frame))
+	{
+		if (Frame.Type == RynthFrames::UiView)
+		{
+			Shown.push_back(Frame.Body.back());
+		}
+		bSelectionSeen = Frame.Type == RynthFrames::Selection && Frame.Body == RynthTestWords({0x80000010u});
+	}
+	TestTrue(TEXT("the view is shown, then once hidden and shown again"), Shown == std::vector<uint8_t>{1, 0, 1});
 	return true;
 }
 

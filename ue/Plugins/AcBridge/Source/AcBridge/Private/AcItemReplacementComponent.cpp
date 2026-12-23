@@ -440,12 +440,10 @@ void UAcItemReplacementComponent::Present()
 		Replacement->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		// Opted out of the camera (#2804): an item, wielded or dropped, never stops it.
 		AcUtil::OptOutOfCameraCollision(*Replacement);
-		if (PlacedGfxObjId != 0)
-		{
-			// The payload's master is the creature one, whose offsets (fur, magma) no item uses. Left on, they
-			// redraw a still item in the velocity pass every frame, which a room full of them pays for.
-			Replacement->SetEvaluateWorldPositionOffset(false);
-		}
+		// The payload's master is the creature one, whose offsets (fur, magma) no item payload can turn on. Left
+		// evaluated, they redraw a still item in the velocity pass, and its shadows, every frame. One that moves still
+		// writes velocity, from its transform.
+		Replacement->SetEvaluateWorldPositionOffset(false);
 		Replacement->SetupAttachment(Source);
 		Replacement->SetRelativeTransform(Pose);
 		// At rest the item is lit as an authored prop; held, the occupant pass moves it with its holder (#4221).

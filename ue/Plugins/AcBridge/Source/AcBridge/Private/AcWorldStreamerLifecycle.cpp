@@ -107,6 +107,7 @@ void UAcWorldStreamer::ReloadLocalWorldData()
 {
 	BakedTerrain = MakePimpl<FAcBakedTerrainReader>();
 	State().WorldTerrain.Reset();
+	++State().TerrainSourceRevision;
 	State().WorldHeightTable.Reset();
 	State().TerrainGroundCache.Reset();
 	State().TerrainGroundCacheOrder.Reset();

@@ -113,33 +113,33 @@ void UAcWinterAudio::ConsumeBank()
 	{
 		return;
 	}
-	const FBank Bank = Pending.Consume();
-	for (const AcPreparedSounds::FSound& Sound : Bank.Sounds)
+	FBank Bank = Pending.Consume();
+	for (AcPreparedSounds::FSound& Sound : Bank.Sounds)
 	{
 		UAcRuntimeSoundWave* Wave = NewObject<UAcRuntimeSoundWave>(this);
 		if (Sound.Role == TEXT("bed"))
 		{
-			Wave->InitializeFromRuntimeData(Sound.Data, EAcRuntimeSoundPlayback::Loop);
+			Wave->InitializeFromRuntimeData(MoveTemp(Sound.Data), EAcRuntimeSoundPlayback::Loop);
 			Bed = Wave;
 		}
 		else if (Sound.Role == TEXT("crunch"))
 		{
-			Wave->InitializeFromRuntimeData(Sound.Data);
+			Wave->InitializeFromRuntimeData(MoveTemp(Sound.Data));
 			Crunches.Add(Wave);
 		}
 		else if (Sound.Role == TEXT("scuff"))
 		{
-			Wave->InitializeFromRuntimeData(Sound.Data);
+			Wave->InitializeFromRuntimeData(MoveTemp(Sound.Data));
 			Scuffs.Add(Wave);
 		}
 		else if (Sound.Role == TEXT("rustle") || Sound.Role == TEXT("strong_rustle"))
 		{
-			Wave->InitializeFromRuntimeData(Sound.Data);
+			Wave->InitializeFromRuntimeData(MoveTemp(Sound.Data));
 			(Sound.Role == TEXT("rustle") ? Rustles : StrongRustles).Add(Wave);
 		}
 		else if (Sound.Role == TEXT("geese"))
 		{
-			Wave->InitializeFromRuntimeData(Sound.Data);
+			Wave->InitializeFromRuntimeData(MoveTemp(Sound.Data));
 			Geese = Wave;
 		}
 	}

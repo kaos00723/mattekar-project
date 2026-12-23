@@ -30,6 +30,13 @@ void UAcWorldStreamer::SetStaticSurfaceSnowRestingFloor(const UMeshComponent& Me
 	StaticSnow->SetWinterRestingFloor(Mesh, Floor);
 }
 
+bool UAcWorldStreamer::FollowsPlacementSnow(const UMeshComponent& Mesh, const UMaterialInterface& Finish) const
+{
+	const FAcStaticSnowBinding* Binding = StaticSnow->FindBindingForComponent(Mesh);
+	return Binding && Binding->MaterialInstances.ContainsByPredicate(
+		[&Finish](const TWeakObjectPtr<UMaterialInstanceDynamic>& Worn) { return Worn.Get() == &Finish; });
+}
+
 bool UAcWorldStreamer::GetStaticSurfaceSnowPlacementChanges(uint64& InOutRevision,
 	bool& bOutFullSnapshot, TArray<FAcStaticSnowPlacementSample>& OutUpserts,
 	TArray<uint64>& OutRemovedKeys)
@@ -107,39 +114,43 @@ void UAcWorldStreamer::BindStaticSurfaceSnow(UMeshComponent* Mesh, uint32 Landbl
 	}
 }
 
-void UAcWorldStreamer::AddStaticSnowMaterials(UMeshComponent& Mesh, FAcStaticSnowBinding& Binding)
+void UAcWorldStreamer::AddStaticSnowMaterials(UMeshComponent& Mesh, FAcStaticSnowBinding& Binding, bool bWrappedOnly)
 {
-	for (int32 Slot = 0; Slot < Mesh.GetNumMaterials(); ++Slot)
+	for (int32 Slot = 0; Slot < Mesh.GetNumMaterials(); ++Slot) { AddStaticSnowMaterial(Mesh, Slot, Binding, bWrappedOnly); }
+}
+
+UMaterialInstanceDynamic* UAcWorldStreamer::AddStaticSnowMaterial(UMeshComponent& Mesh, int32 Slot,
+	FAcStaticSnowBinding& Binding, bool bWrappedOnly)
+{
+	// Never flatten a transient dissolve override into this per-placement binding: see
+	// ResolveStableSurfaceSource. Its parent is a dissolve master, so the flattening below would
+	// leave the mesh wearing a frozen fade with no albedo under it.
+	UMaterialInterface* Current = ResolveStableSurfaceSource(Mesh.GetMaterial(Slot));
+	if (!Current || (bWrappedOnly && !SurfaceWeather->FindSurfaceWeatherKey(Current))) { return nullptr; }
+	// ApplySurfaceWeatherMaterials normally leaves a cached runtime MID in this slot. UE does
+	// not permit a MID to parent another MID. Flatten the per-placement instance onto the
+	// wrapper's legal material/MIC parent, then copy every runtime override so source textures,
+	// palette/override state, coverage, and response parameters survive intact.
+	UMaterialInterface* ValidParent = Current;
+	UMaterialInstanceDynamic* WeatherMID = Cast<UMaterialInstanceDynamic>(Current);
+	if (WeatherMID && WeatherMID->Parent) { ValidParent = WeatherMID->Parent; }
+	if (Cast<UMaterialInstanceDynamic>(ValidParent))
 	{
-		// Never flatten a transient dissolve override into this per-placement binding: see
-		// ResolveStableSurfaceSource. Its parent is a dissolve master, so the flattening below would
-		// leave the mesh wearing a frozen fade with no albedo under it.
-		UMaterialInterface* Current = ResolveStableSurfaceSource(Mesh.GetMaterial(Slot));
-		if (!Current) { continue; }
-		// ApplySurfaceWeatherMaterials normally leaves a cached runtime MID in this slot. UE does
-		// not permit a MID to parent another MID. Flatten the per-placement instance onto the
-		// wrapper's legal material/MIC parent, then copy every runtime override so source textures,
-		// palette/override state, coverage, and response parameters survive intact.
-		UMaterialInterface* ValidParent = Current;
-		UMaterialInstanceDynamic* WeatherMID = Cast<UMaterialInstanceDynamic>(Current);
-		if (WeatherMID && WeatherMID->Parent) { ValidParent = WeatherMID->Parent; }
-		if (Cast<UMaterialInstanceDynamic>(ValidParent))
-		{
-			UE_LOG(LogAcWorldStream, Error,
-				TEXT("AC surface snow: refusing nested MID parent on slot %d of %s"),
-				Slot, *GetNameSafe(&Mesh));
-			continue;
-		}
-		UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(ValidParent, this);
-		if (!MID) { continue; }
-		if (WeatherMID) { MID->CopyParameterOverrides(WeatherMID); }
-		// A part joining a live binding takes the placement's current history.
-		MID->SetScalarParameterValue(TEXT("SurfaceSnowHistory"), Binding.History);
-		MID->SetScalarParameterValue(TEXT("SurfaceSnowHistoryMode"), static_cast<float>(Binding.Mode));
-		Mesh.SetMaterial(Slot, MID);
-		Binding.MaterialInstances.Add(MID);
-		SurfaceWeather->RegisterStaticSnowWrapper(*MID, *Current);
+		UE_LOG(LogAcWorldStream, Error,
+			TEXT("AC surface snow: refusing nested MID parent on slot %d of %s"),
+			Slot, *GetNameSafe(&Mesh));
+		return nullptr;
 	}
+	UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(ValidParent, this);
+	if (!MID) { return nullptr; }
+	if (WeatherMID) { MID->CopyParameterOverrides(WeatherMID); }
+	// A part joining a live binding takes the placement's current history.
+	MID->SetScalarParameterValue(TEXT("SurfaceSnowHistory"), Binding.History);
+	MID->SetScalarParameterValue(TEXT("SurfaceSnowHistoryMode"), static_cast<float>(Binding.Mode));
+	Mesh.SetMaterial(Slot, MID);
+	Binding.MaterialInstances.Add(MID);
+	SurfaceWeather->RegisterStaticSnowWrapper(*MID, *Current);
+	return MID;
 }
 
 void UAcWorldStreamer::RemoveStaticSnowBindings(uint32 LandblockWord,

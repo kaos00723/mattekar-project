@@ -456,30 +456,24 @@ bool FAcNativeSessionWorker::CopySpellbook(uint32& InOutRevision, FAcNativeSpell
 			Out.Spells.Add({SpellId, Definition->second, false});
 		}
 	}
-	for (const TPair<uint32, FAcNativeAppraisalRef>& Entry : RetainedAppraisals)
-	{
-		if (!Entry.Value->HasItemSpells())
-		{
-			continue;
-		}
-		const std::vector<uint32_t>& AppraisedSpells = Entry.Value->Profile.Spells;
-		const size_t Count = std::min(AppraisedSpells.size(), static_cast<size_t>(AC_ITEM_DETAIL_MAX_SPELLS));
-		for (size_t Index = 0; Index < Count; ++Index)
-		{
-			// The top bit marks an enchantment on the item, not part of its spell id.
-			const uint32 SpellId = AppraisedSpells[Index] & 0x7fffffffu;
-			bool bAlreadyAdded = false;
-			SpellIds.Add(SpellId, &bAlreadyAdded);
-			if (!bAlreadyAdded)
-			{
-				if (const auto Definition = SpellDat.Spells.find(SpellId); Definition != SpellDat.Spells.end())
-				{
-					Out.Spells.Add({SpellId, Definition->second, false});
-				}
-			}
-		}
-	}
 	InOutRevision = MagicRevision;
+	return true;
+}
+
+bool FAcNativeSessionWorker::FindSpellDefinition(uint32 SpellId, AcCore::FSpellBase& Out) const
+{
+	FScopeLock Lock(&UpdateMutex);
+	// The phase first: it orders the table's load before this read (SpellDat).
+	if (Update.Phase != EAcNativeSessionPhase::InWorld || !bSpellDatReady)
+	{
+		return false;
+	}
+	const auto Definition = SpellDat.Spells.find(SpellId);
+	if (Definition == SpellDat.Spells.end())
+	{
+		return false;
+	}
+	Out = Definition->second;
 	return true;
 }
 
@@ -683,6 +677,14 @@ void FAcNativeSession::SetRynthUiView(const FAcNativeRynthUiView& View)
 	if (Worker)
 	{
 		Worker->SetRynthUiView(View);
+	}
+}
+
+void FAcNativeSession::RequestRynthUiFrame()
+{
+	if (Worker)
+	{
+		Worker->RequestRynthUiFrame();
 	}
 }
 

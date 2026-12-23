@@ -227,6 +227,84 @@ bool FAcWinterRoofSnowSlabTest::RunTest(const FString&)
 	return true;
 }
 
+// A pole along X, its axis at AxisZ, as eight flat faces.
+static void AddRoofSnowPole(TArray<AcWinterRoofSnowMesh::FTriangle>& Out, float MinX, float MaxX, float AxisZ, float Radius)
+{
+	for (int32 Side = 0; Side < 8; ++Side)
+	{
+		const float From = (Side + 0.5f) * UE_PI / 4.0f;
+		const float To = (Side + 1.5f) * UE_PI / 4.0f;
+		const FVector3f A(0.0f, Radius * FMath::Cos(From), AxisZ + Radius * FMath::Sin(From));
+		const FVector3f B(0.0f, Radius * FMath::Cos(To), AxisZ + Radius * FMath::Sin(To));
+		AddRoofSnowQuad(Out, {MinX, A.Y, A.Z}, {MaxX, A.Y, A.Z}, {MaxX, B.Y, B.Z}, {MinX, B.Y, B.Z});
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterThinTopTest, "Mattekar.Seasons.WinterRoofSnow.ThinTop",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// #9210: a post head stood up a cube of snow. #9204: a slab hung in the air over a banner's arm.
+bool FAcWinterThinTopTest::RunTest(const FString&)
+{
+	using namespace AcWinterRoofSnowMesh;
+	FSettings Settings;
+	FProcMeshSection Section;
+	TArray<FTriangle> Post;
+	AddRoofSnowBox(Post, {-8.6f, -9.9f, -50}, {8.6f, 9.9f, 50});
+	for (uint32 Seed = 0; Seed < 8; ++Seed)
+	{
+		Settings.Seed = Seed;
+		if (!TestTrue(TEXT("a post head holds a cap"), Build(Post, Settings, Section))) { return false; }
+		float Middle = 0.0f;
+		float Rim = 0.0f;
+		for (const FProcMeshVertex& Vertex : Section.ProcVertexBuffer)
+		{
+			float& Height = Vertex.Color.G == 0 ? Middle : Rim;
+			Height = FMath::Max(Height, static_cast<float>(Vertex.Position.Z) - 50.0f);
+		}
+		TestTrue(FString::Printf(TEXT("the cap is low (%.1f cm) and rounds off to its rim (%.1f cm)"), Middle, Rim),
+			Middle > 2.0f && Middle < 7.5f && Rim < 0.6f * Middle);
+		TestTrue(TEXT("the cap keeps to the post"), Section.SectionLocalBox.Max.X < 10.0 && Section.SectionLocalBox.Max.Y < 11.5 &&
+			Section.SectionLocalBox.Min.X > -10.0 && Section.SectionLocalBox.Min.Y > -11.5);
+	}
+
+	// A bag: a level top, a flap turned down at 60 degrees and a pocket below. The cap lies on the top alone.
+	TArray<FTriangle> Bag;
+	AddRoofSnowQuad(Bag, {-14, -14, 60}, {14, -14, 60}, {14, 4, 60}, {-14, 4, 60});
+	AddRoofSnowQuad(Bag, {-14, 4, 60}, {14, 4, 60}, {14, 14, 42.7f}, {-14, 14, 42.7f});
+	AddRoofSnowQuad(Bag, {-6, 14, 42.7f}, {6, 14, 42.7f}, {6, 22, 42.7f}, {-6, 22, 42.7f});
+	if (!TestTrue(TEXT("a bag's top holds a cap"), Build(Bag, Settings, Section))) { return false; }
+	TestTrue(FString::Printf(TEXT("the flap is bare (cap to y %.1f, down to %.1f cm)"), Section.SectionLocalBox.Max.Y,
+		Section.SectionLocalBox.Min.Z), Section.SectionLocalBox.Max.Y < 9.0 && Section.SectionLocalBox.Min.Z > 50.0);
+
+	// A bottle: the ledge around its neck and the neck's own top are both too small for snow to lie on.
+	TArray<FTriangle> Bottle;
+	AddRoofSnowBox(Bottle, {-3, -3, 38}, {3, 3, 58});
+	const FVector3f Outer[] = {{-8, -8, 34}, {8, -8, 34}, {8, 8, 34}, {-8, 8, 34}};
+	const FVector3f Inner[] = {{-3, -3, 38}, {3, -3, 38}, {3, 3, 38}, {-3, 3, 38}};
+	for (int32 Side = 0; Side < 4; ++Side)
+	{
+		AddRoofSnowQuad(Bottle, Outer[Side], Outer[(Side + 1) % 4], Inner[(Side + 1) % 4], Inner[Side]);
+	}
+	TestFalse(TEXT("a bottle holds no slab"), Build(Bottle, Settings, Section));
+
+	// A banner's arm: a round pole, with the cloth's rings standing proud of it.
+	TArray<FTriangle> Arm;
+	AddRoofSnowPole(Arm, -140, 140, 600, 7.5f);
+	for (float X = -120.0f; X <= 120.0f; X += 40.0f) { AddRoofSnowPole(Arm, X - 4, X + 4, 600, 9.5f); }
+	TestFalse(TEXT("a round arm holds no slab"), Build(Arm, Settings, Section));
+	Settings.bFinishWearsSnow = false;
+	TestTrue(TEXT("an arm whose finish would stay bare keeps its slab"), Build(Arm, Settings, Section));
+	Settings.bFinishWearsSnow = true;
+	TArray<FTriangle> Rail;
+	AddRoofSnowBox(Rail, {-100, -3.8f, 30}, {100, 3.8f, 40});
+	TestTrue(TEXT("a flat rail keeps its cap"), Build(Rail, Settings, Section));
+	// Close beside it, so that the two together are still as slender as a lamp.
+	AddRoofSnowBox(Arm, {-60, 15, 0}, {60, 60, 80});
+	TestTrue(TEXT("a broad top beside the arm keeps its slab"), Build(Arm, Settings, Section));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWinterWalkableDeckTest, "Mattekar.Seasons.WinterRoofSnow.WalkableDeck",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

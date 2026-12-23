@@ -4,6 +4,7 @@
 #include "AcCore/AcDatAnimation.h"
 #include "AcCore/AcDatContainer.h"
 #include "AcOriginalViewDatSource.h"
+#include "Async/Future.h"
 #include "Containers/Array.h"
 #include "Containers/ArrayView.h"
 #include "Containers/Map.h"
@@ -61,11 +62,13 @@ public:
 	void Reset();
 
 private:
+	/** Null while the DAT still opens (PendingPortal is valid) and for a clip it cannot read. */
 	const TArray<FAcFootPlant>* FindClipPlants(uint32 AnimationId);
 
 	AcOriginalView::FDatSourceTracker Source;
 	AcOriginalView::FDatSource PortalSource;
 	TUniquePtr<AcCore::FDatContainer> Portal;
+	TFuture<TUniquePtr<AcCore::FDatContainer>> PendingPortal;
 	bool bTriedPortal = false;
 	TMap<uint32, TArray<FAcFootPlant>> Clips;
 	TSet<uint32> MissingClips;

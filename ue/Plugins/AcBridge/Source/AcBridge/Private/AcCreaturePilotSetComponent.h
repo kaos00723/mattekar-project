@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "AcCreatureAwaitedBodies.h"
 #include "AcPresentationFrame.h"
 #include "AcCreaturePilotOwnedParts.h"
 #include "AcCreaturePilotPayloadLoads.h"
@@ -35,6 +36,9 @@ public:
 		FString& OutError, uint32 ClassId = 0, const FSHAHash* CorpseAppearance = nullptr, TOptional<float> CorpseScale = {},
 		const TArray<FAcCreaturePilotException>& Exceptions = {});
 	void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	/** Whether it holds a creature or a payload, so must tick even with none of its creatures in the frame: to let go
+	 *  of the creatures that left, then of the payload after ReleaseSeconds. */
+	bool HasPresence() const { return !Instances.IsEmpty() || Authored.IsValid(); }
 	void OnComponentDestroyed(bool bDestroyingHierarchy) override;
 	void Serialize(FArchive& Archive) override;
 	/** ObjectAppearance is the object's own client appearance when it is a known corpse. */
@@ -50,6 +54,7 @@ public:
 	USkeletalMesh* FindCoveredMesh(uint64 WornParts, TConstArrayView<int32> BoneParts, bool& bOutNothingLeft);
 private:
 	friend class FAcCreaturePilotRebindTest;
+	friend class FAcCreatureReplacementTickTest;
 	struct FInstance
 	{
 		TWeakObjectPtr<UAcCreaturePilotComponent> Pilot;
@@ -78,6 +83,8 @@ private:
 	UAcCreaturePilotComponent* CreatePilot(USkeletalMeshComponent& Driver, uint32 ObjectId, FString& OutError);
 	/** True once a registration's payload is loaded at some tier; false while it loads, or for good when both failed. */
 	bool EnsurePayload();
+	/** Keeps a creature new in view undrawn while its payload loads, for a few frames at most (#9405). */
+	void AwaitPayload(const FAcCoherentPresentationFrameV1& Frame, uint32 ObjectId, USkeletalMeshComponent& Driver, double NowSeconds);
 	/** Holds the payload at the tier its creatures want (ADR 0057): notes when one is prominent enough for its finer
 	 *  levels, and once the wanted tier's load is ready swaps every pilot onto it in place. */
 	void UpdateResidency(double NowSeconds);
@@ -93,6 +100,7 @@ private:
 	 *  with the registration, not the payload: whether a creature draws Remastered decides whether it loads. */
 	FAcCreaturePilotOwnedParts OwnedParts;
 	bool bPayloadFailed = false;
+	FAcCreatureAwaitedBodies AwaitedBodies;
 	/** A tier whose load failed is not asked for again; the other one stands in. */
 	bool bFarFailed = false;
 	bool bNearFailed = false;

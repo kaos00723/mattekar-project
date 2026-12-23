@@ -25,9 +25,9 @@ bool FAcTerrainShaderSelectionTest::RunTest(const FString& Parameters)
 	Assets->NonVolcanicTerrainVariants[2] = Regional;
 	Assets->CommonTerrainVariants.SetNum(4);
 	Assets->CommonTerrainVariants[2] = Common;
-	TestEqual(TEXT("outside both regions selects the common shader"),
+	TestEqual(TEXT("ordinary ground selects the common shader"),
 		Assets->ResolveSurfaceShaderVariant(Full, false, false), static_cast<UMaterialInterface*>(Common));
-	TestEqual(TEXT("tundra retains its composition"),
+	TestEqual(TEXT("ground near obsidian plains keeps the obsidian layer"),
 		Assets->ResolveSurfaceShaderVariant(Full, false, true), static_cast<UMaterialInterface*>(Regional));
 	TestEqual(TEXT("volcanic region retains the full shader"),
 		Assets->ResolveSurfaceShaderVariant(Full, true, false), static_cast<UMaterialInterface*>(FullQuality));

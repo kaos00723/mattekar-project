@@ -30,6 +30,11 @@ public:
 	void ClearVisible();
 	TArray<uint8> CopyGrassExclusion(uint32 Landblock) const;
 	bool IsPagePending(uint32 Landblock) const;
+	bool IsGroundBindingPending(uint32 Landblock) const;
+	bool DeferTerrainVisibilityIfPending(uint32 Landblock, AActor& TerrainActor);
+	bool DeferOuterTerrainVisibilityIfPending(uint32 Landblock, AActor& TerrainActor, uint32 PlayerLandblock);
+	bool IsTerrainVisibilityDeferred(uint32 Landblock) const { return DeferredTerrainVisibility.Contains(Landblock); }
+	uint64 GetGroundVisibilityRevision() const { return GroundVisibilityRevision; }
 	void BindObsidianSurface(UMaterialInstanceDynamic& Material);
 
 	// Install a transient editor study in place of the streamed region.
@@ -74,12 +79,34 @@ private:
 		bool bSetRigidShadows = false;
 	};
 	TMap<uint32, FGroundBinding> Ground;
+	struct FDeferredTerrainVisibility
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Component;
+		double DeferredAtSeconds = 0.0;
+	};
+	TMap<uint32, FDeferredTerrainVisibility> DeferredTerrainVisibility;
+	uint64 GroundVisibilityRevision = 0;
+	bool IsAnyGroundStreamPending(uint32 Landblock) const;
+	void FlushDeferredTerrainVisibility(const UAcWorldStreamer& Streamer, const TSet<uint32>& Resident,
+		uint32 PlayerWord, int32 RevealBelowDistance);
+	void RevealAllDeferredTerrain();
 	void RestoreGround(uint32 Landblock, const FGroundBinding& Binding);
 	UPROPERTY(Transient) TMap<uint32, TObjectPtr<UMaterialInstanceDynamic>> OriginalGround;
 	FIntVector LastOrigin = FIntVector::ZeroValue;
 
 	static int32 GroundRegionPriority(const UAcRegionalSceneryData& Region);
 	void UpdateGround(UAcWorldStreamer& Streamer, const TSet<uint32>& Resident);
+#if WITH_EDITOR
+	/** Compile the pipelines of the water and the far terrain in the background. They are procedural meshes, which never ask for their own. */
+	void RequestProceduralSurfacesEarly();
+	/** Compile the ground pipelines of every region in the background, so they are usually ready before the player arrives. */
+	void RequestGroundEarly(const UAcWorldStreamer& Streamer, const TSet<uint32>& Resident);
+#endif
+#if WITH_EDITORONLY_DATA
+	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInterface>> EarlySurfaces;
+	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInterface>> EarlyGround;
+	FString EarlyGroundTier;
+#endif
 	void AddRegion(UAcRegionalSceneryData& Region);
 	void RemoveRegion(UAcRegionalSceneryData& Region);
 	bool EnsureCellActor(FCellState& Cell, UWorld& World);

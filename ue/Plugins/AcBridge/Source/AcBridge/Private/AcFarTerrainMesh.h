@@ -13,9 +13,9 @@
  *
  * The world is cut into tiles of TileBlocks x TileBlocks landblocks. A tile draws the landblocks inside the far
  * square and outside the window square (both centred on the player's block). Each drawn landblock is
- * SamplesPerBlock x SamplesPerBlock quads on every fourth authored vertex (0, 4, 8), so a landblock is eight
- * triangles; neighbouring tiles share their edge vertices exactly. Where a drawn block meets the window, a skirt
- * hangs from its edge so the coarse edge never shows a crack against the full-detail terrain beside it.
+ * SamplesPerBlock x SamplesPerBlock quads (8x8 = 128 triangles at the native 24 m vertex spacing); neighbouring
+ * tiles share their edge vertices exactly. Where a drawn block meets the window, a skirt hangs from its edge so
+ * the far edge never shows a crack against the full-detail terrain beside it.
  */
 namespace AcFarTerrainMesh
 {
@@ -108,6 +108,28 @@ namespace AcFarTerrainMesh
 		TArray<int32> Triangles;
 	};
 
+	/** A tile's grid vertices, which no choice of drawn blocks changes. The tiles beside the streamed window redraw
+	 *  for every block that streams in or out, so the domain keeps theirs (#9385). */
+	struct FTileGround
+	{
+		/** The TileVerts x TileVerts grid, without triangles. */
+		FTileMesh Grid;
+		/** Which grid points have terrain, with a one-point border. */
+		TArray<bool> Valid;
+	};
+
+	/** A tile's forest cards block by block. A block's cards depend on the drawn blocks around it only, so a redraw
+	 *  makes again just those near a block that changed (#9385). */
+	struct FForestCardBlocks
+	{
+		TArray<float> Heights;
+		TArray<uint16> Words;
+		TArray<uint8> Valid;
+		TArray<FForestCardsMesh> Blocks;
+		/** The drawn blocks around each block its cards were made for. */
+		TArray<uint16> Neighbours;
+	};
+
 	/** The tile holding a landblock coordinate. */
 	inline int32 TileOf(int32 Block)
 	{
@@ -130,6 +152,11 @@ namespace AcFarTerrainMesh
 	 *  AcSeasonSpringAridMeadow of its meadow eligibility; sheltered ground takes less cover (AcWinterShelter::Apply). */
 	void BuildTile(int32 TileX, int32 TileY, uint64 Drawn, const FBlockRect& Window, FVertexSampler Sample,
 		FCoverAffinity CoverAffinity, FSpringArid SpringArid, FWinterShelter WinterShelter, FTileMesh& Out);
+	/** BuildTile in two steps: the grid, then the triangles and skirts of the drawn blocks. */
+	void BuildTileGround(int32 TileX, int32 TileY, FVertexSampler Sample, FCoverAffinity CoverAffinity,
+		FSpringArid SpringArid, FWinterShelter WinterShelter, FTileGround& Out);
+	void BuildTileFaces(int32 TileX, int32 TileY, uint64 Drawn, const FBlockRect& Window, const FTileGround& Ground,
+		FTileMesh& Out);
 	/** The same with no arid or sheltered ground. */
 	void BuildTile(int32 TileX, int32 TileY, uint64 Drawn, const FBlockRect& Window, FVertexSampler Sample,
 		FCoverAffinity CoverAffinity, FTileMesh& Out);
@@ -140,6 +167,10 @@ namespace AcFarTerrainMesh
 	/** Build procedural distant forest ridge silhouette cross-cards on wooded drawn blocks of a tile (#8998). */
 	void BuildForestCards(int32 TileX, int32 TileY, uint64 Drawn, FVertexWordSampler SampleWord,
 		FCoverAffinity CoverAffinity, FSpringArid SpringArid, FWinterShelter WinterShelter, FForestCardsMesh& Out);
+	/** The same, reusing what InOutBlocks holds of this tile from an earlier build (empty = nothing). */
+	void BuildForestCards(int32 TileX, int32 TileY, uint64 Drawn, FVertexWordSampler SampleWord,
+		FCoverAffinity CoverAffinity, FSpringArid SpringArid, FWinterShelter WinterShelter,
+		FForestCardBlocks& InOutBlocks, FForestCardsMesh& Out);
 
 	/** Woodland canopy density (0..1) from an AC terrain word, excluding water and road cells. */
 	float WoodlandCanopy(uint16 TerrainWord);

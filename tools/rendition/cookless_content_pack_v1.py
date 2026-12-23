@@ -67,7 +67,8 @@ from tools.rendition import process_speed, production_pack_v1 as production  # n
 from tools.rendition.cookless_export_cache_v1 import (  # noqa: E402  (re-exported)
     EXPORT_CACHE_SCHEMA, _evict_cache_entry, _export_step_dependencies, _hash_paths, _load_export_cache,
     _output_stats, _python_closure_fingerprint, _prior_path, _same_bytes, _set_aside_outputs, _settle_priors, _write_export_cache,
-    DATPIPE_SOURCE_FINGERPRINT_NAME, datpipe_source_fingerprint, published_source_fingerprint)
+    DATPIPE_SOURCE_FINGERPRINT_NAME, datpipe_source_fingerprint, export_datpipe_fingerprint,
+    published_source_fingerprint)
 
 UPROJECT = str(REPO / "ue" / "Mattekar.uproject")
 CONTENT_ACASSETS = REPO / "ue" / "Content" / "AcAssets"
@@ -745,7 +746,7 @@ def _export_from(dat, timings, *, use_cache, max_workers, select_steps=None, fai
     start = time.monotonic()
     try:
         dat_fingerprint = input_digest if input_digest is not None else _dat_content_fingerprint(dat)
-        datpipe_fingerprint = _datpipe_binary_fingerprint()
+        datpipe_fingerprint = export_datpipe_fingerprint(_datpipe_binary_fingerprint(), dat_fingerprint)
     except (OSError, ValueError) as exc:
         return _report_export_failure("fingerprint DATs + exporters", exc, failure_lines)
     elapsed = time.monotonic() - start

@@ -10,6 +10,7 @@
 #include "AcRuntimeSkeletalAssembly.h"
 #include "AcRuntimeSkeletalCacheDomain.h"
 #include "AcRuntimeSkeletalMesh.h"
+#include "AcTeleportGate.h"
 #include "Animation/SkeletalMeshActor.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/Engine.h"
@@ -252,6 +253,34 @@ bool FAcPartTextureRemapCompositionTest::RunTest(const FString&)
 		nullptr, &LegacyIndices, nullptr, Frame.Get(), PaletteHashes, false, Remaps, true);
 	TestTrue(TEXT("an untruncated native frame can remove the palette"),
 		State.RuntimeSlotPalettes && State.RuntimeSlotPalettes->Palettes.IsEmpty());
+
+	// #9240: a loading hold's spent allowance puts a changed character off, and a later tick composes it.
+	TStrongObjectPtr<UAcTeleportGate> Gate(NewObject<UAcTeleportGate>());
+	Gate->bHolding = true;
+	Gate->bPortalActive = true;
+	Domain->TeleportGate = Gate.Get();
+	const TArray<AcCore::FTextureMapChange> Changed = {{0, Source, FirstTarget}};
+	const auto ComposeChanged = [&]()
+	{
+		return Domain->MaintainRuntimeRigComposition(State, Actor, SetupId,
+			nullptr, &LegacyIndices, nullptr, Frame.Get(), PaletteHashes, false, Changed, true);
+	};
+	UTexture* const Before = BoundTexture(0);
+	Domain->HoldComposeSpentSeconds = 10.0;
+	TestFalse(TEXT("a spent allowance reports the character waiting"), ComposeChanged());
+	TestEqual(TEXT("a waiting character keeps its look"), BoundTexture(0), Before);
+	Domain->HoldComposeSpentSeconds = 0.0;
+	TestTrue(TEXT("the next tick composes it"), ComposeChanged());
+	TestEqual(TEXT("the late composition is the changed one"), BoundTexture(0), static_cast<UTexture*>(FirstTexture));
+	TestTrue(TEXT("composing counts against the allowance"), Domain->HoldComposeSpentSeconds > 0.0);
+	Domain->HoldComposeSpentSeconds = 10.0;
+	TestTrue(TEXT("a settled character never waits"), ComposeChanged());
+	const uint32 SettledSignature = State.AppliedRuntimeComposeSig.Get(0);
+	Gate->bRevealing = true;
+	TestTrue(TEXT("a reveal composes a late change whatever was spent"), Domain->MaintainRuntimeRigComposition(State, Actor,
+		SetupId, nullptr, &LegacyIndices, nullptr, Frame.Get(), PaletteHashes, false, {}, true));
+	TestTrue(TEXT("the late change is composed at the reveal"), State.AppliedRuntimeComposeSig.IsSet() &&
+		State.AppliedRuntimeComposeSig.GetValue() != SettledSignature);
 	return true;
 }
 

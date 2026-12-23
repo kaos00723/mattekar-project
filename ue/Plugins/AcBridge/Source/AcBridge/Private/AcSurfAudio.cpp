@@ -186,17 +186,17 @@ bool UAcSurfAudio::EnsureSounds()
 	}
 	if (Pending.IsValid() && Pending.IsReady())
 	{
-		const FBank Bank = Pending.Consume();
-		for (const AcPreparedSounds::FSound& Sound : Bank.Sounds)
+		FBank Bank = Pending.Consume();
+		for (AcPreparedSounds::FSound& Sound : Bank.Sounds)
 		{
 			UAcRuntimeSoundWave* Wave = NewObject<UAcRuntimeSoundWave>(this);
 			if (Sound.Role == TEXT("bed"))
 			{
-				Wave->InitializeFromRuntimeData(Sound.Data, EAcRuntimeSoundPlayback::Loop);
+				Wave->InitializeFromRuntimeData(MoveTemp(Sound.Data), EAcRuntimeSoundPlayback::Loop);
 				Bed = Wave;
 				continue;
 			}
-			Wave->InitializeFromRuntimeData(Sound.Data);
+			Wave->InitializeFromRuntimeData(MoveTemp(Sound.Data));
 			if (Sound.Role == TEXT("break"))
 			{
 				Breaks.Add(Wave);

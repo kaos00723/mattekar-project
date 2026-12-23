@@ -24,6 +24,7 @@ static constexpr float AcDefaultCoversCm = 150.0f;
 
 FVector FAcLightSlot::LightLocation() const
 {
+	if (IsMineLantern(Kind)) { return Mount.TransformPosition(AcMineWickOffset); }
 	if (Kind == EAcLightSlotKind::QuartzPocket)
 	{
 		return Mount.TransformPosition(AcQuartzGlowOffset);
@@ -48,9 +49,43 @@ static bool IsSlotBlocked(const FAcLightSlot& Slot, TConstArrayView<FBox> Props)
 	const FBox Clearance = Slot.PrefabClearance();
 	for (const FBox& Prop : Props)
 	{
-		if (AcPrefabLightSlots::IsBlockingProp(Prop) && Prop.Intersect(Clearance)) { return true; }
+		if (AcPrefabLightSlots::IsBlockingProp(Prop, Slot.Kind) && Prop.Intersect(Clearance)) { return true; }
 	}
 	return false;
+}
+
+void FAcLightRoom::FitMineLanterns(uint32 AnchorCell, TConstArrayView<FVector> Lights, TConstArrayView<FBox> Props)
+{
+	// The two wall plates are alternatives. In an unlit cut prefer either
+	// bank, then fall through to the torch if both hangers are obstructed.
+	const uint32 Seed = AnchorCell * 2654435769u;
+	const uint32 Wear = Seed >> 30;
+	double BestDistance = 145.;
+	FAcLightSlot* Spare = nullptr;
+	for (FAcLightSlot& Slot : Slots)
+	{
+		if (!IsMineLantern(Slot.Kind)) { continue; }
+		Slot.Wick = EAcLanternWick::Full;
+		const bool bPreferRight = (Seed & 0x10000u) != 0;
+		Slot.Priority = (Slot.Mount.GetLocation().X > 0.) == bPreferRight ? -2 : -1;
+		// In half the retail-lit cuts retain one housing away from the
+		// torch. Suppression alone does not check furniture clearance.
+		if (!bRetailLightsFirst || Lights.IsEmpty() || (Wear != 0 && Wear != 3) || IsSlotBlocked(Slot, Props))
+		{
+			continue;
+		}
+		double Nearest = UE_DOUBLE_BIG_NUMBER;
+		for (const FVector& Light : Lights)
+		{
+			Nearest = FMath::Min(Nearest, FVector::Dist(Slot.LightLocation(), Light));
+		}
+		if (Nearest > BestDistance)
+		{
+			BestDistance = Nearest;
+			Spare = &Slot;
+		}
+	}
+	if (Spare) { Spare->Wick = Wear == 0 ? EAcLanternWick::Out : EAcLanternWick::Low; }
 }
 
 static void FitElbowCrown(FAcLightSlot& Slot, TConstArrayView<FBox> Props, FRandomStream& Random, bool bHasWestElbow)
@@ -300,10 +335,11 @@ FAcLightSlotResolution AcPrefabLightSlots::Resolve(const FAcLightRoom& Room, TCo
 	return Result;
 }
 
-bool AcPrefabLightSlots::IsBlockingProp(const FBox& Prop)
+bool AcPrefabLightSlots::IsBlockingProp(const FBox& Prop, EAcLightSlotKind Kind)
 {
 	const FVector Size = Prop.GetSize();
-	return Prop.IsValid && Size.Z >= MinBlockingPropHeightCm && Size.X * Size.Y <= MaxBlockingPropFootprintCm2;
+	return Prop.IsValid && Size.Z >= MinBlockingPropHeightCm &&
+		(Kind == EAcLightSlotKind::MineHoistLantern || Size.X * Size.Y <= MaxBlockingPropFootprintCm2);
 }
 
 const TCHAR* AcPrefabLightSlots::StateName(EAcLightSlotState State)
@@ -430,6 +466,9 @@ bool AcPrefabLightSlots::ReadSlot(const FJsonObject& Object, FAcLightSlot& OutSl
 	}
 	if (Kind == TEXT("wall_torch")) { OutSlot.Kind = EAcLightSlotKind::WallTorch; }
 	else if (Kind == TEXT("oil_lamp")) { OutSlot.Kind = EAcLightSlotKind::PassageOilLamp; }
+	else if (Kind == TEXT("mine_lantern")) { OutSlot.Kind = EAcLightSlotKind::MineLantern; }
+	else if (Kind == TEXT("mine_bracket")) { OutSlot.Kind = EAcLightSlotKind::MineBracketLantern; }
+	else if (Kind == TEXT("mine_hoist")) { OutSlot.Kind = EAcLightSlotKind::MineHoistLantern; }
 	else if (Kind == TEXT("quartz_pocket") || Kind == TEXT("ceiling_quartz")) { OutSlot.Kind = EAcLightSlotKind::QuartzPocket; }
 	else if (Kind == TEXT("fixture")) { OutSlot.Kind = EAcLightSlotKind::Fixture; }
 	else
@@ -461,6 +500,22 @@ bool AcPrefabLightSlots::ReadSlot(const FJsonObject& Object, FAcLightSlot& OutSl
 		}
 	}
 	OutSlot.Clearance = OutSlot.Kind == EAcLightSlotKind::WallTorch ? AcWallTorchClearance : AcFixtureClearance;
+	if (OutSlot.Kind == EAcLightSlotKind::MineLantern)
+	{
+		OutSlot.Mount.SetScale3D(FVector(.80));
+		OutSlot.Clearance = FBox(FVector(-32., -32., -85.), FVector(32., 32., 8.));
+	}
+	if (OutSlot.Kind == EAcLightSlotKind::MineBracketLantern)
+	{
+		OutSlot.Mount.SetScale3D(FVector(.90));
+		OutSlot.Clearance = FBox(FVector(-24., -63., -60.), FVector(24., 24., 22.));
+	}
+	if (OutSlot.Kind == EAcLightSlotKind::MineHoistLantern)
+	{
+		OutSlot.Mount.SetScale3D(FVector(1.30));
+		// Include the pull eye's arc under the breeze and spell wakes.
+		OutSlot.Clearance = FBox(FVector(-52., -54., -113.), FVector(70., 54., 174.));
+	}
 	if (OutSlot.Kind == EAcLightSlotKind::PassageOilLamp)
 	{
 		OutSlot.bStoryTorch = true;

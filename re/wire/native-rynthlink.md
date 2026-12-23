@@ -93,7 +93,7 @@ CharacterList.
 
 | Frame | Native behavior |
 |---|---|
-| `PRINT` | Each line is shown in chat with Rynth's chat type. |
+| `PRINT` | Each line is shown in chat with Rynth's chat type. If the game stalls for so long that events are lost, plugin lines go before the player's own (#9330). |
 | `SELECT` | Selects the object, as a click does (an unknown object clears the selection). |
 | `SEND_ACTION`, `SEND_ACTION_TRACKED` | Run through the session's typed operations (below). A tracked one is answered with `ACTION_RESULT`: accepted, busy or refused, code 0. |
 | `KEY`, `AUTORUN`, `STOP`, `FACE`, `JUMP` | Rynth's held keys, beside the player's (below). |
@@ -102,9 +102,9 @@ CharacterList.
 
 ## Actions
 
-Each of the 22 types in SPEC.md "Action types", and the ten that Rynth sends and draft 0.5
-does not list (drop `0x001B`, the advancement actions `0x0044`-`0x0047` and the five recalls), is decoded and checked in `AcCore::RynthLink::DecodeAction`
-(exact payload size, values in range); any other type or a bad payload is refused, never sent raw.
+Each of the 22 types in SPEC.md "Action types", and the 18 that Rynth sends and draft 0.5
+does not list (drop `0x001B`, the advancement actions `0x0044`-`0x0047`, the five recalls, and the vendor and trade actions), is decoded and checked in `AcCore::RynthLink::DecodeAction`
+(exact payload size, values in range); any other type or a bad payload is refused, never sent raw, and the log names each such type once per connection.
 Only in the world, and not while logging off. Each maps onto what the player's own input does, and
 runs at once on the transport thread: its game action, if any, is sent inside the call, so accepted
 means sent to the server, as the spec says. Chat and the recalls are the exception: they join the gameplay queue in
@@ -116,7 +116,7 @@ player's typed one.
 
 | Actions | Native operation |
 |---|---|
-| Use, use with target, put in container, split to container, get and wield, merge, give, drop, stop viewing contents | The inventory route: held as `RequestInventory` holds the player's (one item action at a time, so one behind another is busy), then planned and sent by `SendInventory`. A use or move the plan refuses is refused; one that is not ready (attacking, the use pacing) is busy. A craft that would ask the player locally is refused, as a Decal plugin's is. A drop (`0x001B`, the item id) drops the whole stack. |
+| Use, use with target, put in container, split to container, get and wield, merge, give, drop, stop viewing contents | The inventory route: held as `RequestInventory` holds the player's (one item action at a time, so one behind another is busy), then planned and sent by `SendInventory`. A use or move the plan refuses is refused; one that is not ready (attacking, the use pacing) is busy. Rynth counts a use busy until a UseDone (`0x01C7`), and the server sends none for a use that goes out as a move or a wield (an item on the ground is picked up), so the session sends Rynth alone one with no error when that action completes, fails or times out (#9334). A craft that would ask the player locally is refused, as a Decal plugin's is. A drop (`0x001B`, the item id) drops the whole stack. A refusal repeated for the same action, item, target and reason is shown on screen and logged once per run (the log adds a count); a busy one is only logged (#9333). So are refused casts, and vendor and trade actions in the log. |
 | Cast, targeted or not | `SendSpellCast`: the spell table checks, then the cast. |
 | Melee and missile attack | The combat bar: Rynth's power, then a press and release at its height, and the bar's step at once. Refused outside the matching stance and with the advanced combat interface on. The target becomes the selection (the ordinary interface attacks what is selected). |
 | Cancel attack, change combat mode | The combat bar's cancel (refused when there is nothing to cancel); the stance request (busy while a change is pending, refused when already in it). |
@@ -126,7 +126,25 @@ player's typed one.
 | Query health | Accepted for the selection, which the session already queries; refused for anything else, which would take the server's one health target from it. |
 | Answer a confirmation | The same answer path as a Decal plugin's (social, crafting, then the server's question). |
 | Raise vital, attribute or skill (`0x0044`-`0x0046`), train skill (`0x0047`) | `RunRynthAdvance`: target id, then XP or skill credits ([character-advancement.md](character-advancement.md)). It takes the character sheet's one pending slot, so either one is busy while the other's is in flight, until the target advances or 10 s pass. Any XP amount goes as sent, not only one point's cost. Refused for an unknown target, an untrained skill's raise, a stat at its cap, a trained skill's train, or more than the character has. |
-| Salvage | Sends `0x027D` with an owned UST and owned, suitable items. An empty panel is optional. A panel open for that UST keeps its material rule and slot order. A direct request keeps Rynth's item order. Player-staged items block the request. Rynth receives an action acknowledgment and the usual server inventory and salvage messages. |
+| Vendor buy (`0x005F`), sell (`0x0060`) | The vendor id, a line count, then an amount and an item id per line; a buy ends with the vendor's currency class (0 for pyreals). `RunRynthVendor` quotes and checks the lines as a Decal plugin's list and sends them through `SendVendor`, beside the vendor window's lists: what the player has picked stays, and the window stays open. Refused when that vendor is not open in the client, a line does not fit its stock, the purse or a whole stack, or the player has the item up for sale. Busy while an item action, or a use still awaiting its UseDone, is in flight, and while attacking. |
+| Trade open (`0x01F6`), add (`0x01F8`), accept (`0x01FA`), decline (`0x01FB`), reset (`0x0204`), close (`0x01F7`) | Open takes the player's id and goes through the trade window's own request. The others are a Decal plugin's operations, so several adds can go in a row, and are refused with no trade open. Add takes the item and a slot, which is not used. Accept carries the game's Trade object (partner, stamp, stage, flags, both item lists): the session sends its own, and refuses when Rynth's partner, stamp or items are not those of the trade the client shows, which changed since. The acceptance flags and the items' order are not compared: the deal is the same. |
+| Salvage | Sends `0x027D` with an owned UST and owned, suitable items. An empty panel is optional. A panel open for that UST keeps its material rule and slot order. A direct request keeps Rynth's item order. Player-staged items block the request, and one unsuitable item refuses all of it. One behind an item action or the player's own salvage is held and sent once that settles; after 2.5 s it is busy, as is a second salvage or an item action behind a held one. It does not wait behind an earlier plugin salvage (below). Rynth receives an action acknowledgment and the usual server inventory and salvage messages. |
+
+**Unanswered salvages (#9323).** Rynth counts a salvage as sent once it leaves, waits 3 s for its items to
+leave the pack, and then uses the Ust and tries the panel; it does not read the acknowledgment. Stock ACE
+sends nothing when it skips every item, and answers a bag combine only with the new bags: past 100 units
+that is one capped bag (`salvage_handle_overages` off, the default), which the session cannot match to
+the request. So a Rynth salvage goes out behind an unanswered one, as a Decal plugin's does. The player's
+own salvage still waits (up to 60 s) for an answer to a plugin's item batch, since the result names no request;
+a bag combine never gets a result, so it holds the player for at most 15 s.
+
+**Held salvages (#9335).** A pickup keeps the item route for the walk and the animation: 0.8 to 2 s against
+ACE, one after another while Rynth loots. A salvage answered Busy in that time cost a panel each time, since
+Rynth does not read the answer. The hold ends before Rynth's 3 s do. Using a summoning essence does not hold
+the route, and ACE salvages during the summon.
+
+The log (`LogAcNativeSalvage`, Log level) names why a salvage was busy or refused, once per reason until one
+goes out, and any salvage no server message matched within 15 s.
 
 ## Movement
 
@@ -171,15 +189,24 @@ sends the player's input back.
 - **Input.** A Slate input preprocessor routes mouse events according to window order: while a higher
   Mattekar surface covers the pointer (Settings/System Menu, a kit menu, Edit HUD, a popup window, or a
   HUD/kit window above resting panels), Rynth receives a hover-leave move once and never takes the press
-  or wheel. An uncovered press or wheel inside the area goes to Rynth, and not the game, while the last
-  frame says a Rynth window is under the pointer; its release goes to Rynth wherever the pointer is then.
+  or wheel. An uncovered press or wheel goes to Rynth, and not the game, while the last frame says a Rynth
+  window is under the pointer and drew something there; its release goes to Rynth wherever the pointer is
+  then. A window's contents are clipped to the window, so that clip counts whole; its frame and background
+  are clipped to the whole area (ImGui does so), so their triangles count.
   Shell modals (`UMattekarSettingsSubsystem`) call `SetShellModalActive`, releasing held input and text
-  focus until closed. Keys go to Rynth while it has the keyboard, and their releases follow; clicking
-  outside Rynth releases its keyboard and text focus. While Rynth wants text, a zero-size widget holds
+  focus until closed. Keys go to Rynth while it has the keyboard, and their releases follow. A press
+  outside Rynth is the game's and ends Rynth's keyboard and text focus on our side at once: later frames
+  that still ask for them do not count until one stops asking or the player presses in Rynth. Rynth hears a click
+  on nothing and `FocusLost`, which end ImGui's text box and close its popups. While Rynth wants text, a zero-size widget holds
   keyboard focus so typed characters (surrogate pairs joined) reach it; when it stops, the keyboard goes
   back to what had it (a click into chat meanwhile keeps it there). Leaving the application lets go of
   everything (`FocusLost`); leaving the world does too, sent by the transport thread, since the
   connection outlives a character switch.
+- **A stuck RynthHost (#9331).** Rynth sends no frame for input that changes nothing in its picture, so
+  silence alone is not a fault. When input it took goes unanswered for 0.5 s, the session hides and shows
+  the view, which a live Rynth answers with a frame at once (it sends its font again too). With no frame
+  0.5 s later the game gets the mouse and keys, over Rynth's windows as well, until the next frame; the
+  log (`LogAcRynthPanels`) says so.
 - **Showing them.** On while the link is ready; `/rui` or `ac.Rynth.TogglePanels` hides and
   shows them, `ac.Rynth.Panels 0` keeps them off.
 - **Checking them live.** `ac.Rynth.Pointer X Y` and `ac.Rynth.Click X Y` (development builds)
@@ -228,6 +255,6 @@ rings, and RynthVision's unclimbable slopes and water.
 `py tools/rynthlink/stand_in_host.py` writes the discovery file and answers as a minimal Rynth
 with the prefixes `/ra` and `/rynth`, and the plugin lists a RynthHost 0.5 answers (it runs no plugin
 code; `/rynth` lists and switches them): `/ra status` reports what it has received (message kinds, pose, selection,
-server time, own actions, cameras, coordinate clicks), `/ra select <hex id>` selects, `/ra draw` sends a ring at the player and a line north of it (`/ra draw off` clears them), `/ra panel [x y w h|off]` (or `--panel`) draws a clickable test panel and logs clicks, `/ra say <text>` and `/ra use|drop <hex id>` send tracked actions
-(their results show in chat), as does `/ra raise vital|attribute|skill|train <id> <xp or credits>`, `/ra action` sends one Mattekar refuses, `/ra bye`
+server time, own actions, cameras, coordinate clicks), `/ra select <hex id>` selects, `/ra draw` sends a ring at the player and a line north of it (`/ra draw off` clears them), `/ra panel [x y w h|off]` (or `--panel`) draws a clickable test panel and logs clicks, `/ra keys [off]` lets a click in it take the keyboard, `/ra stall <seconds>` stops answering with the connection open, `/ra say <text>`, `/ra use|drop|unview <hex id>`, `/ra loot <item> <container>` and `/ra salvage <ust> <item>...` send tracked actions
+(their results show in chat), as does `/ra raise vital|attribute|skill|train <id> <xp or credits>`, `/ra action` sends one Mattekar refuses, actions joined with ` ; ` go out back to back, `/ra bye`
 drops the connection to exercise the retry. A `COORDINATE_CLICK` is logged and echoed to chat.

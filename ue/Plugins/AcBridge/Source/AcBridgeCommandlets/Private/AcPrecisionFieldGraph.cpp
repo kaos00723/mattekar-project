@@ -5,6 +5,7 @@
 #include "Materials/MaterialExpressionAdd.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialExpressionComponentMask.h"
+#include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionObjectPositionWS.h"
@@ -107,5 +108,45 @@ UMaterialExpression* AcPrecisionField::AddWorldAnchoredUv(UMaterial& Material, U
 	Pin.InputName = TEXT("Uv");
 	Pin.Input.Connect(0, Mapped);
 	Demote->Code = TEXT("return Uv;");
+	return Demote;
+}
+
+UMaterialExpression* AcPrecisionField::AddWorldPositionMeters(UMaterial& Material, int32 X, int32 Y)
+{
+	UMaterialParameterCollection* World = LoadObject<UMaterialParameterCollection>(nullptr,
+		TEXT("/Game/Mattekar/RuntimeContent/MPC_AcWorld.MPC_AcWorld"));
+	UMaterialExpressionWorldPosition* Position = CreateWorldPosition(Material, X - 700, Y);
+	UMaterialExpressionCollectionParameter* Origin =
+		CreateExpression<UMaterialExpressionCollectionParameter>(Material, X - 700, Y + 120);
+	UMaterialExpressionComponentMask* OriginXYZ =
+		CreateExpression<UMaterialExpressionComponentMask>(Material, X - 550, Y + 120);
+	UMaterialExpressionAdd* Absolute = CreateExpression<UMaterialExpressionAdd>(Material, X - 400, Y);
+	UMaterialExpressionConstant* CmToM = CreateExpression<UMaterialExpressionConstant>(Material, X - 400, Y + 120);
+	UMaterialExpressionMultiply* Scaled = CreateExpression<UMaterialExpressionMultiply>(Material, X - 250, Y);
+	UMaterialExpressionCustom* Demote = CreateExpression<UMaterialExpressionCustom>(Material, X, Y);
+	if (!World || !Position || !Origin || !OriginXYZ || !Absolute || !CmToM || !Scaled || !Demote)
+	{
+		return nullptr;
+	}
+	Origin->Collection = World;
+	Origin->ParameterName = TEXT("WorldOriginCm");
+	Origin->ParameterId = World->GetParameterId(Origin->ParameterName);
+	OriginXYZ->R = true;
+	OriginXYZ->G = true;
+	OriginXYZ->B = true;
+	OriginXYZ->A = false;
+	OriginXYZ->Input.Connect(0, Origin);
+	Absolute->A.Connect(0, Position);
+	Absolute->B.Connect(0, OriginXYZ);
+	CmToM->R = 0.01f;
+	Scaled->A.Connect(0, Absolute);
+	Scaled->B.Connect(0, CmToM);
+	Demote->Description = TEXT("World-anchored position (m)");
+	Demote->OutputType = CMOT_Float3;
+	Demote->Inputs.Reset();
+	FCustomInput& Pin = Demote->Inputs.AddDefaulted_GetRef();
+	Pin.InputName = TEXT("PosM");
+	Pin.Input.Connect(0, Scaled);
+	Demote->Code = TEXT("return PosM;");
 	return Demote;
 }

@@ -158,28 +158,25 @@ void AcSeaSurfaceMesh::BuildSpraySection(const FProcMeshSection& Water, TConstAr
 	}
 }
 
-void AcSeaSurfaceMesh::PadWaveBounds(UProceduralMeshComponent& Mesh)
+void AcSeaSurfaceMesh::PadWaveBounds(FProcMeshSection& Water)
 {
-	if (FProcMeshSection* Water = Mesh.GetProcMeshSection(0))
-	{
-		Water->SectionLocalBox = Water->SectionLocalBox.ExpandBy(FVector(0.0, 0.0, WaveBoundsPadCm));
-		// Recomputes the component bounds from the sections and pushes them to the render thread.
-		Mesh.SetProcMeshSection(0, *Water);
-	}
+	Water.SectionLocalBox = Water.SectionLocalBox.ExpandBy(FVector(0.0, 0.0, WaveBoundsPadCm));
 }
 
-void AcSeaSurfaceMesh::AddSpray(UProceduralMeshComponent& Mesh, UMaterialInstanceDynamic& Surface,
-	TConstArrayView<uint8> SurfProximity)
+void AcSeaSurfaceMesh::SetSection(UProceduralMeshComponent& Mesh, int32 Index, FProcMeshSection&& Section)
 {
-	const FProcMeshSection* Water = Mesh.GetProcMeshSection(0);
-	if (!Water || SurfProximity.IsEmpty() || Surface.K2_GetScalarParameterValue(TEXT("WaterQuality")) < 1.5f ||
+	Mesh.SetProcMeshSection(Index, FProcMeshSection());
+	FProcMeshSection* Slot = Mesh.GetProcMeshSection(Index);
+	*Slot = MoveTemp(Section);
+	// Self-assignment: recomputes the component bounds and pushes them to the render thread.
+	Mesh.SetProcMeshSection(Index, *Slot);
+}
+
+void AcSeaSurfaceMesh::AddSpray(
+	UProceduralMeshComponent& Mesh, UMaterialInstanceDynamic& Surface, FProcMeshSection&& Spray)
+{
+	if (Spray.ProcVertexBuffer.IsEmpty() || Surface.K2_GetScalarParameterValue(TEXT("WaterQuality")) < 1.5f ||
 		Surface.K2_GetScalarParameterValue(TEXT("WaterFoamClassGate")) <= 0.0f)
-	{
-		return;
-	}
-	FProcMeshSection Spray;
-	BuildSpraySection(*Water, SurfProximity, Spray);
-	if (Spray.ProcVertexBuffer.IsEmpty())
 	{
 		return;
 	}
@@ -197,6 +194,6 @@ void AcSeaSurfaceMesh::AddSpray(UProceduralMeshComponent& Mesh, UMaterialInstanc
 			Instance->SetTextureParameterValue(Name, Surface.K2_GetTextureParameterValue(Name));
 		}
 		Mesh.SetMaterial(1, Instance);
-		Mesh.SetProcMeshSection(1, Spray);
+		SetSection(Mesh, 1, MoveTemp(Spray));
 	}
 }

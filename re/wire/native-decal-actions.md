@@ -62,8 +62,8 @@ dispatch and closes the endpoint when the session closes.
 | `SelectItem`, including ID zero | Select a resolved object in the active world or clear the selection. |
 | `get_CurrentSelection` | Read the native session's published selection, including changes from the native UI. A successful plug-in `SelectItem` is visible to the caller immediately. |
 | `get_ChatState` | Read whether the in-world chat entry owns keyboard focus. A focused entry reports `VARIANT_TRUE` whether empty or holding an unsent draft. |
-| `CastSpell` | Use the spell already known to the character and the explicit target or current native selection. The native cast route checks the spell and components and answers once the cast is sent, as retail Decal returns after handing the cast to the client; the server's UseDone reaches the plugin as the game's own events. The sidecar's plugin thread waits on this reply, so holding it to UseDone froze the player's chat and plugin windows through a buff sequence (MATTEKAR-15). A cast the session declines itself (Refused) or that waits behind another use (Busy) returns `S_OK` to the plugin (#5654); the session's notice still tells the player why. |
-| `UseItem`, mode 0, and `ApplyItem` | Use the native inventory route and its one pending item action. A server-backed use waits for the matching server result. A use the session drops (Busy while one is pending, or Refused, as inside the 0.2 s use throttle) returns `S_OK` to the plugin, as retail Decal returns after handing the use to the client; a server refusal reported on the pipe is not raised as an exception either. Using an owned Ust opens the existing local salvage panel. An `ApplyItem` (or `UseItem(item, 1)`, which the sidecar sends as `ApplyItem` on the current selection) of an uncharged mana stone on an item, or of salvage with the crafting chance dialog off, sends at once without the warning the player's own cursor pick asks first (`ItemHolder::TargetAcquired`). Retail's use on the selected target (`ItemHolder::UseObject`, `0x5898B0`, use state 1) checks only that the pair is compatible, and VTank's mana tank (`ApplyItem(empty stone, loot item)`) drains loot into its stones unattended on stock (#8420). With the chance dialog on, the server's chance question follows, which a plugin can answer. A chess board stays a gameplay UI action. |
+| `CastSpell` | Use the spell already known to the character and the explicit target or current native selection. The native cast route checks the spell and components and answers once the cast is sent, as retail Decal returns after handing the cast to the client; the server's UseDone reaches the plugin as the game's own events. The sidecar's plugin thread waits on this reply, so holding it to UseDone froze the player's chat and plugin windows through a buff sequence (MATTEKAR-15). A cast the session declines itself (Refused) or that waits behind another use (Busy) returns `S_OK` to the plugin (#5654); the session's notice still tells the player why, once per run of the same refusal (#9333). |
+| `UseItem`, mode 0, and `ApplyItem` | Use the native inventory route and its one pending item action. A server-backed use waits for the matching server result. A use the session drops (Busy while one is pending, or Refused, as inside the 0.2 s use throttle) returns `S_OK` to the plugin, as retail Decal returns after handing the use to the client; a server refusal reported on the pipe is not raised as an exception either. The screen notice shows a refusal once per run of the same action, item, target and reason, and never a busy one: the player did not act (#9333). Using an owned Ust opens the existing local salvage panel. An `ApplyItem` (or `UseItem(item, 1)`, which the sidecar sends as `ApplyItem` on the current selection) of an uncharged mana stone on an item, or of salvage with the crafting chance dialog off, sends at once without the warning the player's own cursor pick asks first (`ItemHolder::TargetAcquired`). Retail's use on the selected target (`ItemHolder::UseObject`, `0x5898B0`, use state 1) checks only that the pair is compatible, and VTank's mana tank (`ApplyItem(empty stone, loot item)`) drains loot into its stones unattended on stock (#8420). With the chance dialog on, the server's chance question follows, which a plugin can answer. A chess board stays a gameplay UI action. |
 | `SalvagePanelAdd` and `SalvagePanelSalvage` | Send fixed-size v13 action requests of kinds 20 and 21. `First` carries the owned item on add and is zero on submit. All other argument words are zero. The session uses the player's current [Salvage panel](crafting.md#decal-sdk-hooks), acknowledging both calls even when the panel has no work. |
 | `RequestID`, including the Adapter identify queue, and UtilityBelt appraisal | Submit an action request of kind 9 (added in v3) with the nonzero object id in `First` and the other arguments zero. The native session sends [IdentifyObject](routine-callbacks.md#0x00c8-identifyobject) without changing selection or starting an examine-panel operation. |
 | UtilityBelt confirmation reply | Send yes or no against the active native Fellowship, allegiance or crafting-chance type, context and inbound ring record. The reply updates the same pending state the native UI uses. |
@@ -242,7 +242,7 @@ each record arrives:
   itself. **LoginComplete** is kept. **CharacterLogoff** keeps only the latest.
 - The object rules follow the sidecar's world, which tracks each object's instance:
   - **CreateObject** at the object's current instance refreshes it. It drops the object's earlier
-    description, position and other physics updates, stack size and play scripts. It keeps the
+    description, position and other physics updates, and stack size. It keeps the
     object's placement, quality deltas and appraisal, and moves the appraisal after itself,
     because an appraisal needs the object.
   - **CreateObject** at another instance removes the object. It drops all of the object's
@@ -259,8 +259,8 @@ each record arrives:
     made, so in that case the record that removed it stays: the delete, or the previous create.
     Only the latest such record per item is kept.
 - **Object updates** (position, motion, vector, state, parent, pickup, description, a public
-  quality delta) keep only the latest of their kind for that object. Play scripts are kept until
-  the object is refreshed or removed. An **appraisal** keeps only the latest that the sidecar
+  quality delta) keep only the latest of their kind for that object. An
+  **appraisal** keeps only the latest that the sidecar
   applies: a successful one, of an object it holds, in a GameEvent for its character (as
   EnterWorld or PlayerDescription named it); it drops any other.
 - **PlayerDescription** keeps only the latest and drops the private quality updates before it,
@@ -277,14 +277,27 @@ each record arrives:
   character's) is kept as the latest vendor. A **vendor-close notice** (a local notice) for the
   vendor the sidecar has open supersedes it; any other notice is dropped (chat offers are never
   state).
-- **Chat** (communication events) is dropped: it is history, not state.
+- **Enchantments** follow the sidecar's registry. Each active one keeps only its latest update, in the
+  place of the update it replaced (a recast, or another timed layer of the same spell), because the
+  registry keeps its list order. A removal, dispel or purge drops the updates it ends and is not
+  kept, except where it ends an enchantment that a list named (the PlayerDescription, or one update
+  message for several): then it stays, with that enchantment's update. Two updates of one enchantment
+  also both stay where a replay would treat the later one differently in the earlier one's place (it
+  became endless, say, or two layers of the spell were active at once). **Spellbook** changes keep the
+  latest per spell. A PlayerDescription lists the spells and enchantments itself, so it drops all of
+  these before it.
+- **Fellowship**: the latest full update, and the latest update per fellow after it.
+- **History, not state, is dropped** (#9332): chat (communication events), combat notifications,
+  attack start and done, health replies, sounds, play scripts, UseDone, inventory failures and
+  salvage results. A day of fighting filled the log with these and it lost the session.
 - **Outbound game actions**: only the latest, and the latest combat mode change, are kept (the
   sidecar tracks the last action sequence and the combat mode).
-- **Anything else**, inbound or outbound, including a message the core cannot decode, is kept:
-  plugins see it through the network filters.
+- **Anything else**, inbound or outbound, including a message the core cannot decode, is kept
+  (plugins see it through the network filters), but only the latest 1 MiB of it together, so it
+  cannot push out the state.
 - The log is bounded by the tail's 16 MiB, counted as framed records. Past it the log drops
   everything but the latest WorldInfo and overflows until the next CharacterList, so its memory
-  stays bounded and a request gets the overflow status.
+  stays bounded and a request gets the overflow status. The session logs a Warning when it happens.
 
 A sidecar reading a wrapped ring asks for the log through the mapping's tail, after the selection
 field. The tail is 8-byte aligned and holds a request ID the sidecar writes, then the response:

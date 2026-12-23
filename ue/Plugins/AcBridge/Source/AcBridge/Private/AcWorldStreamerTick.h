@@ -62,6 +62,28 @@ private:
 // cold-stream profiler harness (stage timings + per-system spawn costs), the presentation-derived
 // inputs the phases read, the cooperative spawn budget, and the desired-window accumulators each phase
 // fills for the keep-alive / portal-completion epilogue.
+/** Splits one piece of streaming work into named parts for the profiler line that times it as a whole. */
+class FAcStreamSplit final
+{
+public:
+	explicit FAcStreamSplit(bool bInEnabled) : bEnabled(bInEnabled), Start(bInEnabled ? FPlatformTime::Seconds() : 0.0), Last(Start) {}
+	void Mark(const TCHAR* Part)
+	{
+		if (!bEnabled) { return; }
+		const double Now = FPlatformTime::Seconds();
+		Parts += FString::Printf(TEXT(" | %s %.2f"), Part, (Now - Last) * 1000.0);
+		Last = Now;
+	}
+	double GetTotalMs() const { return (Last - Start) * 1000.0; }
+	const FString& GetParts() const { return Parts; }
+
+private:
+	bool bEnabled = false;
+	double Start = 0.0;
+	double Last = 0.0;
+	FString Parts;
+};
+
 struct FAcWorldStreamerTickState
 {
 	// --- Cold-stream profiler (ac.stream.Profile also enables the every-tick stage breakdown; ADR

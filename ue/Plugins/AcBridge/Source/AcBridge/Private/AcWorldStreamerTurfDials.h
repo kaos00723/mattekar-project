@@ -13,6 +13,9 @@ namespace AcWorldStreamerTurf
 {
 	// Set the dial parameters on one terrain material instance from the console variables.
 	void ApplyTurfDials(UMaterialInstanceDynamic* MID);
+	// Set the near-terrain enhancement dials (#8996: anti-tiling, macro breakup, cliff rock,
+	// and organic edge warp). Strictly zeroed outside Remastered World Art.
+	void ApplyTerrainEnhancementDials(UMaterialInstanceDynamic* MID, bool bRemasteredWorldArt);
 	// ac.turf.TrafficWear (0..1): how strongly the generated traffic-wear map paints trodden
 	// earth over the ground (1 = as generated). A block without a wear map samples zero anyway.
 	float TrafficWear();

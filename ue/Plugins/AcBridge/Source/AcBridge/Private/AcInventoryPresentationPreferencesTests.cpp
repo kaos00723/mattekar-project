@@ -2,6 +2,7 @@
 #include "AcFrameContext.h"
 #include "AcLayoutProfileStore.h"
 #include "AcLocalSettingsScope.h"
+#include "AcTestScratch.h"
 #include "AcUiWindowManager.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -326,7 +327,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcInventorySharedIconSizeLayoutProfileTest,
 bool FAcInventorySharedIconSizeLayoutProfileTest::RunTest(const FString& Parameters)
 {
 	(void)Parameters;
-	const FString LayoutRoot = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("InventoryIconSizeLayout"),
+	const FString LayoutRoot = FPaths::Combine(AcTestScratch::Dir(), TEXT("InventoryIconSizeLayout"),
 		FGuid::NewGuid().ToString(EGuidFormats::Digits));
 	const FString LegacyScope = TEXT("v2-9400000000000000");
 	const FString LegacyDir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Inventory"), LegacyScope);

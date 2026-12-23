@@ -271,8 +271,11 @@ public:
 	/** The Original View Options page's display rows: a mode (0 Fullscreen, 1 Borderless, 2 Windowed) and a size. */
 	void SetDraftDisplayMode(int32 Value);
 	void SetDraftResolution(FIntPoint Value);
+	/** 0 is Unlimited, -1 (MattekarFrameRate::MatchDisplay) follows the display's refresh rate. */
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Settings")
 	void SetDraftFrameRateLimit(float Value);
+	/** The limit Match display means now, for the display the game window is on. */
+	float GetMatchDisplayFrameRate() const;
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Settings")
 	void SetDraftBackgroundFrameRateLimit(float Value);
 	UFUNCTION(BlueprintCallable, Category = "Mattekar|Settings")
@@ -409,7 +412,9 @@ private:
 	/** The deferred half of DetectRecommendedGraphics. */
 	void RunDetectBenchmark();
 	class UMattekarGameUserSettings* GetEngineSettings() const;
-	TOptional<float> GetPreWorldRefreshRate();
+	bool IsPreWorldScreenPresent() const;
+	/** The refresh rate of the display the game window is on, 0 when unknown; unset where nothing is drawn. */
+	TOptional<float> PollDisplayRefreshRate();
 	TOptional<float> GetUnfocusedFrameRateLimit(bool bHasFocus) const;
 	void RefreshAvailableResolutions();
 	bool CommitDraftValues(
@@ -454,8 +459,8 @@ private:
 	TSoftClassPtr<UAcSettingsWidget> SettingsWidgetClass;
 
 	FTSTicker::FDelegateHandle CoreTicker;
-	float CachedPreWorldRefreshRate = 0.0f;
-	double NextPreWorldRefreshRateCheck = 0.0;
+	TOptional<float> CachedDisplayRefreshRate;
+	double NextDisplayRefreshRateCheck = 0.0;
 	FDelegateHandle ActivationChangedHandle;
 	FDelegateHandle WorldCleanupHandle;
 	FDelegateHandle EngineInitHandle;

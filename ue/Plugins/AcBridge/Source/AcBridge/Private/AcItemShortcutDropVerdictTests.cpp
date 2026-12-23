@@ -1,4 +1,5 @@
 #include "AcItemShortcutSlotWidget.h"
+#include "AcTestScratch.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -939,7 +940,7 @@ namespace AcItemShortcutGridTests
 	struct FGridMode
 	{
 		FHudLayoutTestViewport Viewport;
-		FString Root = FPaths::Combine(FPaths::AutomationTransientDir(), TEXT("ItemShortcutGrid"),
+		FString Root = FPaths::Combine(AcTestScratch::Dir(), TEXT("ItemShortcutGrid"),
 			FGuid::NewGuid().ToString(EGuidFormats::Digits));
 		UAcUiWindowManager* WindowManager = NewObject<UAcUiWindowManager>();
 		UAcEditHudDomain* EditHud = NewObject<UAcEditHudDomain>();

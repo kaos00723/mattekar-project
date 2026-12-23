@@ -6,7 +6,10 @@
 #include "AcCore/AcMagicCombatEvents.h"
 #include "AcCore/AcMotionMessages.h"
 #include "AcCore/AcQualityDeltas.h"
+#include "AcCore/AcSocialMessages.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <type_traits>
 #include <variant>
@@ -24,6 +27,8 @@ namespace AcCore
 	static constexpr uint32_t ObjectSolidNotice = 7;
 	// A record's size framed as a ring record: a 24-byte header and the payload padded to 8.
 	static constexpr size_t RecordHeaderBytes = 24;
+
+	static constexpr size_t MaxOtherBytes = 1024 * 1024;
 
 	static size_t FramedSize(size_t PayloadSize)
 	{
@@ -77,6 +82,10 @@ namespace AcCore
 		StateStamps.clear();
 		ListedPlacements.clear();
 		LatestPlacer.clear();
+		Effects.clear();
+		bEffectsPresent = false;
+		Others.clear();
+		OtherBytes = 0;
 		CharacterId = 0;
 		VendorId = 0;
 		PayloadBytes = 0;
@@ -130,6 +139,7 @@ namespace AcCore
 		FInboundMessage Message;
 		if (DecodeInboundMessage(Bytes, Size, Message) != EInboundDecode::Decoded)
 		{
+			Entry.bOther = true;
 			Add(std::move(Entry));
 			return;
 		}
@@ -248,9 +258,32 @@ namespace AcCore
 				Entry.ObjectId = ObjectId;
 				Keyed(EKey::ObjectUpdate, Message.Type.Opcode, ObjectId);
 			}
-			else if constexpr (std::is_same_v<PayloadType, FPlayScriptId> || std::is_same_v<PayloadType, FPlayScriptType>)
+			else if constexpr (std::is_same_v<PayloadType, FPlayScriptId> || std::is_same_v<PayloadType, FPlayScriptType>
+				|| std::is_same_v<PayloadType, FSoundEvent> || std::is_same_v<PayloadType, FCommunicationEvent>)
 			{
-				Entry.ObjectId = ObjectId;
+				bKeep = false; // History, not state.
+			}
+			else if constexpr (std::is_same_v<PayloadType, FMagicCombatEvent>)
+			{
+				ObserveMagic(Payload, std::move(Entry));
+				bKeep = false; // It adds what it needs itself.
+			}
+			else if constexpr (std::is_same_v<PayloadType, FSocialEvent>)
+			{
+				// A fellow's vitals come every few seconds; the full update that lists them all replaces them.
+				if (const auto* Update = std::get_if<FFellowshipMemberUpdate>(&Payload.Payload))
+				{
+					Keyed(EKey::Fellow, Update->Member.CharacterId);
+				}
+				else if (std::holds_alternative<FFellowshipFullUpdate>(Payload.Payload))
+				{
+					DropKind(EKey::Fellow);
+					Keyed(EKey::Fellow, 0);
+				}
+				else
+				{
+					Entry.bOther = true;
+				}
 			}
 			else if constexpr (std::is_same_v<PayloadType, FQualityDelta>)
 			{
@@ -262,6 +295,10 @@ namespace AcCore
 			{
 				// It resets the shadow's quality timestamps, as dropping the private updates before it does.
 				DropKind(EKey::PrivateQuality);
+				// It lists the spells and enchantments itself, so the changes before it go too.
+				DropKind(EKey::Spell);
+				DropKind(EKey::Effect);
+				ListEffects(Payload.Qualities);
 				Keyed(EKey::PlayerDescription, 0);
 				CharacterId = Payload.ObjectId; // The sidecar's character, as EnterWorld names it.
 				Entry.bList = true;
@@ -355,7 +392,13 @@ namespace AcCore
 						bKeep = false;
 					}
 					break;
+				case EInventoryEventType::UseDone:
+				case EInventoryEventType::InventoryFailure:
+				case EInventoryEventType::SalvageResult:
+					bKeep = false; // An action's answer is history.
+					break;
 				default:
+					Entry.bOther = true;
 					break;
 				}
 			}
@@ -367,9 +410,9 @@ namespace AcCore
 				bKeep = Payload.Profile.WireSuccess && Instances.count(Payload.ObjectId) != 0 && Payload.Envelope
 					&& Payload.Envelope->ObjectId == CharacterId;
 			}
-			else if constexpr (std::is_same_v<PayloadType, FCommunicationEvent>)
+			else
 			{
-				bKeep = false;
+				Entry.bOther = true;
 			}
 		}, Message.Payload);
 		if (!bKeep)
@@ -385,6 +428,234 @@ namespace AcCore
 				Entries.splice(Entries.end(), Entries, Appraisal->second);
 			}
 		}
+	}
+
+	void FDecalReplayLog::ObserveMagic(const FMagicCombatEvent& Event, FEntry Entry)
+	{
+		const auto Find = [this](uint32_t EffectId)
+		{
+			return std::find_if(Effects.begin(), Effects.end(), [EffectId](const FEffect& Effect) { return Effect.Id == EffectId; });
+		};
+		const auto KeyEffect = [this, &Entry]
+		{
+			Entry.bKeyed = true;
+			Entry.Key = FKey{EKey::Effect, ++EffectRecords, 0, 0};
+		};
+		bool bKeep = false;
+		switch (Event.Type)
+		{
+		case EMagicCombatEventType::UpdateSpell:
+		case EMagicCombatEventType::RemoveSpell:
+			Entry.bKeyed = true;
+			Entry.Key = FKey{EKey::Spell, std::get<FSpellbookChange>(Event.Payload).SpellId, 0, 0};
+			Add(std::move(Entry));
+			return;
+		case EMagicCombatEventType::UpdateEnchantment:
+			KeyEffect();
+			ObserveEffect(std::get<FPlayerDescriptionEnchantment>(Event.Payload), std::move(Entry));
+			return;
+		case EMagicCombatEventType::UpdateMultipleEnchantments:
+			for (const FPlayerDescriptionEnchantment& Enchantment :
+				std::get<std::vector<FPlayerDescriptionEnchantment>>(Event.Payload))
+			{
+				if (FEffect* Effect = PlaceEffect(Enchantment))
+				{
+					Effect->KeepAsBase(); // Its update before this stays, for its place; the next comes after.
+				}
+			}
+			bEffectsPresent = true;
+			bKeep = true; // Until the next PlayerDescription, as servers rarely send one.
+			break;
+		case EMagicCombatEventType::RemoveEnchantment:
+		case EMagicCombatEventType::DispelEnchantment:
+			if (const auto Effect = Find(std::get<FEnchantmentRemoval>(Event.Payload).EnchantmentId); Effect != Effects.end())
+			{
+				bKeep = EndEffect(Effect);
+			}
+			break;
+		case EMagicCombatEventType::RemoveMultipleEnchantments:
+		case EMagicCombatEventType::DispelMultipleEnchantments:
+			for (const uint32_t EffectId : std::get<std::vector<uint32_t>>(Event.Payload))
+			{
+				if (const auto Effect = Find(EffectId); Effect != Effects.end())
+				{
+					bKeep |= EndEffect(Effect);
+				}
+			}
+			break;
+		case EMagicCombatEventType::PurgeEnchantments:
+		case EMagicCombatEventType::PurgeBadEnchantments:
+			for (auto Effect = Effects.begin(); Effect != Effects.end();)
+			{
+				const auto Next = std::next(Effect);
+				if (Effect->bPurgeable && (Event.Type == EMagicCombatEventType::PurgeEnchantments || !Effect->bHelpful))
+				{
+					bKeep |= EndEffect(Effect);
+				}
+				Effect = Next;
+			}
+			break;
+		default:
+			break; // Combat notifications, attack progress and health replies are history.
+		}
+		if (bKeep)
+		{
+			KeyEffect();
+			Add(std::move(Entry));
+		}
+	}
+
+	void FDecalReplayLog::ObserveEffect(const FPlayerDescriptionEnchantment& Enchantment, FEntry Entry)
+	{
+		FEffect* Effect = PlaceEffect(Enchantment);
+		// The first update gives the character a registry, even an update it rejects or one that ends later.
+		const bool bFirst = !bEffectsPresent;
+		bEffectsPresent = true;
+		if (!Effect)
+		{
+			if (bFirst)
+			{
+				Add(std::move(Entry));
+			}
+			return;
+		}
+		Effect->bListed |= bFirst;
+		const FKey Key = Entry.Key;
+		Add(std::move(Entry));
+		const auto Added = Latest.find(Key);
+		if (Added == Latest.end())
+		{
+			return; // The log overflowed.
+		}
+		if (Effect->bHasRecord)
+		{
+			// The registry replaces an enchantment in its place in the list, so its record keeps its place too.
+			const FIterator Previous = Effect->Record;
+			Entries.splice(Previous, Entries, Added->second);
+			Erase(Previous);
+		}
+		Effect->bHasRecord = true;
+		Effect->Record = Added->second;
+	}
+
+	FDecalReplayLog::FEffect::FEffect(const FPlayerDescriptionEnchantment& Enchantment, EEffectKind InKind)
+		: Id(Enchantment.EnchantmentId)
+		, Kind(InKind)
+		, bTimed(Enchantment.Duration > 0.0)
+		, bReplacesTimed(bTimed || std::isnan(Enchantment.Duration))
+	{
+		constexpr uint32_t Helpful = 1u << 25;
+		const bool bModifier = Kind == EEffectKind::Multiplicative || Kind == EEffectKind::Additive;
+		bPurgeable = bModifier && Enchantment.Duration != -1.0;
+		bHelpful = (Enchantment.StatModifierType & Helpful) != 0;
+	}
+
+	FDecalReplayLog::FEffect* FDecalReplayLog::PlaceEffect(const FPlayerDescriptionEnchantment& Enchantment)
+	{
+		// As FEnchantmentRegistry::Update.
+		constexpr uint32_t Multiplicative = 1u << 14;
+		constexpr uint32_t Additive = 1u << 15;
+		constexpr uint32_t Vitae = 1u << 23;
+		constexpr uint32_t Cooldown = 1u << 24;
+		const uint32_t Type = Enchantment.StatModifierType;
+		const int KindCount = ((Type & Multiplicative) != 0) + ((Type & Additive) != 0) + ((Type & Cooldown) != 0);
+		if (KindCount % 2 == 0)
+		{
+			return nullptr;
+		}
+		FEffect Placed(Enchantment, (Type & Vitae) ? EEffectKind::Vitae : (Type & Cooldown) ? EEffectKind::Cooldown
+			: (Type & Multiplicative) ? EEffectKind::Multiplicative : EEffectKind::Additive);
+		auto Existing = std::find_if(Effects.begin(), Effects.end(), [&Placed](const FEffect& Effect)
+		{
+			return Effect.Kind == Placed.Kind && (Effect.Id == Placed.Id || Placed.Kind == EEffectKind::Vitae);
+		});
+		if (Existing == Effects.end() && Placed.bReplacesTimed)
+		{
+			Existing = std::find_if(Effects.begin(), Effects.end(), [&Placed](const FEffect& Effect)
+			{
+				return Effect.Kind == Placed.Kind && Effect.bTimed && Effect.GetSpell() == Placed.GetSpell();
+			});
+		}
+		if (Existing == Effects.end())
+		{
+			Effects.push_front(Placed);
+			return &Effects.front();
+		}
+		// The new record can take the last one's place only if a replay finds the same enchantment there, and the
+		// records between the two (a purge, another layer) treat it as they did the last one.
+		const bool bSameLayer = Existing->Id == Placed.Id;
+		const bool bFindsBase = !Existing->bListed || Existing->BaseId == Placed.Id || (Existing->bBaseTimed && Placed.bReplacesTimed);
+		const bool bAlike = Existing->bTimed == Placed.bTimed && Existing->bReplacesTimed == Placed.bReplacesTimed
+			&& Existing->bPurgeable == Placed.bPurgeable && Existing->bHelpful == Placed.bHelpful;
+		if (Existing->bHasRecord && (!bAlike || !bFindsBase || (!bSameLayer && Existing->bOtherLayerChanged)))
+		{
+			Existing->KeepAsBase();
+		}
+		if (!bSameLayer || !bAlike)
+		{
+			NoteLayerChange(*Existing);
+		}
+		Placed.bListed = Existing->bListed;
+		Placed.BaseId = Existing->BaseId;
+		Placed.bBaseTimed = Existing->bBaseTimed;
+		Placed.bHasRecord = Existing->bHasRecord;
+		Placed.Record = Existing->Record;
+		Placed.bOtherLayerChanged = Existing->bHasRecord && Existing->bOtherLayerChanged;
+		*Existing = Placed;
+		return &*Existing;
+	}
+
+	void FDecalReplayLog::NoteLayerChange(const FEffect& Changed)
+	{
+		for (FEffect& Effect : Effects)
+		{
+			Effect.bOtherLayerChanged |= &Effect != &Changed && Effect.GetSpell() == Changed.GetSpell();
+		}
+	}
+
+	void FDecalReplayLog::ListEffects(const FPlayerDescriptionQualities& Qualities)
+	{
+		// The registry takes the lists as they are.
+		Effects.clear();
+		constexpr uint32_t Enchantments = 0x200;
+		bEffectsPresent = (Qualities.WireMask & Enchantments) != 0;
+		const FPlayerDescriptionEnchantments& Described = Qualities.Enchantments;
+		const auto List = [this](const FPlayerDescriptionEnchantment& Enchantment, EEffectKind Kind)
+		{
+			FEffect Listed(Enchantment, Kind);
+			Listed.KeepAsBase();
+			Effects.push_back(Listed);
+		};
+		for (const FPlayerDescriptionEnchantment& Enchantment : Described.Multiplicative)
+		{
+			List(Enchantment, EEffectKind::Multiplicative);
+		}
+		for (const FPlayerDescriptionEnchantment& Enchantment : Described.Additive)
+		{
+			List(Enchantment, EEffectKind::Additive);
+		}
+		for (const FPlayerDescriptionEnchantment& Enchantment : Described.Cooldowns)
+		{
+			List(Enchantment, EEffectKind::Cooldown);
+		}
+		if (Described.Vitae)
+		{
+			List(*Described.Vitae, EEffectKind::Vitae);
+		}
+	}
+
+	bool FDecalReplayLog::EndEffect(std::list<FEffect>::iterator Effect)
+	{
+		// A listed enchantment's own update stays with the record that ends it: it may have changed the layer the
+		// list named, which the end then names.
+		const bool bListed = Effect->bListed;
+		if (!bListed && Effect->bHasRecord)
+		{
+			Erase(Effect->Record);
+		}
+		NoteLayerChange(*Effect);
+		Effects.erase(Effect);
+		return bListed;
 	}
 
 	void FDecalReplayLog::ObserveOutbound(FEntry Entry)
@@ -421,6 +692,8 @@ namespace AcCore
 			}
 			Instances.clear();
 			StateStamps.clear();
+			Effects.clear();
+			bEffectsPresent = false;
 			CharacterId = Enter.CharacterId;
 			VendorId = 0;
 			Add(std::move(Entry));
@@ -439,6 +712,7 @@ namespace AcCore
 		}
 		else
 		{
+			Entry.bOther = true;
 			Add(std::move(Entry)); // Unclassified: plugins see it through the network filters.
 		}
 	}
@@ -513,6 +787,15 @@ namespace AcCore
 			}
 			SetPlacer(Placed, It);
 		}
+		if (It->bOther)
+		{
+			Others.push_back(It);
+			OtherBytes += FramedSize(It->Record.Bytes.size());
+			while (OtherBytes > std::min(Capacity / 4, MaxOtherBytes))
+			{
+				Erase(Others.front());
+			}
+		}
 		if (FramedBytes > Capacity && !bOverflowed)
 		{
 			// Latched until the next character list: the log no longer describes the session. It keeps only
@@ -582,6 +865,11 @@ namespace AcCore
 			{
 				LatestPlacer.erase(Placer);
 			}
+		}
+		if (It->bOther)
+		{
+			Others.erase(std::find(Others.begin(), Others.end(), It));
+			OtherBytes -= FramedSize(It->Record.Bytes.size());
 		}
 		PayloadBytes -= It->Record.Bytes.size();
 		FramedBytes -= FramedSize(It->Record.Bytes.size());

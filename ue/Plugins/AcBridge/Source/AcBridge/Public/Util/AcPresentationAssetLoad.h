@@ -14,6 +14,8 @@ public:
 	~FAcPresentationAssetLoad() { Reset(); }
 	bool IsRequested() const { return bRequested; }
 	void Request(const TArray<FSoftObjectPath>& Paths);
+	/** Ahead of the ordinary queue: for assets a game thread load would otherwise wait on. */
+	void RequestFirst(const TArray<FSoftObjectPath>& Paths);
 	bool IsComplete() const;
 	void Reset();
 	/** Cancels every active in-flight FAcPresentationAssetLoad handle (component- and domain-owned) before PIE FlushAsyncLoading (#7359). */
@@ -21,6 +23,8 @@ public:
 
 private:
 	friend class FAcPresentationAssetLoadTest;
+	void RequestAt(const TArray<FSoftObjectPath>& Paths, int32 Priority);
+
 	bool bRequested = false;
 	TSharedPtr<FStreamableHandle> Handle;
 };

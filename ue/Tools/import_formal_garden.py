@@ -12,6 +12,8 @@ from material_graph_edit import placement_draw
 ROOT = '/Game/Mattekar/Rendition/WorldArt/FormalGarden'
 # The bark Holtburg's logs wear.
 BARK = '/Game/Mattekar/Rendition/Holtburg/Fixtures/Props/T_Bark_base'
+# The oak of the town's posts and railings.
+OAK = '/Game/Mattekar/Rendition/Holtburg/Tavern/T_Board_wall_'
 
 
 def tile(source, name, colour=False):
@@ -31,13 +33,19 @@ def tile(source, name, colour=False):
     return texture
 
 
-def material(source, master, shader, tiles, axes=False, foliage=False, worn=False):
+def shared(path):
+    texture = unreal.load_asset(path)
+    if not texture:
+        raise RuntimeError('Missing shared texture '+path)
+    return texture
+
+
+def material(source, master, shader, tiles, axes=False, foliage=False, worn=False, oak=False):
     textures = {binding: (tile(source, name, colour), colour) for binding, (name, colour) in tiles.items()}
     if foliage:
-        bark = unreal.load_asset(BARK)
-        if not bark:
-            raise RuntimeError('Missing shared bark')
-        textures['Bark'] = bark, True
+        textures['Bark'] = shared(BARK), True
+    if oak:
+        textures |= dict(WallBase=(shared(OAK+'base'), True), WallNormal=(shared(OAK+'normal'), False))
 
     def bind(node, bindings):
         result = unreal.load_asset(ROOT+'/'+master)
@@ -76,8 +84,11 @@ def build(assets=None):
                       dict(Stone=('T_GardenPaving', False), Scroll=('T_GardenScroll', False)), axes=True, worn=True)
     leaf = material(source, 'M_ClippedLeaf', 'clipped-leaf.hlsl',
                     dict(Leaf=('T_ClippedLeaf', True), Relief=('T_ClippedLeafRelief', False)), foliage=True)
+    planter = material(source, 'M_GardenPlanter', 'garden-planter.hlsl', dict(Mulch=('T_GardenMulch', False)), oak=True)
+    bandstand = material(source, 'M_GardenBandstand', 'garden-bandstand.hlsl', dict(Stone=('T_GardenPaving', False)), oak=True, worn=True)
     for asset in assets or art.trees.FORMAL_GARDEN.values():
-        finish = {'garden-bench': stone, 'garden-stepping-stone': paving}.get(asset, leaf)
+        finish = {'garden-bench': stone, 'garden-stepping-stone': paving, 'garden-planter': planter,
+                  'garden-bandstand': bandstand}.get(asset, leaf)
         art.install(asset, finish, ROOT, source)
 
 

@@ -1,4 +1,5 @@
 #include "AcWaterWadingWake.h"
+#include "AcWaterDomainInternal.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -184,6 +185,32 @@ bool FAcWaterWadingWakeTest::RunTest(const FString&)
 	TestTrue(TEXT("a stepped run reads as a steady run"), MinSpeed > 200.0f);
 	TestTrue(TEXT("a stepped run keeps dropping crumbs"),
 		LiveCrumbs(Wake, Clock) >= FWake::CrumbCount - 1);
+	return true;
+}
+
+// Issue #9299: Low water quality and reduced motion hide the wake, but must not stop the body
+// tracking the wading sound plays from.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWaterWakePolicyTest,
+	"Mattekar.Water.WakePolicy",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAcWaterWakePolicyTest::RunTest(const FString&)
+{
+	using namespace AcWaterDomainInternal;
+	const FAcWaterWakePolicyV1 Low = ResolveWakePolicy(true, false, EAcWaterQuality::Low);
+	TestTrue(TEXT("Low still tracks the player"), Low.bTrackPlayer);
+	TestFalse(TEXT("Low draws no player wake"), Low.bDrawPlayerWake);
+	TestFalse(TEXT("Low has no creature wakes"), Low.bCreatureWakes);
+	const FAcWaterWakePolicyV1 Medium = ResolveWakePolicy(true, false, EAcWaterQuality::Medium);
+	TestTrue(TEXT("Medium draws the player wake"), Medium.bTrackPlayer && Medium.bDrawPlayerWake);
+	TestFalse(TEXT("Medium has no creature wakes"), Medium.bCreatureWakes);
+	const FAcWaterWakePolicyV1 Reduced = ResolveWakePolicy(true, true, EAcWaterQuality::High);
+	TestTrue(TEXT("reduced motion still tracks the player"), Reduced.bTrackPlayer);
+	TestFalse(TEXT("reduced motion draws no wake"), Reduced.bDrawPlayerWake || Reduced.bCreatureWakes);
+	const FAcWaterWakePolicyV1 High = ResolveWakePolicy(true, false, EAcWaterQuality::High);
+	TestTrue(TEXT("High draws both wakes"), High.bTrackPlayer && High.bDrawPlayerWake && High.bCreatureWakes);
+	TestFalse(TEXT("without dedicated water there is nothing to track"),
+		ResolveWakePolicy(false, false, EAcWaterQuality::High).bTrackPlayer);
 	return true;
 }
 

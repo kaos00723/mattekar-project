@@ -861,6 +861,8 @@ private:
 	/** Present a selection snapshot the channel delivered (OnSelectionChanged fires). */
 	void ApplySelection(FAcSelectionState&& Sel);
 	void DispatchUiEvents(TConstArrayView<FAcUiEvent> Events);
+	/** Reports lost events in the log, at most every few seconds. */
+	void NoteDroppedUiEvents(uint32 Dropped);
 
 	/** Last selection-channel seq consumed (dirty check). */
 	uint32 SelectionLastSeq = 0;
@@ -868,6 +870,8 @@ private:
 	uint32 VitalsLastSeq = 0;
 	/** Last ui-event ring cursor consumed (~0u = baseline-on-first-read, like script events). */
 	uint32 UiEventsLastSeq = ~0u;
+	uint32 UnreportedUiEventDrops = 0;
+	double NextUiEventDropReport = 0.0;
 	TOptional<uint32> DispatchRetailSequence;
 	/** Last independently seqlocked action-bar snapshot consumed. */
 	uint32 ActionBarLastSeq = 0;

@@ -18,7 +18,10 @@
 #include "AcCore/AcComponentRestock.h"
 #include "AcCore/AcPlayerStateActions.h"
 #include "Containers/StringFwd.h"
+#include "HAL/CriticalSection.h"
 #include "Misc/Optional.h"
+#include "Misc/ScopeLock.h"
+#include "Templates/UnrealTemplate.h"
 #include "ac_bridge_protocol.h"
 
 #include <variant>
@@ -226,6 +229,7 @@ public:
 	EAcNativeGameplayResult Enqueue(FAcNativeGameplayCommand Command);
 	bool Dequeue(FAcNativeGameplayCommand& Out);
 	bool HasCombatToggle() const;
+	/** The player did something: background appraisals stand back a moment. A plugin's own activity never counts (#9325). */
 	void NotePlayerCommand();
 	double GetLastPlayerCommandSeconds() const { return LastPlayerCommandSeconds; }
 	/**
@@ -236,9 +240,26 @@ public:
 	int32 Num() const { return Pending.Num(); }
 
 private:
+	friend class FAcNativePluginCommandScope;
+
 	static constexpr int32 Capacity = 16;
 	TArray<FAcNativeGameplayCommand> Pending;
 	double LastPlayerCommandSeconds = 0.0;
 	double LastAdminTargetSeconds = 0.0;
+	bool bPluginCommands = false;
 	bool bOpen = false;
+};
+
+/** Commands queued during the scope are a plugin's, not the player's. Holds the session's lock, which guards the queue. */
+class FAcNativePluginCommandScope final
+{
+public:
+	FAcNativePluginCommandScope(FCriticalSection& SessionMutex, FAcNativeGameplayQueue& Queue)
+		: Lock(&SessionMutex), PluginCommands(Queue.bPluginCommands, true)
+	{
+	}
+
+private:
+	FScopeLock Lock;
+	TGuardValue<bool> PluginCommands;
 };

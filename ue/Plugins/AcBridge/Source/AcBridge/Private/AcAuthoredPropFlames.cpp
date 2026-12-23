@@ -5,6 +5,7 @@
 #include "AcFireComponent.h"
 #include "AcFireProfiles.h"
 #include "AcParticles.h"
+#include "AcGlowSphere.h"
 #include "AcLightingController.h"
 #include "AcSetupLightService.h"
 #include "AcTownDecorationAssets.h"
@@ -66,6 +67,37 @@ void UAcAuthoredPropComponent::UpdateLamp()
 	}
 	const float Glow = AcAuthoredProp::LampGlow(Intensity, UAcLightingController::GetGlowGain());
 	for (UStaticMeshComponent* Part : Parts) { Part->SetCustomPrimitiveDataFloat(0, Glow); }
+}
+
+// The street lamp's haze: retail's blue glow sprite, about as wide. It fades as the camera comes near, as the glow card
+// stand-ins do, so it never fills the view.
+static const FLinearColor LampHazeColour(.046f, .066f, .10f);
+static constexpr float LampHazeRadiusCm = 60.f;
+
+void UAcAuthoredPropComponent::UpdateLampHaze(bool bEnabled)
+{
+	if (AcAuthoredProp::Role(Identity) != AcAuthoredProp::ERole::ViamontianStreetLamp || (!bEnabled && !LampHaze)) { return; }
+	const UPointLightComponent* Burning = nullptr;
+	TInlineComponentArray<UPointLightComponent*> SourceLights(GetOwner());
+	for (const UPointLightComponent* Light : SourceLights)
+	{
+		if (bEnabled && Light->IsVisible() && !Light->bHiddenInGame && Light->Intensity > 0.f) { Burning = Light; }
+	}
+	if (Burning && !LampHaze)
+	{
+		LampHaze = AcGlowSphere::Create(*GetOwner(), *Source);
+		if (LampHaze) { LampHaze->RegisterComponent(); }
+	}
+	if (!LampHaze) { return; }
+	LampHaze->SetVisibility(Burning != nullptr);
+	if (!Burning) { return; }
+	const FVector Centre = Burning->GetComponentLocation();
+	LampHaze->SetWorldLocation(Centre);
+	FVector Camera = FVector::ZeroVector;
+	const bool bCamera = UAcParticleComponent::SampleViewCamera(GetWorld(), Camera);
+	const float Fade = bCamera ? FMath::SmoothStep(2.f * LampHazeRadiusCm, 5.f * LampHazeRadiusCm,
+		static_cast<float>(FVector::Distance(Camera, Centre))) : 1.f;
+	AcGlowSphere::SetShape(*LampHaze, LampHazeRadiusCm, LampHazeColour * Fade, 0.f);
 }
 
 void UAcAuthoredPropComponent::AddChandelierFlames(UStaticMeshComponent& Fuel)

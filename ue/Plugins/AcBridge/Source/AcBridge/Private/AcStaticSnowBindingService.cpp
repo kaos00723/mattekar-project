@@ -23,8 +23,19 @@ bool UAcStaticSnowBindingService::SetHistory(uint32 LandblockWord, uint32 Placem
 		Cast<UInstancedStaticMeshComponent>(Binding->Component.Get());
 		Hism && Binding->InstanceIndex >= 0)
 	{
-		Hism->SetCustomDataValue(Binding->InstanceIndex, 0, ClampedHistory, false);
-		Hism->SetCustomDataValue(Binding->InstanceIndex, 1, static_cast<float>(ClampedMode), true);
+		const auto Write = [Binding, ClampedHistory, ClampedMode](UInstancedStaticMeshComponent& Mesh)
+		{
+			Mesh.SetCustomDataValue(Binding->InstanceIndex, 0, ClampedHistory, false);
+			Mesh.SetCustomDataValue(Binding->InstanceIndex, 1, static_cast<float>(ClampedMode), true);
+		};
+		Write(*Hism);
+		if (const TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>>* Parts = InstancedFollowers.Find(Hism))
+		{
+			for (const TWeakObjectPtr<UInstancedStaticMeshComponent>& Part : *Parts)
+			{
+				if (UInstancedStaticMeshComponent* Mesh = Part.Get()) { Write(*Mesh); }
+			}
+		}
 	}
 	else
 	{
@@ -180,10 +191,19 @@ void UAcStaticSnowBindingService::Add(uint32 LandblockWord, uint32 PlacementId,
 {
 	if (PlacementId == 0) { return; }
 	const uint64 Key = UAcWorldStreamer::StaticSnowKey(LandblockWord, PlacementId);
+	Store(Key, MoveTemp(Binding));
+	PublishChange();
+}
+
+void UAcStaticSnowBindingService::Store(uint64 Key, FAcStaticSnowBinding&& Binding)
+{
+	if (Binding.InstanceIndex == INDEX_NONE)
+	{
+		KeyByComponent.Add(Binding.Component, Key);
+	}
 	Bindings.Add(Key, MoveTemp(Binding));
 	ChangedKeys.Add(Key);
 	RemovedKeys.Remove(Key);
-	PublishChange();
 }
 
 void UAcStaticSnowBindingService::Commit(
@@ -192,9 +212,7 @@ void UAcStaticSnowBindingService::Commit(
 	if (InBindings.IsEmpty()) { return; }
 	for (TPair<uint64, FAcStaticSnowBinding>& Pair : InBindings)
 	{
-		Bindings.Add(Pair.Key, MoveTemp(Pair.Value));
-		ChangedKeys.Add(Pair.Key);
-		RemovedKeys.Remove(Pair.Key);
+		Store(Pair.Key, MoveTemp(Pair.Value));
 	}
 	InBindings.Reset();
 	PublishChange();
@@ -225,6 +243,11 @@ void UAcStaticSnowBindingService::Remove(const TSet<uint32>& LandblockWords,
 		{
 			ChangedKeys.Remove(It.Key());
 			RemovedKeys.Add(It.Key());
+			// The component may have been bound again under another placement since.
+			if (KeyByComponent.FindRef(It.Value().Component) == It.Key())
+			{
+				KeyByComponent.Remove(It.Value().Component);
+			}
 			It.RemoveCurrent();
 			++Removed;
 		}
@@ -255,7 +278,7 @@ void UAcStaticSnowBindingService::RefreshMaterialInstances()
 			}
 		};
 		Collect(*Component);
-		// A split composite's parts wear the placement's snow too (ShareStaticSurfaceWeather).
+		// The parts drawn in its place wear the placement's snow too (JoinPlacementSnow).
 		for (const TWeakObjectPtr<UMeshComponent>& Follower : Binding.Followers)
 		{
 			if (const UMeshComponent* Mesh = Follower.Get()) { Collect(*Mesh); }
@@ -280,11 +303,34 @@ void UAcStaticSnowBindingService::SetWinterRestingFloor(const UMeshComponent& So
 
 FAcStaticSnowBinding* UAcStaticSnowBindingService::FindBindingForComponent(const UMeshComponent& Source)
 {
-	for (TPair<uint64, FAcStaticSnowBinding>& Pair : Bindings)
+	const uint64* Key = KeyByComponent.Find(const_cast<UMeshComponent*>(&Source));
+	FAcStaticSnowBinding* Binding = Key ? Bindings.Find(*Key) : nullptr;
+	return Binding && Binding->Component.Get() == &Source ? Binding : nullptr;
+}
+
+bool UAcStaticSnowBindingService::AddInstancedFollower(const UInstancedStaticMeshComponent& Source,
+	UInstancedStaticMeshComponent& Part)
+{
+	const int32 Stride = Source.NumCustomDataFloats;
+	const int32 Count = Source.GetInstanceCount();
+	if (Stride < 2 || Part.GetInstanceCount() != Count || Source.PerInstanceSMCustomData.Num() < Count * Stride)
 	{
-		if (Pair.Value.Component.Get() == &Source) { return &Pair.Value; }
+		return false;
 	}
-	return nullptr;
+	for (auto It = InstancedFollowers.CreateIterator(); It; ++It)
+	{
+		if (!It.Key().IsValid()) { It.RemoveCurrent(); }
+	}
+	TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>>& Parts = InstancedFollowers.FindOrAdd(
+		const_cast<UInstancedStaticMeshComponent*>(&Source));
+	Parts.RemoveAll([](const TWeakObjectPtr<UInstancedStaticMeshComponent>& Old) { return !Old.IsValid(); });
+	Parts.AddUnique(&Part);
+	Part.SetNumCustomDataFloats(2);
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		Part.SetCustomData(Index, MakeArrayView(&Source.PerInstanceSMCustomData[Index * Stride], 2), Index == Count - 1);
+	}
+	return true;
 }
 
 void UAcStaticSnowBindingService::CollectMaterialInstances(
@@ -309,6 +355,8 @@ void UAcStaticSnowBindingService::ForgetDelta()
 void UAcStaticSnowBindingService::Reset()
 {
 	Bindings.Empty();
+	KeyByComponent.Empty();
+	InstancedFollowers.Empty();
 	PublishChange();
 	ForgetDelta();
 }
@@ -316,6 +364,8 @@ void UAcStaticSnowBindingService::Reset()
 void UAcStaticSnowBindingService::ResetSession()
 {
 	Bindings.Reset();
+	KeyByComponent.Reset();
+	InstancedFollowers.Reset();
 	PublishChange();
 	ForgetDelta();
 }

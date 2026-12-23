@@ -70,6 +70,7 @@ public:
 private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FAcRynthPanelsWindowOrderTest;
+	friend class FAcRynthPanelsStalledHostTest;
 #endif
 	void TakeUpdates(class FAcNativeSession& Session);
 	void ApplyTexture(const AcCore::RynthLink::FUiTexture& Texture);
@@ -86,7 +87,18 @@ private:
 	void EndPointerHover();
 	/** The pixel in Rynth's area under a screen point; false outside it. */
 	bool ToAreaPixel(const FVector2D& ScreenPosition, FVector2f& OutPixel) const;
+	/** What Rynth's last frame wants of the input; nothing while Rynth is stalled, and no keys after a press outside it. */
 	uint8 GetCaptureFlags() const;
+	/** Whether Rynth's last frame drew something at a pixel of its area. */
+	bool DrawsAt(const FVector2f& Pixel) const;
+	/** Whether a press or wheel here is Rynth's: exposed, drawn on, and wanted. */
+	bool WantsPointerAt(const FVector2D& ScreenPosition, int32 UserIndex) const;
+	/** Rynth's newest frame (null when the connection has none): it answers all input before it. */
+	void TakeFrame(const FAcRynthUiFrameRef& NewFrame);
+	/** Notices a Rynth that stopped answering input; true when it should be asked for a frame. */
+	bool UpdateStall(double Now);
+	/** A press outside Rynth ends its keyboard and text capture, and closes its popups. */
+	void EndCaptureOutside();
 	/** Lets go of every button and key Rynth holds (UI_INPUT's focus lost). */
 	void ReleaseInput();
 	void UpdateTextFocus(bool bWanted);
@@ -121,6 +133,17 @@ private:
 	/** The mouse buttons (bit per ImGui button) and keys whose press went to Rynth: their release goes there too. */
 	uint8 OwnedButtons = 0;
 	TSet<uint32> OwnedKeys;
+	/** A press, wheel or key went to Rynth and not the game since the last tick. */
+	bool bInputTaken = false;
+	/** When Rynth got the oldest such input that no frame has followed, and when it was asked for a frame since. */
+	TOptional<double> UnansweredSince;
+	TOptional<double> FrameRequestTime;
+	/** Rynth stopped answering: the game has the input until the next frame. */
+	bool bStalled = false;
+	/** The player pressed outside Rynth: its frames' keyboard and text flags do not count until one drops them or the player presses in Rynth. */
+	bool bKeyboardReleased = false;
+	/** Rynth heard of a press outside it since its last frame. */
+	bool bOutsidePressSent = false;
 	/** A typed character's high surrogate, waiting for its low one. */
 	TCHAR PendingHighSurrogate = 0;
 #if WITH_DEV_AUTOMATION_TESTS

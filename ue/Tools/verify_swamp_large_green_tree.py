@@ -37,15 +37,17 @@ def verify():
     source=Path(unreal.Paths.project_dir())/'SourceArt/Mattekar/Rendition/WorldArt/TemperateCorner'
     mesh=unreal.load_asset(f'{ROOT}/{ASSET}/StaticMeshes/{ASSET}')
     editor=unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
-    if mesh.get_num_lods()!=4 or mesh.get_editor_property('nanite_settings').enabled:
-        raise RuntimeError('Expected four non-Nanite authored LODs')
+    record=json.loads((source/(ASSET+'.provenance.json')).read_bytes())
+    levels=len(record['lod']['screen_sizes'])
+    if mesh.get_num_lods()!=levels or mesh.get_editor_property('nanite_settings').enabled:
+        raise RuntimeError(f'Expected {levels} non-Nanite authored LODs')
     if mesh.get_editor_property('lod_for_collision')!=3:raise RuntimeError('Wrong presentation collision LOD')
-    maximum=json.loads((source/(ASSET+'.provenance.json')).read_bytes())['geometry']['maximum_wind_offset_cm']
+    maximum=record['geometry']['maximum_wind_offset_cm']
     for name in ('positive_bounds_extension','negative_bounds_extension'):
         value=mesh.get_editor_property(name)
         if min(value.x,value.y,value.z)<maximum:raise RuntimeError('Large green tree motion bounds are too small')
     reports=[]
-    for level in range(4):
+    for level in range(levels):
         name=ASSET+('-lod'+str(level) if level else '')
         record=json.loads((source/(name+'.provenance.json')).read_bytes())
         count=mesh.get_num_triangles(level)

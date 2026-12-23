@@ -830,6 +830,12 @@ void UAcPrefabLightService::Resolve(FRoomState& State, double NowSeconds)
 	uint32 AnchorCell = 0;
 	Gather(State, Lights, Props, Anchor, AnchorCell, &Chandeliers);
 	if (!Anchor) { return; }
+	if (Room->Prefab == TEXT("Mines"))
+	{
+		FittedRoom = *Room;
+		FittedRoom.FitMineLanterns(AnchorCell, Lights, Props);
+		Room = &FittedRoom;
+	}
 	if (Room->Prefab == TEXT("EarthTunnel") && !Room->Name.StartsWith(TEXT("gray-chamber-")))
 	{
 		if (Room != &FittedRoom) { FittedRoom = *Room; }
@@ -899,7 +905,9 @@ void UAcPrefabLightService::Resolve(FRoomState& State, double NowSeconds)
 	{
 		const FAcLightSlot& Slot = Room->Slots[Index];
 		Summary += FString::Printf(TEXT(" %s=%s"), *Slot.Id, AcPrefabLightSlots::StateName(State.Resolution.States[Index]));
-		const bool bGhost = State.Resolution.States[Index] != EAcLightSlotState::Lit;
+		// A spent lantern is visible but stays suppressed for coverage and neighbouring rooms.
+		const bool bSpent = Slot.Wick != EAcLanternWick::Full && State.Resolution.States[Index] == EAcLightSlotState::Suppressed;
+		const bool bGhost = State.Resolution.States[Index] != EAcLightSlotState::Lit && !bSpent;
 		if (bGhost && !bShowUnlitSlots) { continue; }
 		Wanted.Add(Slot.Id);
 		TWeakObjectPtr<UAcPrefabLightSlotComponent>* Existing = State.Placed.Find(Slot.Id);

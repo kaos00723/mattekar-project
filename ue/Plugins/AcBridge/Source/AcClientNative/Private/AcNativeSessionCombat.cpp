@@ -140,15 +140,26 @@ void FAcNativeSessionWorker::PumpHeldSpellCast()
 	DispatchSpellCast(Cast, HeldSpellCastSelection);
 }
 
-AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Selection, uint32* OutTarget)
+AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Selection, uint32* OutTarget,
+	EAcNativePlugin Plugin)
 {
 	if (OutTarget)
 	{
 		*OutTarget = 0;
 	}
+	// The player's cast always; a plugin's when it starts a run of the same refusal (#9333).
+	const auto StartsRun = [&](const TCHAR* Reason, bool bBusy)
+	{
+		return Plugin == EAcNativePlugin::None || NotePluginRefusal({Plugin, FString::Printf(TEXT("cast of spell %u"), SpellId),
+			0, Selection, bBusy, Reason}, FPlatformTime::Seconds());
+	};
 	if (!bSpellDatReady)
 	{
-		PostGameplayNotice(TEXT("The installed spell tables are unavailable."));
+		const TCHAR* Reason = TEXT("The installed spell tables are unavailable.");
+		if (StartsRun(Reason, false))
+		{
+			PostGameplayNotice(Reason);
+		}
 		return AcDecal::EResult::Unavailable;
 	}
 	const AcCore::FSpellCastDecision Cast = AcCore::PlanSpellCast(SpellDat, WorldState,
@@ -159,30 +170,44 @@ AcDecal::EResult FAcNativeSessionWorker::SendSpellCast(uint32 SpellId, uint32 Se
 	}
 	if (const TCHAR* Refusal = AcNativeCastRefusal(Cast.Outcome))
 	{
-		UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast refused spell=%u selection=0x%08X outcome=%u"), SpellId, Selection,
-			static_cast<uint32>(Cast.Outcome));
-		FAcOperationHistory::Add(FString::Printf(TEXT("Cast refused before sending: spell %u, selection 0x%08X: %s"), SpellId,
-			Selection, Refusal));
-		PostGameplayNotice(Refusal);
+		if (StartsRun(Refusal, false))
+		{
+			UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast refused spell=%u selection=0x%08X outcome=%u"), SpellId, Selection,
+				static_cast<uint32>(Cast.Outcome));
+			FAcOperationHistory::Add(FString::Printf(TEXT("Cast refused before sending: spell %u, selection 0x%08X: %s"), SpellId,
+				Selection, Refusal));
+			PostGameplayNotice(Refusal);
+		}
 		return AcDecal::EResult::Refused;
 	}
 	// The sent stance is the player's mode at once, so a magic stance still waiting to be sent makes the cast wait too:
 	// busy for a plugin, which asks again, and held by the gameplay pump for the player (PumpHeldSpellCast).
 	if (IsMagicStancePending())
 	{
-		UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast spell=%u waits for the magic stance to be sent"), SpellId);
+		if (StartsRun(TEXT("the magic stance is not sent yet"), true))
+		{
+			UE_LOG(LogAcNativeSession, Log, TEXT("Spell cast spell=%u waits for the magic stance to be sent"), SpellId);
+		}
 		return AcDecal::EResult::Busy;
 	}
 	if (Decal)
 	{
 		// ACE uses the same uncorrelated UseDone event for spells and item use.
-		FScopeLock Lock(&UpdateMutex);
-		if (bInventoryQueued || bUseDoneUncertain)
+		bool bUseSlotBusy = false;
 		{
+			FScopeLock Lock(&UpdateMutex);
+			bUseSlotBusy = bInventoryQueued || bUseDoneUncertain;
+			if (!bUseSlotBusy)
+			{
+				bInventoryQueued = true;
+				SpellDeadline = FPlatformTime::Seconds() + InventoryResponseSeconds;
+			}
+		}
+		if (bUseSlotBusy)
+		{
+			StartsRun(TEXT("another cast or item action is still in progress"), true);
 			return AcDecal::EResult::Busy;
 		}
-		bInventoryQueued = true;
-		SpellDeadline = FPlatformTime::Seconds() + InventoryResponseSeconds;
 	}
 	const uint32 Sequence = LastActionSequence.load() + 1u;
 	std::vector<uint8> Bytes = Cast.Outcome == AcCore::ESpellCastOutcome::SendTargeted

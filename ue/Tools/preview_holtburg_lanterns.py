@@ -7,7 +7,7 @@ import sys
 import math
 import json
 import unreal
-from material_graph_edit import clear_expressions
+from material_graph_edit import clear_expressions, pivot_position
 from glow_gain_graph import connect_emission
 
 
@@ -41,7 +41,9 @@ def material(code,kind,asset_path=None):
         outputs.append(out)
     e.set_editor_property('additional_outputs',outputs)
     for name,cls in bindings.items():
-        n=mel.create_material_expression(m,cls);mel.connect_material_expressions(n,'',e,name)
+        n=mel.create_material_expression(m,cls)
+        if name=='Position' and kind=='iron': n=pivot_position(m,n)  # the rust stays put between visits (#9416)
+        mel.connect_material_expressions(n,'',e,name)
     if kind=='flame': connect_emission(m,e)  # follows the night glow gain (#2998)
     else: mel.connect_material_property(e,'',unreal.MaterialProperty.MP_BASE_COLOR)
     if kind!='iron': mel.connect_material_property(e,'Opacity',unreal.MaterialProperty.MP_OPACITY)

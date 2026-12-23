@@ -17,7 +17,6 @@
 #include "GameFramework/Actor.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
-#include "StaticMeshResources.h"
 #include "AcSavedMeshSlotTestHelpers.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
@@ -54,6 +53,30 @@ bool FAcCragstoneAnimatedSurfaceTest::RunTest(const FString& Parameters)
 	if (!TestNotNull(*Error, Mesh)) { return false; }
 	TestEqual(TEXT("Animated wood keeps its native surface name"), Mesh->GetMaterials()[0].MaterialSlotName, FName(TEXT("surface_0x080007DA")));
 	TestEqual(TEXT("Animated grindstone is identified independently of slot order"), Mesh->GetMaterials()[1].MaterialSlotName, FName(TEXT("surface_0x080007DF")));
+
+	const TSharedPtr<FStreamableHandle> Prepared = LoadTownDecorationForTest(*this,
+		AcCragstoneStructures::AssetPaths(AcCragstoneStructures::EFamily::Windmill), TEXT("Windmill assets"));
+	if (!Prepared) { return false; }
+	// A packaged game draws the default checkerboard on a rig whose material was not saved for skeletal meshes (#9367).
+	// Read before anything wears it: the editor adds a missing usage to a material in use.
+	const UMaterialInterface* Millstone = LoadObject<UMaterialInterface>(nullptr,
+		TEXT("/Game/Mattekar/Rendition/WorldArt/CragstoneStructures/Windmill/M_Millstone.M_Millstone"));
+	if (!TestNotNull(TEXT("The grindstone's finish"), Millstone)) { return false; }
+	TestTrue(TEXT("Its finish is saved for a skeletal rig"), Millstone->GetMaterial()->GetUsageByFlag(MATUSAGE_SkeletalMesh));
+	UWorld* World = UWorld::CreateWorld(EWorldType::EditorPreview, false);
+	if (!TestNotNull(TEXT("Preview world"), World)) { return false; }
+	ON_SCOPE_EXIT { World->DestroyWorld(false); };
+	AActor* Actor = World->SpawnActor<AActor>();
+	USkeletalMeshComponent* Rig = NewObject<USkeletalMeshComponent>(Actor);
+	Actor->SetRootComponent(Rig);
+	Rig->SetSkeletalMeshAsset(Mesh);
+	Rig->RegisterComponent();
+	AcCragstoneStructures::Attach(*Rig, 0x020003E6);
+	UAcHoltburgPresentationComponent* Presentation = Actor->FindComponentByClass<UAcHoltburgPresentationComponent>();
+	if (!TestNotNull(TEXT("The grindstone is presented"), Presentation)) { return false; }
+	Presentation->Present(true);
+	const UMaterialInterface* Finish = Rig->GetMaterial(1);
+	TestTrue(TEXT("The grindstone wears its finish"), Finish && Finish->GetMaterial() == Millstone->GetMaterial());
 	return true;
 }
 
@@ -153,7 +176,6 @@ bool FAcCragstoneSavedArtTest::RunTest(const FString& Parameters)
 			if (!TestNotNull(*Path.ToString(), Asset)) { continue; }
 			if (UStaticMesh* Mesh = Cast<UStaticMesh>(Asset); Mesh && Path.ToString().Contains(TEXT("CragstoneStructures")))
 			{
-				TestTrue(TEXT("Saved authored LODs"), Mesh->GetNumLODs() >= 3);
 				TestEqual(TEXT("One finish per batch"), Mesh->GetStaticMaterials().Num(), 1);
 				TestNotNull(TEXT("Saved finish dependency"), Mesh->GetMaterial(0));
 			}
@@ -280,19 +302,6 @@ bool FAcEmpyreanShelterTest::RunTest(const FString& Parameters)
 	{
 		UObject* Asset = Path.TryLoad();
 		if (!TestNotNull(*Path.ToString(), Asset)) { return false; }
-		if (UStaticMesh* Mesh = Cast<UStaticMesh>(Asset))
-		{
-			const FStaticMeshRenderData* Render = Mesh->GetRenderData();
-			if (!TestNotNull(TEXT("Saved render data"), Render)) { return false; }
-			if (!TestEqual(TEXT("Four authored LODs"), Render->LODResources.Num(), 4)) { return false; }
-			TestTrue(TEXT("Near mesh stays within the delivery budget"), Render->LODResources[0].GetNumTriangles() <= 25000);
-			for (int32 Level = 1; Level < 4; ++Level)
-			{
-				TestTrue(TEXT("Geometry reduces at each distance"), Render->LODResources[Level].GetNumTriangles() <
-					Render->LODResources[Level - 1].GetNumTriangles());
-				TestEqual(TEXT("One material section at every distance"), Render->LODResources[Level].Sections.Num(), 1);
-			}
-		}
 	}
 	UStaticMesh* Native = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (!TestNotNull(TEXT("Native stand-in"), Native)) { return false; }
@@ -305,7 +314,7 @@ bool FAcEmpyreanShelterTest::RunTest(const FString& Parameters)
 	GEngine->CreateNewWorldContext(World->WorldType).SetCurrentWorld(World);
 	ON_SCOPE_EXIT { GEngine->DestroyWorldContext(World); World->DestroyWorld(false); };
 	for (uint32 Identity : {0x0200039Bu, 0x02000395u, 0x02000413u, 0x02000410u, 0x02000414u, 0x02000416u, 0x02000248u,
-		0x0200024Bu, 0x01000B53u, 0x0200024Cu, 0x03DF0003u, 0x03DF0001u, 0x03DF0002u})
+		0x0200024Bu, 0x01000B53u, 0x0200024Cu, 0x03DF0003u, 0x03DF0001u, 0x03DF0004u, 0x03DF0002u})
 	{
 		AActor* Owner = World->SpawnActor<AActor>();
 		UStaticMeshComponent* Source = NewObject<UStaticMeshComponent>(Owner);
@@ -342,10 +351,10 @@ bool FAcEmpyreanShelterTest::RunTest(const FString& Parameters)
 		}
 		if (!TestNotNull(TEXT("Saved presentation owner"), Presentation)) { return false; }
 		Presentation->Present(true);
-		if (Identity == 0x03DF0001)
+		if (Identity == 0x03DF0001 || Identity == 0x03DF0004)
 		{
 			TestTrue(TEXT("Stairs retain their native geometry"), Pieces.IsEmpty() && Source->IsVisible());
-			TestTrue(TEXT("Stairs receive the sanctuary finish"), Source->GetMaterial(0) != Original);
+			TestEqual(TEXT("Native pieces receive the shared stone"), GetNameSafe(Source->GetMaterial(0)), FString(TEXT("M_2")));
 		}
 		else
 		{

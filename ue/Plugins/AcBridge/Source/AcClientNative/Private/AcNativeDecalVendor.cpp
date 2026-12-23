@@ -317,6 +317,52 @@ void FAcNativeSessionWorker::CompleteVendorStageLocked(uint32 ResultState)
 	PendingStagedVendor.Reset();
 }
 
+bool FAcNativeSessionWorker::FillVendorOrderLocked(TConstArrayView<FAcNativeVendorStageLine> Lines,
+	FAcNativeVendorCommand& Order) const
+{
+	const AcCore::FVendorInfo& Profile = *WorldState.GetVendor();
+	uint64 Total = 0;
+	for (const FAcNativeVendorStageLine& Row : Lines)
+	{
+		if (Order.bSell)
+		{
+			const auto Object = WorldState.GetObjects().find(Row.ItemId);
+			if (Object == WorldState.GetObjects().end())
+			{
+				return false;
+			}
+			const AcCore::FPublicWeenieDesc& Item = Object->second.Description.Weenie;
+			const uint32 Count = AcCore::GetVendorStackCount(WorldState, Row.ItemId, Item);
+			if (Count != Row.Quantity || Count > AcCore::MaxVendorOrderAmount)
+			{
+				return false;
+			}
+			Total += AcCore::QuoteVendorItem(Profile, Item, Count, Count, true);
+		}
+		else
+		{
+			const AcCore::FItemProfile* Stock = FindVendorStock(Profile, Row.ItemId);
+			if (!Stock)
+			{
+				return false;
+			}
+			const AcCore::FPublicWeenieDesc& Item = *Stock->Description;
+			const uint32 StackCount = FMath::Max(1u, static_cast<uint32>(Item.StackSize));
+			Total += AcCore::QuoteVendorItem(Profile, Item, StackCount, Row.Quantity, false);
+		}
+		AcCore::FItemProfile& Line = Order.Order.Items.emplace_back();
+		Line.ItemId = Row.ItemId;
+		Line.Amount = static_cast<int32>(Row.Quantity);
+	}
+	if (Total > MAX_uint32)
+	{
+		return false;
+	}
+	Order.Quote = static_cast<uint32>(Total);
+	return AcCore::CheckVendorOrder(WorldState, Order.Order, Order.Quote, Order.bSell, Order.bAllowEmptyOrder) ==
+		AcCore::EVendorRefusal::None;
+}
+
 AcDecal::EResult FAcNativeSessionWorker::HandleDecalVendorSell(const AcDecal::FRequest& Request, double Now)
 {
 	using AcDecal::EAction;
@@ -327,7 +373,7 @@ AcDecal::EResult FAcNativeSessionWorker::HandleDecalVendorSell(const AcDecal::FR
 	{
 		return EResult::InvalidArgument;
 	}
-	FScopeLock Lock(&UpdateMutex);
+	const FAcNativePluginCommandScope PluginCommands(UpdateMutex, GameplayCommands);
 	if (!SyncDecalVendorLocked(Now))
 	{
 		return EResult::Refused;
@@ -346,36 +392,11 @@ AcDecal::EResult FAcNativeSessionWorker::HandleDecalVendorSell(const AcDecal::FR
 	Command.SessionGeneration = Vendor.Generation;
 	Command.bSell = true;
 	Command.bAllowEmptyOrder = true;
-	const AcCore::FVendorInfo& Description = *WorldState.GetVendor();
 	if (bAdd)
 	{
 		return SetVendorSellLineLocked(Request.First, Request.Quantity, 0, false, Now);
 	}
-	uint64 Total = 0;
-	for (const FDecalVendorStage::FItem& Row : DecalVendorStage.SellItems)
-	{
-		const uint32 ItemId = Row.ItemId;
-		const auto Object = WorldState.GetObjects().find(ItemId);
-		if (Object == WorldState.GetObjects().end())
-		{
-			return EResult::Refused;
-		}
-		const AcCore::FPublicWeenieDesc& Item = Object->second.Description.Weenie;
-		const uint32 Count = AcCore::GetVendorStackCount(WorldState, ItemId, Item);
-		if (Count != Row.Quantity || Count > AcCore::MaxVendorOrderAmount)
-		{
-			return EResult::Refused;
-		}
-		Command.Order.Items.emplace_back().ItemId = ItemId;
-		Command.Order.Items.back().Amount = static_cast<int32>(Count);
-		Total += AcCore::QuoteVendorItem(Description, Item, Count, Count, true);
-	}
-	if (Total > MAX_uint32)
-	{
-		return EResult::Refused;
-	}
-	Command.Quote = static_cast<uint32>(Total);
-	if (AcCore::CheckVendorOrder(WorldState, Command.Order, Command.Quote, true, true) != AcCore::EVendorRefusal::None)
+	if (!FillVendorOrderLocked(DecalVendorStage.SellItems, Command))
 	{
 		return EResult::Refused;
 	}
@@ -414,7 +435,7 @@ AcDecal::EResult FAcNativeSessionWorker::HandleDecalVendorBuy(const AcDecal::FRe
 	{
 		return EResult::InvalidArgument;
 	}
-	FScopeLock Lock(&UpdateMutex);
+	const FAcNativePluginCommandScope PluginCommands(UpdateMutex, GameplayCommands);
 	if (!SyncDecalVendorLocked(Now))
 	{
 		return EResult::Refused;
@@ -445,27 +466,7 @@ AcDecal::EResult FAcNativeSessionWorker::HandleDecalVendorBuy(const AcDecal::FRe
 	Command.Order.CurrencyDataId = Profile.CurrencyDataId;
 	Command.SessionGeneration = Vendor.Generation;
 	Command.bAllowEmptyOrder = true;
-	uint64 Total = 0;
-	for (const FDecalVendorStage::FItem& Row : BuyItems)
-	{
-		const AcCore::FItemProfile* Stock = FindVendorStock(Profile, Row.ItemId);
-		if (!Stock)
-		{
-			return EResult::Refused;
-		}
-		const AcCore::FPublicWeenieDesc& Item = *Stock->Description;
-		const uint32 StackCount = FMath::Max(1u, static_cast<uint32>(Item.StackSize));
-		Total += AcCore::QuoteVendorItem(Profile, Item, StackCount, Row.Quantity, false);
-		AcCore::FItemProfile& Line = Command.Order.Items.emplace_back();
-		Line.ItemId = Row.ItemId;
-		Line.Amount = static_cast<int32>(Row.Quantity);
-	}
-	if (Total > MAX_uint32)
-	{
-		return EResult::Refused;
-	}
-	Command.Quote = static_cast<uint32>(Total);
-	if (AcCore::CheckVendorOrder(WorldState, Command.Order, Command.Quote, false, true) != AcCore::EVendorRefusal::None)
+	if (!FillVendorOrderLocked(BuyItems, Command))
 	{
 		return EResult::Refused;
 	}

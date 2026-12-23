@@ -43,7 +43,8 @@ enum class EAcRuntimeContentKind : uint16
  *  header and index, verifying both SHA-256s and every entry's extent, order and alignment; Read
  *  verifies each record against its index digest, so a corrupt record fails when it is first used.
  *  Load never reads the data region (a Local set's artifacts are whole-file validated when the
- *  set is activated). */
+ *  set is activated). Opening an archive that is already open reuses its verified index (57,000 records took
+ *  5-14 ms per open, #9400) but takes a file handle of its own, so its readers never queue behind another's. */
 class FAcRuntimeContentArchive final
 	: public TSharedFromThis<FAcRuntimeContentArchive, ESPMode::ThreadSafe>
 {
@@ -67,6 +68,7 @@ public:
 #if WITH_DEV_AUTOMATION_TESTS
 	/** The open archive that would satisfy this read, including the winning layer. */
 	const FString* FindRecordArchivePath(EAcRuntimeContentKind Kind, uint32 SourceId, uint32 Variant) const;
+	bool SharesIndexWith(const FAcRuntimeContentArchive& Other) const { return SharedIndex == Other.SharedIndex; }
 #endif
 	bool GetStoredBytes(
 		EAcRuntimeContentKind Kind, uint32 SourceId, uint32 Variant,
@@ -81,7 +83,7 @@ public:
 	 *  without knowing the world's placement manifests (issue #1182). */
 	void EnumerateRecords(
 		EAcRuntimeContentKind Kind, TArray<TPair<uint32, uint32>>& OutSourceIdAndVariant) const;
-	int32 GetRecordCount() const { return Entries.Num(); }
+	int32 GetRecordCount() const { return Entries().Num(); }
 	const TStaticArray<uint8, 32>& GetSourceIdentity() const { return SourceIdentity; }
 
 private:
@@ -96,13 +98,17 @@ private:
 		/** For a layered view, the index into Layers that holds the record; INDEX_NONE reads File. */
 		int32 Layer = INDEX_NONE;
 	};
+	using FIndex = TArray<FEntry>;
+	struct FOpenIndexes;
+	const FIndex& Entries() const { return *SharedIndex; }
 	const FEntry* FindEntry(
 		EAcRuntimeContentKind Kind, uint32 SourceId, uint32 Variant) const;
 
 	FString ArchivePath;
 	TUniquePtr<IFileHandle> File;
 	mutable FCriticalSection FileMutex;
-	TArray<FEntry> Entries;
+	/** Immutable once loaded, and shared by every open reader of the same archive. Never null. */
+	TSharedPtr<const FIndex, ESPMode::ThreadSafe> SharedIndex = MakeShared<const FIndex, ESPMode::ThreadSafe>();
 	TArray<TSharedPtr<FAcRuntimeContentArchive, ESPMode::ThreadSafe>> Layers;
 	TStaticArray<uint8, 32> SourceIdentity;
 };

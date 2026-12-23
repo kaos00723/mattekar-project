@@ -292,6 +292,17 @@ bool FAcScreenshotGameViewportOnlyTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("%s: saying PIE is not running"), ModeName), Error.StartsWith(TEXT("no_game_world")));
 		TestTrue(FString::Printf(TEXT("%s: and writes nothing"), ModeName), Path.IsEmpty() &&
 			!IFileManager::Get().FileExists(*(Stem + TEXT(".png"))));
+
+		// #9307: a caller that waits for the draw is told the same, at once.
+		int32 Ends = 0;
+		AcScreenshot::CaptureGameViewportWhenDrawn(nullptr, *AcScreenshot::FindMode(ModeName), Stem,
+			[this, &Ends, ModeName](const FString& DonePath, const FString& DoneError)
+			{
+				++Ends;
+				TestTrue(FString::Printf(TEXT("%s: refused when drawn (%s)"), ModeName, *DoneError),
+					DonePath.IsEmpty() && DoneError.StartsWith(TEXT("no_game_world")));
+			});
+		TestEqual(FString::Printf(TEXT("%s: and it ends once"), ModeName), Ends, 1);
 	}
 	FString Manifest;
 	FString Error;

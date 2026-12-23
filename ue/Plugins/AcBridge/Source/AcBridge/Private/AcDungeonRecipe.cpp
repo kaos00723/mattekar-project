@@ -21,6 +21,17 @@ TArray<FSoftObjectPath> UAcDungeonRecipe::ArtPaths() const
 TArray<FSoftObjectPath> FAcDungeonRecipeKit::Paths() const
 {
 	TArray<FSoftObjectPath> Result(CeilingPieces);
+	if (!FrameMember.IsNull()) { Result.AddUnique(FrameMember); }
+	if (!BrokenTimber.IsNull()) { Result.AddUnique(BrokenTimber); }
+	if (!FrameFinish.IsNull()) { Result.AddUnique(FrameFinish); }
+	if (!BankFinish.IsNull()) { Result.AddUnique(BankFinish); }
+	if (!PassageCorner.IsNull()) { Result.AddUnique(PassageCorner); }
+	if (!PassageDoorFrame.IsNull()) { Result.AddUnique(PassageDoorFrame); }
+	if (!RetainingBoards.IsNull()) { Result.AddUnique(RetainingBoards); }
+	if (!RampCleats.IsNull()) { Result.AddUnique(RampCleats); }
+	if (!BankScree.IsNull()) { Result.AddUnique(BankScree); }
+	if (!GallerySpoil.IsNull()) { Result.AddUnique(GallerySpoil); }
+	if (!EarthThreshold.IsNull()) { Result.AddUnique(EarthThreshold); }
 	if (!WallFinish.IsNull()) { Result.AddUnique(WallFinish); }
 	return Result;
 }
@@ -34,6 +45,18 @@ FAcDungeonRecipeKit UAcDungeonRecipe::Kit() const
 	for (const int64 Surface : FloorSurfaces) { Result.FloorSurfaces.Add(static_cast<uint32>(Surface)); }
 	for (const int64 Surface : CeilingSurfaces) { Result.CeilingSurfaces.Add(static_cast<uint32>(Surface)); }
 	Result.WallFinish = WallFinish.ToSoftObjectPath();
+	Result.FrameBays = FrameBays;
+	Result.FrameMember = FrameMember.ToSoftObjectPath();
+	Result.BrokenTimber = BrokenTimber.ToSoftObjectPath();
+	Result.FrameFinish = FrameFinish.ToSoftObjectPath();
+	Result.BankFinish = BankFinish.ToSoftObjectPath();
+	Result.PassageCorner = PassageCorner.ToSoftObjectPath();
+	Result.PassageDoorFrame = PassageDoorFrame.ToSoftObjectPath();
+	Result.RetainingBoards = RetainingBoards.ToSoftObjectPath();
+	Result.RampCleats = RampCleats.ToSoftObjectPath();
+	Result.BankScree = BankScree.ToSoftObjectPath();
+	Result.GallerySpoil = GallerySpoil.ToSoftObjectPath();
+	Result.EarthThreshold = EarthThreshold.ToSoftObjectPath();
 	for (const TSoftObjectPtr<UStaticMesh>& Piece : CeilingPieces)
 	{
 		if (!Piece.IsNull()) { Result.CeilingPieces.AddUnique(Piece.ToSoftObjectPath()); }

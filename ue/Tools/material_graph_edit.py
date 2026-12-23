@@ -198,6 +198,26 @@ def mesh_position(material, world):
     return model
 
 
+def pivot_position(material, world):
+    """`world` (a WorldPosition node) measured from the placed mesh's pivot, along the world axes (#9416).
+
+    WorldPosition alone moves with the floating origin, which depends on the player's route, so a
+    pattern sampled there changes between visits. This keeps the world axes: a shader that bends its
+    world normal by the pattern's gradient needs no other change. The pattern does not turn with
+    the mesh; use mesh_position for that, with the normal in the same frame."""
+    editing = unreal.MaterialEditingLibrary
+    origin = editing.create_material_expression(material, unreal.MaterialExpressionConstant3Vector)
+    pivot = editing.create_material_expression(material, unreal.MaterialExpressionTransformPosition)
+    quiet(pivot, 'transform_source_type', unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_INSTANCE)
+    quiet(pivot, 'transform_type', unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD)
+    offset = editing.create_material_expression(material, unreal.MaterialExpressionSubtract)
+    if not (editing.connect_material_expressions(origin, '', pivot, '') and
+            editing.connect_material_expressions(world, '', offset, 'A') and
+            editing.connect_material_expressions(pivot, '', offset, 'B')):
+        raise RuntimeError('Cannot connect the pivot position')
+    return offset
+
+
 def interpolated(material, position):
     """`position` evaluated per vertex and interpolated, for a surface node that differentiates it.
 

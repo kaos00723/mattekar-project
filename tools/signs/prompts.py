@@ -6,8 +6,9 @@ is. So the retail sign's content and layout are kept and only the rendering is n
 - "a texture ... edge to edge, no background, no perspective" -- the image is mapped straight onto the sign's
   own face; a picture of a sign on a post would be mapped as a picture.
 - "keep every element in the same place and proportion" -- the layout is what a veteran recognises.
-- Gharu'ndim "trace the calligraphy stroke for stroke": asked only to letter "Al-Arqas", imagegen replaced the
-  plaque's Arabic-style word and flourishes with plain Latin letters; told to retrace each stroke, it kept them.
+- Gharu'ndim "keep the reference's calligraphy, stroke for stroke": asked only to letter "Al-Arqas", imagegen
+  replaced the plaque's Arabic-style word and flourishes with plain Latin letters; told that the strokes keep their
+  count, order, size and place, it kept them. The paintings are close redraws, which ADR 0045 allows.
 - The lettering line spells the name exactly; imagegen letters reliably when told the exact text.
 
 References, in order: the retail art enlarged smoothly (a nearest-neighbour enlargement makes the model copy pixel
@@ -41,7 +42,7 @@ DIRECTION = {
     'gharundim': (
         "The sign: a carved wooden town plaque for a desert fantasy town -- a round disc of pale sun-bleached wood "
         "ringed by small brass rivets, set on a square backing of rust-orange leather. The carving is calligraphy: "
-        "trace the reference's calligraphy stroke for stroke, as a clean high-resolution recarving of the same "
+        "keep the reference's calligraphy, stroke for stroke, as a clean high-resolution recarving of the same "
         "composition, not new lettering -- every loop, dot, long horizontal stroke, flick and tail the reference has, "
         "in the same place, with the same thick, rounded, brush-like grooves tapering at their ends. Style: "
         "weathered desert woodwork, grain following the disc, grooves darkened with age and oil, warm and slightly "
@@ -71,7 +72,7 @@ DIRECTION = {
     'round': (
         "One round hand-painted wooden shop sign from a desert bazaar, square-on in flat light. The painted disc is "
         "centred with its radius 45 percent of the image width. A chipped near-black rim runs round it, and outside "
-        "that is plain dark brown. Trace the reference: every element keeps its place, size and thickness, and its "
+        "that is plain dark brown. Every element of the reference keeps its place, size and thickness, and its "
         "pixel steps become one smooth brushed edge. The ground is half of the picture. Fine dark cracks split old "
         "burnt-orange ochre into large plates, about a third of them bleached to dusty mustard or chalky tan, with "
         "rusty stain and lost flakes along the cracks. Follow the reference's own crack layout, across the symbol "
@@ -81,7 +82,7 @@ DIRECTION = {
         "The sign: the name panel of a hanging parchment scroll in a fantasy town portal hall -- the destination's "
         "name centred on warm aged parchment in an ornate calligraphic script with swashy capitals and tendril "
         "flourishes, each letter filled with a muted leaf green and edged with a thin near-black ink outline, as in "
-        "the reference. Trace the reference's letterforms, swashes and flourishes stroke for stroke at the same size "
+        "the reference. The letterforms, swashes and flourishes keep the reference's count, order, size "
         "and place, as a crisp hand-lettered sign-writer's piece, not a font. Style: real iron-gall ink edges, a "
         "slightly uneven green paint fill with a faint lighter highlight, warm tan parchment with soft mottled "
         "ageing, fine fibres and faint stains, matte and evenly lit, readable from across a room. No rods, frame or "

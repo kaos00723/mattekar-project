@@ -73,7 +73,7 @@ def material():
         assert EDIT.connect_material_expressions(fit, '', world_offset, '')
         for expr, prop in ((finish, 'BASE_COLOR'), (roughness, 'ROUGHNESS'), (world_offset, 'WORLD_POSITION_OFFSET')):
             assert EDIT.connect_material_property(expr, '', getattr(unreal.MaterialProperty, 'MP_' + prop))
-        weather.compose_exterior(mat, {'response': weather.OAK})
+        weather.compose_exterior(mat, {'response': weather.OAK, 'allow_snow': True})
     if graph.errors:
         raise RuntimeError(str(graph.errors))
     return promote(mat, ROOT + 'M_dock')

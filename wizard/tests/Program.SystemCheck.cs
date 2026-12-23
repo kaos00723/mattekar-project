@@ -75,6 +75,21 @@ internal static partial class Program
         Equal(3, small.Problems.Count, "memory, disk and Windows fall short");
         True(SystemCheck.Evaluate(new SystemFacts([CapableCard()], null, (ulong)(7.8 * (1L << 30)), 30L << 30, "drive C", 19045, true)).Passed,
              "8 GB as Windows reports it passes");
+
+        const long enough = (long)DiskSpace.InstallGigabytes << 30;
+        True(SystemCheck.Evaluate(new SystemFacts([CapableCard()], null, 16UL << 30, enough, "drive C", 26100, true)).Passed,
+             "exactly the disk space asked for passes");
+        SystemCheckReport full = SystemCheck.Evaluate(
+            new SystemFacts([CapableCard()], null, 16UL << 30, enough - 1, "drive C", 26100, true));
+        Equal("Free disk space on drive C", full.Problems.Single().Requirement, "one byte less is a shortfall");
+
+        Equal(null, DiskSpace.Problem("drive C", 5L << 30, 5L << 30), "an install that just fits goes on");
+        Contains("on drive C. Mattekar needs about 5 GB free, and it has 4 GB",
+                 DiskSpace.Problem("drive C", (5L << 30) - 1, 5L << 30)!, "a refusal names the drive and the space");
+        Contains("needs about 6 GB free", DiskSpace.Problem("drive C", 5L << 30, (5L << 30) + 1)!,
+                 "the space needed is rounded up");
+        True(DiskSpace.AllowanceBytes(update: true, 2) >= 3 * DiskSpace.AllowanceBytes(update: true, 0),
+             "an update leaves room for every source's generated files");
         return Task.CompletedTask;
     }
 

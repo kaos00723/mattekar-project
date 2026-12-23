@@ -117,6 +117,7 @@ bool FAcCreaturePilotSourceSwapTest::RunTest(const FString& Parameters)
 	UAcCreaturePilotComponent* Pilot = NewObject<UAcCreaturePilotComponent>(GetTransientPackage(),NAME_None,RF_Transient);
 	Pilot->SourceMesh = First;
 	Pilot->SourceReference = First->GetRefSkeleton();
+	Pilot->PartBones = {1};
 	Driver->SetSkeletalMesh(First);
 	TestTrue(TEXT("unchanged driver accepted"),Pilot->RefreshSourceBinding(*Driver,Error));
 	Pilot->LastPose.Add(FTransform::Identity);
@@ -126,6 +127,25 @@ bool FAcCreaturePilotSourceSwapTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("replacement forces fresh pose evaluation"),Pilot->LastPose.IsEmpty());
 	Driver->SetSkeletalMesh(First);
 	TestTrue(TEXT("return to previous motion retains fit"),Pilot->RefreshSourceBinding(*Driver,Error));
+	// A rounded outfit adds seam bones under the parts (#9372); the one after it may add others, or none.
+	FAcRuntimeSkeletalMeshData Outfit = Data;
+	Outfit.Bones.Add({TEXT("Part00_Seam1"),1,FTransform::Identity});
+	USkeletalMesh* Seamed = FAcRuntimeSkeletalMesh::Build(Outfit,Skeleton,Error);
+	Outfit.Bones.Last().Name = TEXT("Part00_Seam2");
+	USkeletalMesh* OtherSeams = FAcRuntimeSkeletalMesh::Build(Outfit,Skeleton,Error);
+	if (!TestNotNull(TEXT("synthetic outfit"),Seamed) || !TestNotNull(TEXT("second synthetic outfit"),OtherSeams)) { return false; }
+	for (USkeletalMesh* Next : {Seamed, OtherSeams, First})
+	{
+		Driver->SetSkeletalMesh(Next);
+		TestTrue(TEXT("outfit seam bones retain fit"),Pilot->RefreshSourceBinding(*Driver,Error));
+		TestTrue(TEXT("outfit becomes driver"),Pilot->SourceMesh.Get() == Next);
+	}
+	Outfit.Bones.Last().Name = TEXT("Part01");
+	USkeletalMesh* MoreParts = FAcRuntimeSkeletalMesh::Build(Outfit,Skeleton,Error);
+	if (!TestNotNull(TEXT("synthetic rig of more parts"),MoreParts)) { return false; }
+	Driver->SetSkeletalMesh(MoreParts);
+	TestFalse(TEXT("a rig of more parts rejected"),Pilot->RefreshSourceBinding(*Driver,Error));
+	Driver->SetSkeletalMesh(First);
 	Driver->SetWorldScale3D(FVector(0.95));
 	TestFalse(TEXT("changed instance scale rejected"),Pilot->RefreshSourceBinding(*Driver,Error));
 	Driver->SetWorldScale3D(FVector::OneVector);

@@ -4,6 +4,7 @@
 #include "ImageCore.h"
 #include "PixelFormat.h"
 #include "Templates/UniquePtr.h"
+#include "TextureResource.h"
 
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
@@ -48,6 +49,8 @@ struct FAcCreaturePilotMaterialMaps
 		FName Parameter;
 		bool bSRGB = false;
 		FMipChain Dds;
+		/** Dds as the texture holds it, once AcPrepareCreaturePilotMaterialMaps has run; Dds is then empty. */
+		TUniquePtr<FTexturePlatformData> Texture;
 		FImage Png;
 	};
 	TArray<FMap> Maps;
@@ -61,10 +64,14 @@ struct FAcCreaturePilotMaterialMaps
  *  whole. */
 bool AcReadCreaturePilotMaterialMaps(const FString& Directory, FAcCreaturePilotMaterialMaps& OutMaps, FString& Error,
 	int32 MaxEdge = 0);
+/** Any thread: puts each baked map in the form its texture uploads from, so the game thread copies no pixels. Frees the
+ *  bytes read as it goes; a map already prepared is left alone. False with Error when one cannot be a texture. */
+bool AcPrepareCreaturePilotMaterialMaps(FAcCreaturePilotMaterialMaps& Maps, FString& Error);
 /** Game thread: the material over maps AcReadCreaturePilotMaterialMaps read; null with Error when a texture fails.
+ *  Takes the baked maps (preparing any that are not yet), so Maps makes one material.
  *  A Translucency above 0 (fx.json fx-3) draws the PBR body see-through on M_CreaturePilotPbrTranslucent; it needs the
  *  PBR trio. */
-UMaterialInstanceDynamic* AcCreateCreaturePilotMaterial(const FAcCreaturePilotMaterialMaps& Maps, FString& Error,
+UMaterialInstanceDynamic* AcCreateCreaturePilotMaterial(FAcCreaturePilotMaterialMaps& Maps, FString& Error,
 	float Translucency = 0.0f);
 /** Both, on the game thread. */
 UMaterialInstanceDynamic* AcLoadCreaturePilotMaterial(const FString& Directory, FString& Error, float Translucency = 0.0f);

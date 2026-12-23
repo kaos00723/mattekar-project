@@ -46,6 +46,8 @@ public:
 	/** Recompute authored support settling on Owner after a nearby surface changed, clearing stale
 	 *  table offsets and HasSettledSupport if the previous table hid or streamed out (#8444). */
 	static void RefreshSettledSupport(AActor& Owner);
+	/** Lights Owner's great standards again for where it stands now (UAcSetupLightService::SetOutdoorPlacement). */
+	static void RefreshPlacementAmbient(const AActor& Owner);
 	/** Hands a source back to a room-scoped remaster that draws its own model for it (the Gharu'ndim rooms' bench
 	 *  and amphora): the global placed prop restores the source and leaves, so the two never draw together. */
 	static void Release(UMeshComponent& Source);
@@ -89,6 +91,7 @@ public:
 
 private:
 	friend class FAcStandingLanternTest;
+	friend class FAcDungeonTimberTest;
 	friend class FAcBareFixturesTest;
 	friend class FAcStoneBrazierTest;
 	friend class FAcCoalBrazierTest;
@@ -100,6 +103,7 @@ private:
 	friend class FAcEstateSignTest;
 	friend class FAcRoadArrowSignTest;
 	friend class FAcHelpMarkerTest;
+	friend class FAcGreatStandardTest;
 	friend class FAcFishingPropsTest;
 	friend class FAcAuthoredPropVisibilityTest;
 	friend class FAcCookingForgeVisibilityTest;
@@ -111,6 +115,7 @@ private:
 	friend class FAcBareFixtureLightTest;
 	friend class FAcWallLanternLightTest;
 	friend class FAcGharundimLampTest;
+	friend class FAcViamontianStreetLampTest;
 	friend class FAcGharundimHangingLanternTest;
 	friend class FAcGharundimSmithFurnaceTest;
 	friend class FAcGharundimSmithStepsTest;
@@ -199,15 +204,19 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<class UAcContainedWaterComponent>> Waters;
 	UPROPERTY(Transient) TObjectPtr<class UMaterialInterface> FlowerFrost = nullptr;
 	UPROPERTY(Transient) TArray<TObjectPtr<class UNiagaraComponent>> FlowerSnow;
+	/** The soft haze round a street lamp's lantern (UpdateLampHaze). */
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> LampHaze = nullptr;
 	uint32 Identity = 0;
 	uint32 SignWeenieClassId = 0;
 	FName ChestFinish = NAME_None;
 	bool bHasPaletteTint = false;
 	float PaletteCosDelta = 0.0f;
 	float PaletteSinFactor = 0.0f;
-	/** The env cell shell holding the source, for a fixture drawn only in its shown whole-room remaster. */
+	/** The env cell shell holding a room fixture or placed structural timber. */
 	TWeakObjectPtr<const UMeshComponent> RoomShell;
+	UPROPERTY(Transient) TObjectPtr<class UMaterialInterface> FrameFinish = nullptr;
 	bool IsRoomAllowed() const;
+	void RefreshFrameFinish();
 	bool bRestingPose = true;
 	bool bSourceNoDraw = false;
 	/** World centimetres every part rises above its mount (LiftResting). */
@@ -270,6 +279,8 @@ private:
 	 *  server object's native rows (AcRetailFlame); their programs keep simulating. */
 	void ReplaceRetailFlames(bool bReplaced);
 	void UpdateLamp();
+	/** The glow a retail street lamp drew round its lantern as a sprite, while its light burns. */
+	void UpdateLampHaze(bool bEnabled);
 	void UpdateShoLantern();
 	void FitShoLantern();
 	void UpdateHangingLantern(bool bEnabled);

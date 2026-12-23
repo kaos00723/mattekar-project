@@ -10,6 +10,7 @@
 #include "Async/Future.h"
 #include "Containers/Queue.h"
 #include "Templates/Atomic.h"
+#include "Util/AcPresentationAssetLoad.h"
 
 /**
  * UAcWorldStreamer's private state that needs no GC rooting (its UPROPERTYs stay on the class). It
@@ -30,6 +31,8 @@ struct FAcWorldStreamerState
 	mutable TSet<uint32> UnreadableTerrainGridWarned; // present blocks with unreadable heights, warned once each
 	/** Landblock word -> whether its road control channel supports paving; recorded at terrain spawn. */
 	TMap<uint32, bool> TerrainRoadPresence;
+	/** Landblock word -> whether its ground can show the obsidian plains surface; recorded at terrain spawn. */
+	TMap<uint32, bool> TerrainObsidianPresence;
 	TMap<uint32, bool> SharedBuildingChecks;
 	/** A floating tower left undressed until its landblock's rooms can be read (#9132). */
 	struct FWaitingTower
@@ -48,6 +51,8 @@ struct FAcWorldStreamerState
 	/** See GetResidencyRevision. Every Add / Remove / Reset of TerrainActors, SceneActors or
 	 *  SceneryActors calls MarkResidencyChanged; the cached realized set below is keyed on it. */
 	uint64 ResidencyRevision = 1;
+	/** See GetTerrainSourceRevision. */
+	uint64 TerrainSourceRevision = 1;
 	mutable TSet<uint32> RealizedExteriorCache;
 	mutable uint64 RealizedExteriorCacheRevision = 0;
 	mutable int32 RealizedExteriorCacheTerrainNum = -1;
@@ -148,6 +153,8 @@ struct FAcWorldStreamerState
 	 *  TickDomain enumerate a block's building cells to stream from the overworld without rescanning
 	 *  EnvCellsByCell each tick. Bin-mode entries are evicted alongside their block's cells. */
 	TMap<uint32, TArray<uint16>> BuildingCellsByBlock;
+	/** landblock word -> those of BuildingCellsByBlock that a building's entrances list; filled on demand (#9343). */
+	TMap<uint32, TArray<uint16>> RoomsSeenFromOutside;
 	/** Packed whole-world placement blobs (empty Table = that manifest is JSON-backed instead). */
 	FAcPlacementBin SceneObjectsBin;   // landblock_objects.bin
 	/** The scene objects standing inside a building cell (landblock_object_cells.bin): lit as interior. */
@@ -176,6 +183,8 @@ struct FAcWorldStreamerState
 	TMap<TWeakObjectPtr<AActor>, FTransform> ShellSpawnTransforms;
 	FAcEnvCellRoomOverlap EnvCellRoomOverlap; // built surface rooms; another building's stay out of the player's (#7837)
 	TMap<uint32, FAcPendingEnvCellBuild> PendingEnvCellBuilds;
+	/** The dungeon finishes asked for so far, held for the session (IsDungeonFinishPending). */
+	TMap<FSoftObjectPath, TUniquePtr<FAcPresentationAssetLoad>> DungeonFinishLoads;
 	FAcEnvCellBuildProfile EnvCellBuildProfile;
 	/** A built surface cell's ContainedStatics, kept while the cell is so its refresh check need
 	 *  not read them again; retired with the cell. */
@@ -224,6 +233,8 @@ struct FAcWorldStreamerState
 	 *  Content/AcAssets/landblock_scenery.json. Ordinary static scenery remains instanced (HISM);
 	 *  sparse setups with a retail default loop use skeletal components. Loaded once at Initialize. */
 	TMap<uint32, TArray<FAcScenePlacement>> LandblockScenery;
+	/** The approaching blocks whose placements a worker has read, or is reading, into the file cache (#9385). */
+	TSet<uint32> WarmedPlacementBlocks;
 
 	/** Active landblock word (0xXXYY) -> one actor holding the block's HISM and default-animated
 	 *  skeletal components; same lifecycle as TerrainActors. */

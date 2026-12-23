@@ -2,10 +2,12 @@
 // producer for landblocks the offline reconstruction has no ACWM region for. Split from
 // AcWaterDomainTests.cpp to keep that file under the source-hygiene ceiling.
 #include "AcWaterDomain.h"
+#include "AcWaterBuild.h"
 #include "AcWaterDomainInternal.h"
 #include "AcWaterTerrainGrid.h"
 #include "AcSeaSurfaceMesh.h"
 #include "AcWorldStreamer.h"
+#include "AcWorldStreamerWaterFlow.h"
 #include "AcSurfaceResponseDomain.h"
 #include "MattekarRenditionSubsystem.h"
 
@@ -18,6 +20,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Editor.h"
 #include "ProceduralMeshComponent.h"
@@ -155,10 +158,10 @@ bool FAcWaterTerrainDerivedSeaSurfaceTest::RunTest(const FString&)
 	// block, whose land corners (X = 3) take the neighbouring water height (sea level).
 	TArray<FVector> Sheet;
 	TArray<int32> Triangles;
-	TestTrue(TEXT("deep-sea sheet builds"), Streamer->BuildTerrainDerivedWaterSheet(SeaA, Sheet, Triangles));
+	TestTrue(TEXT("deep-sea sheet builds"), AcWaterBuild::BuildTerrainDerivedSheet(Streamer->CaptureWaterTerrain(SeaA).View(), SeaA, Sheet, Triangles));
 	TestEqual(TEXT("deep-sea sheet covers all 81 vertices"), Sheet.Num(), VD * VD);
 	TestEqual(TEXT("deep-sea sheet covers all 64 cells"), Triangles.Num(), 64 * 6);
-	TestTrue(TEXT("mixed sheet builds"), Streamer->BuildTerrainDerivedWaterSheet(SeaB, Sheet, Triangles));
+	TestTrue(TEXT("mixed sheet builds"), AcWaterBuild::BuildTerrainDerivedSheet(Streamer->CaptureWaterTerrain(SeaB).View(), SeaB, Sheet, Triangles));
 	TestEqual(TEXT("mixed sheet covers the 40 cells with a water corner"), Triangles.Num(), 40 * 6);
 	TestEqual(TEXT("mixed sheet uses the 6x9 corners of those cells"), Sheet.Num(), 6 * VD);
 	bool bLevel = true;
@@ -183,7 +186,7 @@ bool FAcWaterTerrainDerivedSeaSurfaceTest::RunTest(const FString&)
 		TArray<FVector> PoolSheet;
 		TArray<int32> PoolTriangles;
 		TestTrue(TEXT("the pool sheet builds"),
-			Streamer->BuildTerrainDerivedWaterSheet(Pool, PoolSheet, PoolTriangles));
+			AcWaterBuild::BuildTerrainDerivedSheet(Streamer->CaptureWaterTerrain(Pool).View(), Pool, PoolSheet, PoolTriangles));
 		TestEqual(TEXT("the pool sheet covers every cell"), PoolTriangles.Num(), 64 * 6);
 		TestTrue(TEXT("faux water carries a fresh-water type weight"),
 			AcWaterTerrainGrid::TerrainDerivedWaterTypeWeight(0x16) > 0.0f &&
@@ -212,7 +215,7 @@ bool FAcWaterTerrainDerivedSeaSurfaceTest::RunTest(const FString&)
 		TArray<FVector> PondSheet;
 		TArray<int32> PondTriangles;
 		TestTrue(TEXT("inland pond sheet builds"),
-			PondStreamer->BuildTerrainDerivedWaterSheet(Pond, PondSheet, PondTriangles));
+			AcWaterBuild::BuildTerrainDerivedSheet(PondStreamer->CaptureWaterTerrain(Pond).View(), Pond, PondSheet, PondTriangles));
 		TestEqual(TEXT("inland pond covers all 81 vertices"), PondSheet.Num(), VD * VD);
 		TestTrue(TEXT("gentle inland bank stays coplanar with terrain"),
 			FMath::IsNearlyEqual(PondSheet[0].Z, 200.0, 0.01));
@@ -545,7 +548,8 @@ bool FAcWaterTerrainDerivedTypeWeightDilationTest::RunTest(const FString&)
 	{
 		FAcWaterTerrainOwnershipBindingV1 Binding;
 		const bool bPrepared =
-			Streamer->PrepareTerrainDerivedWaterBinding(*Group, SeaBlock, 1, Binding, Error);
+			Streamer->PrepareTerrainDerivedWaterBinding(*Group, SeaBlock, 1, Binding, Error) &&
+			AcWaterBuild::FillTerrainDerivedCoverage(Streamer->CaptureWaterTerrain(SeaBlock).View(), Binding);
 		TestTrue(TEXT("sea binding prepares"), bPrepared);
 		if (!bPrepared)
 		{
@@ -587,7 +591,8 @@ bool FAcWaterTerrainDerivedTypeWeightDilationTest::RunTest(const FString&)
 	{
 		FAcWaterTerrainOwnershipBindingV1 Binding;
 		const bool bPrepared =
-			Streamer->PrepareTerrainDerivedWaterBinding(*Group, FreshBlock, 1, Binding, Error);
+			Streamer->PrepareTerrainDerivedWaterBinding(*Group, FreshBlock, 1, Binding, Error) &&
+			AcWaterBuild::FillTerrainDerivedCoverage(Streamer->CaptureWaterTerrain(FreshBlock).View(), Binding);
 		TestTrue(TEXT("freshwater binding prepares"), bPrepared);
 		if (!bPrepared)
 		{
@@ -625,6 +630,155 @@ bool FAcWaterTerrainDerivedTypeWeightDilationTest::RunTest(const FString&)
 	}
 
 	DestroyTerrains();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAcWaterWorkerBuildTest,
+	"Mattekar.Water.Issue9361.WorkerBuild",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+// A block built from the copied neighbourhood matches one built from the whole world, for a sea, a
+// river and a shore block, and its sections match the ones the engine makes from the same sheet.
+bool FAcWaterWorkerBuildTest::RunTest(const FString&)
+{
+	const FString Fixture = FPaths::ProjectDir() / TEXT("../tests/water/p0/contracts_v1");
+	TArray<uint8> Acwr, Acwb, Acwt, Acwm;
+	FFileHelper::LoadFileToArray(Acwr, *(Fixture / TEXT("water_surface_registry.acwr")));
+	FFileHelper::LoadFileToArray(Acwb, *(Fixture / TEXT("water_index.acwb")));
+	FFileHelper::LoadFileToArray(Acwt, *(Fixture / TEXT("water_tiles.acwt")));
+	FFileHelper::LoadFileToArray(Acwm, *(Fixture / TEXT("water_masks.acwm")));
+	FString Error;
+	const TSharedPtr<const FAcWaterArtifactGroup, ESPMode::ThreadSafe> Group =
+		FAcWaterArtifactGroup::Parse(Acwr, Acwb, Acwt, Acwm, Error);
+	UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	UMaterialInterface* TerrainMaterial = LoadObject<UMaterialInterface>(
+		nullptr, TEXT("/Game/Mattekar/RuntimeContent/M_AcTerrainSplat.M_AcTerrainSplat"));
+	if (!TestTrue(TEXT("fixture, world and terrain material load"), Group.IsValid() && World && TerrainMaterial))
+	{
+		return false;
+	}
+	// Columns 0x40..0x46 are sea, 0x47 the coast (land from x = 4), then land with a river along y = 4.
+	constexpr int32 VertexDim = 9;
+	TStrongObjectPtr<UAcWorldStreamer> Streamer(NewObject<UAcWorldStreamer>());
+	AcWaterBuild::FTerrain Whole;
+	Whole.VertexDim = VertexDim;
+	Whole.CellSizeM = 24.0f;
+	Whole.HeightTable = {0.0f, 1.0f, 2.0f, 6.0f};
+	Streamer->SetTerrainWorldForWaterTesting(VertexDim, Whole.CellSizeM, Whole.HeightTable);
+	for (uint32 Column = 0x40u; Column <= 0x4Eu; ++Column)
+	{
+		for (uint32 Row = 0x90u; Row <= 0x9Au; ++Row)
+		{
+			TArray<uint8> Heights;
+			TArray<uint8> Types;
+			FAcLandblockTerrain Record;
+			for (int32 X = 0; X < VertexDim; ++X)
+			{
+				for (int32 Y = 0; Y < VertexDim; ++Y)
+				{
+					const bool bSea = Column < 0x47u || (Column == 0x47u && X < 4);
+					const bool bRiver = !bSea && FMath::Abs(Y - 4) <= 1;
+					// Swamp and sand banks, and water depths that differ block to block.
+					Types.Add(bSea ? (((Column + Row) & 1u) != 0u ? 0x14 : 0x12) : bRiver ? 0x10 : (Row & 1u) != 0u ? 0x18 : 0x0A);
+					Heights.Add(static_cast<uint8>(bSea ? 0 : bRiver ? 1 : 2 + (X * 3 + Y) % 2));
+					Record.Height.Add(Heights.Last());
+					Record.Terrain.Add(static_cast<uint16>(Types.Last() << 2));
+				}
+			}
+			const uint32 Landblock = (Column << 8) | Row;
+			Streamer->SetTerrainRecordForWaterTesting(Landblock, Heights, Types);
+			Whole.World.Add(Landblock, MoveTemp(Record));
+		}
+	}
+	Streamer->BuildRiverFlowForWaterTesting();
+	AcWorldStreamerWaterFlow::BuildRiverFlowField(Whole.World, Whole.HeightTable, VertexDim, Whole.RiverFlow);
+	TestTrue(TEXT("the river flows"), !Whole.RiverFlow.IsEmpty());
+
+	struct FBlock
+	{
+		const TCHAR* Name;
+		uint32 Landblock;
+		bool bSea;
+		bool bShore;
+	};
+	for (const FBlock& Block : {FBlock{TEXT("sea"), 0x4295u, true, false}, FBlock{TEXT("shore"), 0x4795u, true, true},
+		FBlock{TEXT("river"), 0x4B95u, false, true}})
+	{
+		AActor* TerrainActor = SpawnDerivedWaterTerrainActorForTesting(World, TerrainMaterial);
+		ON_SCOPE_EXIT { TerrainActor->Destroy(); };
+		Streamer->SetTerrainActorForWaterTesting(Block.Landblock, TerrainActor, 11);
+		FAcWaterTerrainOwnershipBindingV1 Binding;
+		if (!TestTrue(FString::Printf(TEXT("%s binding prepares: %s"), Block.Name, *Error),
+			Streamer->PrepareTerrainDerivedWaterBinding(*Group, Block.Landblock, 1, Binding, Error)))
+		{
+			continue;
+		}
+		AcWaterBuild::FPlanes Planes[2];
+		AcWaterBuild::FSurface Surfaces[2];
+		const AcWaterBuild::FTerrain Copied = Streamer->CaptureWaterTerrain(Block.Landblock);
+		const AcWaterBuild::FTerrain* Terrains[2] = {&Copied, &Whole};
+		bool bBuilt = true;
+		for (int32 Index = 0; Index < 2; ++Index)
+		{
+			bBuilt &= AcWaterBuild::FillTerrainDerivedCoverage(Terrains[Index]->View(), Binding) &&
+				AcWaterBuild::BuildPlanes(*Terrains[Index], Binding, *Group, Planes[Index], Error) &&
+				AcWaterBuild::BuildTerrainDerivedSurface(Terrains[Index]->View(), Binding, Block.bSea,
+					Planes[Index].SurfProximity, Surfaces[Index], Error);
+		}
+		if (!TestTrue(FString::Printf(TEXT("%s block builds: %s"), Block.Name, *Error), bBuilt))
+		{
+			continue;
+		}
+		TestTrue(FString::Printf(TEXT("%s planes match"), Block.Name),
+			Planes[0].Coverage == Planes[1].Coverage && Planes[0].Boundary == Planes[1].Boundary &&
+			Planes[0].Shore == Planes[1].Shore && Planes[0].SurfProximity == Planes[1].SurfProximity);
+		TestEqual(FString::Printf(TEXT("%s has a shore"), Block.Name), !Planes[0].SurfProximity.IsEmpty(), Block.bShore);
+
+		const auto Matches = [](const FProcMeshSection& A, const FProcMeshSection& B)
+		{
+			bool bMatches = A.ProcIndexBuffer == B.ProcIndexBuffer && A.ProcVertexBuffer.Num() == B.ProcVertexBuffer.Num() &&
+				A.SectionLocalBox == B.SectionLocalBox && A.bEnableCollision == B.bEnableCollision;
+			for (int32 Index = 0; bMatches && Index < A.ProcVertexBuffer.Num(); ++Index)
+			{
+				const FProcMeshVertex& Va = A.ProcVertexBuffer[Index];
+				const FProcMeshVertex& Vb = B.ProcVertexBuffer[Index];
+				bMatches = Va.Position == Vb.Position && Va.Normal == Vb.Normal && Va.UV0 == Vb.UV0 && Va.UV1 == Vb.UV1 &&
+					Va.UV2 == Vb.UV2 && Va.UV3 == Vb.UV3 && Va.Color == Vb.Color &&
+					Va.Tangent.TangentX == Vb.Tangent.TangentX && Va.Tangent.bFlipTangentY == Vb.Tangent.bFlipTangentY;
+			}
+			return bMatches;
+		};
+		const AcWaterBuild::FMesh& Mesh = Surfaces[0].Meshes[0];
+		TestTrue(FString::Printf(TEXT("%s meshes match"), Block.Name),
+			Matches(Mesh.Near, Surfaces[1].Meshes[0].Near) && Matches(Mesh.Far, Surfaces[1].Meshes[0].Far) &&
+			Matches(Mesh.Spray, Surfaces[1].Meshes[0].Spray) && Surfaces[0].BaseZcm == Surfaces[1].BaseZcm);
+		TestEqual(FString::Printf(TEXT("%s has a far mesh"), Block.Name), !Mesh.Far.ProcVertexBuffer.IsEmpty(), Block.bSea);
+		TestEqual(FString::Printf(TEXT("%s has spray"), Block.Name),
+			!Mesh.Spray.ProcVertexBuffer.IsEmpty(), Block.bSea && Block.bShore);
+
+		TArray<FVector> Positions;
+		TArray<FVector> Normals;
+		TArray<FVector2D> UVs;
+		TArray<int32> Triangles;
+		AcWaterBuild::BuildTerrainDerivedSheet(Whole.View(), Block.Landblock, Positions, Triangles);
+		const double Side = Binding.MaximumXcm - Binding.MinimumXcm;
+		for (FVector& Position : Positions)
+		{
+			const FVector2D Local(Position.X - Binding.MinimumXcm, Position.Y - Binding.MinimumYcm);
+			Position = FVector(Local.X, -Local.Y, Position.Z);
+			Normals.Add(FVector::UpVector);
+			UVs.Emplace(Local.X / Side, Local.Y / Side);
+		}
+		if (Block.bSea)
+		{
+			AcSeaSurfaceMesh::Subdivide(Positions, Normals, UVs, Triangles, Planes[1].SurfProximity);
+		}
+		UProceduralMeshComponent* Engine = NewObject<UProceduralMeshComponent>();
+		Engine->CreateMeshSection(0, Positions, Triangles, Normals, UVs, {}, {}, false);
+		AcSeaSurfaceMesh::PadWaveBounds(*Engine->GetProcMeshSection(0));
+		TestTrue(FString::Printf(TEXT("%s section matches the engine's"), Block.Name),
+			Matches(Mesh.Near, *Engine->GetProcMeshSection(0)));
+	}
 	return true;
 }
 
